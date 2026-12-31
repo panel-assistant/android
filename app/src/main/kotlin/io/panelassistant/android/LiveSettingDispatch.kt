@@ -32,6 +32,7 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     ADB_KEEP_OFF("adb_keep_off"),
     USB_ADB_PERSIST("usb_adb_persist"),
     ZIGBEE("zigbee_router"),
+    ZIGBEE_SUPERVISION(SettingsRegistry.ZIGBEE_SUPERVISION_KEY),
     BLUETOOTH_PROXY("bluetooth_proxy"),
     AUTO_BRIGHTNESS_MINIMUM("auto_brightness_minimum_percent"),
     AUTO_BRIGHTNESS_MAXIMUM("auto_brightness_maximum_percent"),
@@ -40,8 +41,8 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     CPU_GOVERNOR("cpu_governor"),
     NAVBAR("navbar_mode"),
     HOME_DASHBOARD("home_dashboard"),
-    HA_AREA_PUBLISH_ONLY("ha_area"),
     HA_TIME_SYNC(SettingsRegistry.HA_TIME_SYNC_KEY),
+    FIRMWARE_LOG_RECORDER(SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY),
     DASHBOARD_THEME("dashboard_theme"),
     IDLE_RETURN("dashboard_idle_return_min"),
     DASHBOARD_FULLSCREEN("dashboard_fullscreen"),
@@ -66,9 +67,8 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
  * settings, keyed by command channel.
  *
  * This is deliberately narrower than [LiveSettingEffectOwner]: HTTP can apply adaptive-brightness
- * tuning/source fields, while `ha_area` is followed by server-owned HA registry work and its dispatcher
- * owner is intentionally publish-only. The wildcard subscription must not turn those HTTP-only/no-op
- * owners into undocumented remote writers.
+ * tuning/source fields. The wildcard subscription must not turn those HTTP-only owners into undocumented
+ * remote writers.
  */
 internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "cpu_governor" to "cpu_governor",
@@ -86,6 +86,7 @@ internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "zigbee_router" to "zigbee_router",
     "bluetooth_proxy" to "bluetooth_proxy",
     "auto_brightness" to "auto_brightness",
+    "auto_brightness_maximum_percent" to "auto_brightness_maximum_percent",
     "dashboard_theme" to "dashboard_theme",
     "dashboard_idle_return" to "dashboard_idle_return_min",
     "dashboard_fullscreen" to "dashboard_fullscreen",
@@ -146,6 +147,7 @@ internal interface LiveSettingHandlers {
     fun handleAdbKeepOff(on: Boolean, previousValue: String? = null)
     fun handleUsbAdbPersist(on: Boolean)
     fun handleZigbee(on: Boolean)
+    fun handleZigbeeSupervision(on: Boolean)
     fun handleAutoBrightnessMaximum(percent: Int)
     fun handleAutoBrightnessMinimum(percent: Int)
     fun handleAutoBrightnessSensitivity(percent: Int)
@@ -153,9 +155,9 @@ internal interface LiveSettingHandlers {
     fun handleCpuGov(option: ChannelOption)
     fun handleNavbar(option: ChannelOption)
     fun handleHomeDashboard(payload: String, previousValue: String? = null)
-    fun handleHaAreaPublishOnly()
     /** The clock worker reads durable intent before each write, without a network rebuild. */
     fun handleHaTimeSync(on: Boolean) {}
+    fun handleStopFirmwareLogRecorder(on: Boolean)
     fun handleDashboardTheme(option: ChannelOption)
     fun handleIdleReturn(minutes: Int)
     fun handleDashboardFullscreen(on: Boolean)
@@ -227,6 +229,7 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.ADB_KEEP_OFF -> handlers.handleAdbKeepOff(on(), previousValue)
         LiveSettingEffectOwner.USB_ADB_PERSIST -> handlers.handleUsbAdbPersist(on())
         LiveSettingEffectOwner.ZIGBEE -> handlers.handleZigbee(on())
+        LiveSettingEffectOwner.ZIGBEE_SUPERVISION -> handlers.handleZigbeeSupervision(on())
         LiveSettingEffectOwner.BLUETOOTH_PROXY -> handlers.handleBluetoothProxy(on())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_MINIMUM -> handlers.handleAutoBrightnessMinimum(integer())
         LiveSettingEffectOwner.AUTO_BRIGHTNESS_MAXIMUM -> handlers.handleAutoBrightnessMaximum(integer())
@@ -235,8 +238,8 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.CPU_GOVERNOR -> handlers.handleCpuGov(option())
         LiveSettingEffectOwner.NAVBAR -> handlers.handleNavbar(option())
         LiveSettingEffectOwner.HOME_DASHBOARD -> handlers.handleHomeDashboard(text(), previousValue)
-        LiveSettingEffectOwner.HA_AREA_PUBLISH_ONLY -> handlers.handleHaAreaPublishOnly()
         LiveSettingEffectOwner.HA_TIME_SYNC -> handlers.handleHaTimeSync(on())
+        LiveSettingEffectOwner.FIRMWARE_LOG_RECORDER -> handlers.handleStopFirmwareLogRecorder(on())
         LiveSettingEffectOwner.DASHBOARD_THEME -> handlers.handleDashboardTheme(option())
         LiveSettingEffectOwner.IDLE_RETURN -> handlers.handleIdleReturn(integer())
         LiveSettingEffectOwner.DASHBOARD_FULLSCREEN -> handlers.handleDashboardFullscreen(on())
@@ -335,7 +338,7 @@ internal fun applyAcknowledgedKioskSetting(
     reconcile: () -> Unit,
 ): Boolean {
     if (on) {
-        if (!runCatching { actuate(true) }.getOrDefault(false)) return false
+        if (!actuate(true)) return false
         if (!runCatching { persist(true) }.getOrDefault(false)) {
             // Actuation owns a durable recovery marker. Roll back local enforcement and retry
             // uncertain platform cleanup without ever acknowledging an ON that config did not commit.

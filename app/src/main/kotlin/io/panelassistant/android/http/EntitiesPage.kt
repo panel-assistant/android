@@ -2,7 +2,10 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.i18n.Strings as AppStrings
 
-internal fun entitiesBody(strings: AppStrings, enabled: Boolean): String = if (!enabled) {
+internal fun entitiesBody(strings: AppStrings, enabled: Boolean, managed: Boolean = false): String = if (managed) {
+    """<div class="cards"><div class="card"><h2>${esc(strings.get("entities.filter.title"))}</h2>
+        <p>${esc(strings.get("entities.error.managed"))}</p></div></div>"""
+} else if (!enabled) {
     val disabled = entityOwnedMarkup(
         strings.get("entities.disabled.body"),
         linkedMapOf(
@@ -25,8 +28,8 @@ internal fun entitiesBody(strings: AppStrings, enabled: Boolean): String = if (!
             </div>
             <div id="entity-action-result" class="entity-action-result muted" role="status" aria-live="polite"></div>
             <fieldset class="entity-policy"><legend>${esc(strings.get("entities.policy.legend"))}</legend>
-              <label><input type="checkbox" id="entity-auto-static"> ${esc(strings.get("entities.policy.static"))}</label>
-              <label><input type="checkbox" id="entity-auto-runtime"> ${entityOwnedMarkup(strings.get("entities.policy.runtime"), linkedMapOf("hass.states" to "<code>hass.states</code>"))}</label>
+              <label><input type="checkbox" id="entity-auto-static" disabled> ${esc(strings.get("entities.policy.static"))}</label>
+              <label><input type="checkbox" id="entity-auto-runtime" disabled> ${esc(strings.get("entities.policy.runtime"))}</label>
               <p class="muted">${esc(strings.get("entities.policy.note"))}</p>
             </fieldset>
           </div>
@@ -81,7 +84,7 @@ private fun entityTableHtml(
         <p class="muted">${esc(strings.get(keys.third))}</p>
         <div class="entity-bulk">
           <button class="pbtn" data-bulk="pinned">${esc(strings.get("entities.bulk.pin_selected"))}</button><button class="pbtn" data-bulk="auto">${esc(strings.get("entities.bulk.auto_selected"))}</button><button class="pbtn" data-bulk="forced_exclude">${esc(strings.get("entities.bulk.exclude_selected"))}</button>
-          ${if (filter == "candidate") "<button class=\"pbtn\" data-all-candidates=\"true\">${esc(strings.get("entities.bulk.pin_all_suggested"))}</button>" else ""}<span class="muted entity-selected">${esc(strings.get("entities.selection.none"))}</span>
+          ${if (filter == "candidate") "<button class=\"pbtn\" data-all-candidates=\"true\">${esc(strings.get("entities.bulk.pin_all_suggested"))}</button>" else ""}<span class="muted entity-selected" role="status">${esc(strings.get("entities.selection.none"))}</span>
         </div>
         <div class="tablewrap"><table class="entity-table"><thead><tr><th class="col-select"><input type="checkbox" class="entity-select-page" aria-label="${esc(strings.get("entities.table.select_page"))}"></th><th class="col-entity"><button data-sort="entity_id">${esc(strings.get("entities.table.entity"))}</button></th><th class="col-access"><button data-sort="access_1h">${esc(strings.get("entities.table.accesses"))} <small>${esc(strings.get("entities.table.period_tooltip"))}</small></button></th><th class="col-rate"><button data-sort="rate_1h_bps">${esc(strings.get("entities.table.data_rate"))} <small>${esc(strings.get("entities.table.bytes_per_second"))} · ${esc(strings.get("entities.table.period_tooltip"))}</small></button></th><th class="col-reason"><button data-sort="reasons">${esc(strings.get("entities.table.reason"))}</button></th><th class="col-last"><button data-sort="last_access_at">${esc(strings.get("entities.table.last_access"))}</button></th><th class="col-override"><button data-sort="override">${esc(strings.get("entities.table.override"))}</button></th></tr></thead><tbody></tbody></table></div>
         <div class="entity-pager">

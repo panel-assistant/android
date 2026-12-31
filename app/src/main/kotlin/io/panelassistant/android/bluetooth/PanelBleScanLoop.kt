@@ -33,6 +33,8 @@ internal class PanelBleScanLoop<T>(
     /** Drops what the sender holds from a scan that stopped. */
     private val discard: () -> Unit,
     private val publish: (PanelBleStatus) -> Unit,
+    /** Runs on the worker after every look at the switch and Android, also when the status stayed the same. */
+    private val checked: () -> Unit,
     private val log: (String) -> Unit,
     /** Runs on the worker once the loop has stopped for good, e.g. to end the thread. */
     private val onClosed: () -> Unit,
@@ -100,6 +102,7 @@ internal class PanelBleScanLoop<T>(
             postDelayed(recheck, PERMISSION_RECHECK_MS)
             offerPermissions?.invoke()
         }
+        checked()
         val now = status()
         if (now != lastStatus) {
             lastStatus = now

@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Läser in dina entiteter</string>
     <string name="notice_line_reading_entities_total">Läser in dina entiteter – %1$s av cirka %2$s</string>
     <string name="notice_line_building_filter">Bygger den filtrerade listan</string>
-    <string name="notice_line_entities_need_decision">entiteter kräver ett beslut innan kontrollpanelen öppnas</string>
     <string name="notice_line_sign_in_needed">Inget kan läsas in förrän panelen har en inloggning till Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">Den sparade inloggningen fungerar inte längre.</string>
     <string name="notice_line_setup_question">En konfigurationsfråga återstår på den här panelen</string>
-    <string name="notice_attention_explanation">Det är inget fel på Home Assistant. Innan panelen kan öppna kontrollpanelen behöver du svara på en fråga om säkerhetskontrollerna vid inläsningen av dina entiteter.</string>
     <string name="notice_qr_sign_in">Skanna för att logga in från en telefon</string>
     <string name="notice_qr_sign_in_again">Skanna för att logga in igen från en telefon</string>
     <string name="notice_qr_set_up">Skanna för att konfigurera den här panelen från din telefon</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">”%1$s”</string>
     <string name="network_chip_echoes_lost">%1$d av %2$d nätverkskontroller till Home Assistant förlorades under %3$d mätomgångar</string>
     <string name="network_chip_echo_time">Nätverkskontroller till Home Assistant tar %1$s vid p95</string>
+    <string name="notice_line_checks_need_decision">du måste ta ställning till entitetskontrollerna innan filtreringen kan börja</string>
+    <string name="notice_checks_explanation">Det är inget fel på Home Assistant. När panelen läste in dina entiteter stötte den på säkerhetskontroller som kräver ditt svar innan den kan filtrera entiteterna. Välj ett alternativ här, annars öppnas kontrollpanelen utan filter inom två minuter.</string>
+    <string name="voice_failed_hint">Panelen hörde dig men fick inget svar. Kontrollera om det du bad om blev gjort innan du frågar igen.</string>
+    <string name="broadcast_from">Utrop från %1$s</string>
+    <string name="microphone_on">Mikrofonen är på</string>
 </resources>

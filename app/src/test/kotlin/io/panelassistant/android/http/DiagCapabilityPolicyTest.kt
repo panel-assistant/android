@@ -76,7 +76,7 @@ class DiagCapabilityPolicyTest {
             assertEquals("$route without privilege must be degraded", "degraded", cap.status)
             assertEquals(
                 "$route must say it only dims, and why",
-                "DIM ONLY — the backlight stays powered; needs su or the helper daemon for a real off",
+                "DIM ONLY — the backlight stays on, because Panel Assistant has no system access right now",
                 cap.note(englishCatalogue),
             )
         }
@@ -100,18 +100,21 @@ class DiagCapabilityPolicyTest {
         )
         assertTrue(stayOn.note(englishCatalogue), stayOn.note(englishCatalogue).contains("device-admin screen lock"))
 
-        listOf(ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN).forEach { route ->
+        listOf(
+            ScreenOff.SCREEN_TIMEOUT to "the screen cannot sleep until Android lets Panel Assistant modify system settings",
+            ScreenOff.DEVICE_ADMIN to "the screen cannot sleep, because Panel Assistant is not a device admin app in Android",
+        ).forEach { (route, reason) ->
             val none = DiagReader.screenOnOffCapability(route, su = true, daemon = true)
             assertEquals("$route: root is not this route's remedy", "degraded", none.status)
             assertEquals(
-                "DIM ONLY — needs WRITE_SETTINGS or an active device admin to let Android sleep",
+                "DIM ONLY — $reason",
                 none.note(englishCatalogue),
             )
         }
 
         val pin = DiagReader.screenOnOffCapability(ScreenOff.DEVICE_ADMIN, false, false, deviceAdminActive = true, deviceSecure = true)
         assertEquals("ok", pin.status)
-        assertTrue(pin.note(englishCatalogue), pin.note(englishCatalogue).endsWith("a screen lock PIN is set, so waking needs that PIN"))
+        assertTrue(pin.note(englishCatalogue), pin.note(englishCatalogue).endsWith("a screen lock is set, so reaching the dashboard after a wake needs its PIN, pattern or password"))
 
         // Screen-timeout keeps accessibility lock opt-in: without WRITE_SETTINGS or device admin it stays degraded.
         val timeoutA11y = DiagReader.screenOnOffCapability(
@@ -120,7 +123,7 @@ class DiagCapabilityPolicyTest {
         )
         assertEquals("degraded", timeoutA11y.status)
         assertEquals(
-            "DIM ONLY — needs WRITE_SETTINGS or an active device admin to let Android sleep",
+            "DIM ONLY — Android is set to keep the screen on while plugged in, so the screen cannot sleep",
             timeoutA11y.note(englishCatalogue),
         )
 
@@ -131,7 +134,7 @@ class DiagCapabilityPolicyTest {
         )
         assertEquals("ok", a11yReady.status)
         assertEquals(
-            "Android sleep via the accessibility screen lock; any touch wakes it; a wave wakes it once proximity is calibrated; Home Assistant always wakes it; a screen lock PIN is set, so waking needs that PIN",
+            "Android sleep via the accessibility screen lock; any touch wakes it; a wave wakes it once proximity is calibrated; Home Assistant always wakes it; a screen lock is set, so reaching the dashboard after a wake needs its PIN, pattern or password",
             a11yReady.note(englishCatalogue),
         )
 
@@ -149,7 +152,7 @@ class DiagCapabilityPolicyTest {
         )
         assertEquals("degraded", a11yDegraded.status)
         assertEquals(
-            "DIM ONLY — needs the Panel Assistant accessibility service (Android 9+) or an active device admin to let Android sleep",
+            "DIM ONLY — turn on the Panel Assistant accessibility service in Android's settings to let the screen sleep (Android 9 or later)",
             a11yDegraded.note(englishCatalogue),
         )
         assertFalse(a11yDegraded.note(englishCatalogue).contains("WRITE_SETTINGS"))
@@ -168,7 +171,7 @@ class DiagCapabilityPolicyTest {
             DiagReader.screenOnOffCapability(ScreenOff.KEYEVENT, su = true, daemon = false, localWake = emptySet()).note(englishCatalogue),
         )
         assertEquals(
-            "Android sleep via the device-admin screen lock; its button wakes it; Home Assistant always wakes it; a screen lock PIN is set, so waking needs that PIN",
+            "Android sleep via the device-admin screen lock; its button wakes it; Home Assistant always wakes it; a screen lock is set, so reaching the dashboard after a wake needs its PIN, pattern or password",
             DiagReader.screenOnOffCapability(
                 ScreenOff.DEVICE_ADMIN, false, false, deviceAdminActive = true, deviceSecure = true, localWake = setOf(LocalWake.BUTTON),
             ).note(englishCatalogue),
@@ -179,7 +182,7 @@ class DiagCapabilityPolicyTest {
                 .note(englishCatalogue).endsWith("a local touch only where this panel's touchscreen is a platform wake source"),
         )
         assertEquals(
-            "DIM ONLY — needs WRITE_SETTINGS or an active device admin to let Android sleep",
+            "DIM ONLY — the screen cannot sleep until Android lets Panel Assistant modify system settings",
             DiagReader.screenOnOffCapability(ScreenOff.SCREEN_TIMEOUT, false, false, localWake = x2i).note(englishCatalogue),
         )
     }
@@ -277,7 +280,7 @@ class DiagCapabilityPolicyTest {
         val rootless = DiagReader.verifiedOperationsCapability(rootish = false)
         assertEquals("Verified app update / screenshot / display", rootless.name(englishCatalogue))
         assertEquals("none", rootless.status)
-        assertEquals("needs supported privileged panel access", rootless.note(englishCatalogue))
+        assertEquals("limited or unavailable, because Panel Assistant has no system access", rootless.note(englishCatalogue))
     }
 
     @Test fun appVisibleSuIsReportedPrecisely() {
@@ -321,7 +324,7 @@ class DiagCapabilityPolicyTest {
         val unprivileged = DiagReader.screenOnOffCapability(ScreenOff.KEYEVENT, su = false, daemon = false)
         assertEquals("with no privileged injector there is no real off at all", "degraded", unprivileged.status)
         assertEquals(
-            "DIM ONLY — needs su or the helper daemon to inject KEYCODE_SLEEP",
+            "DIM ONLY — the screen cannot sleep, because Panel Assistant has no system access right now",
             unprivileged.note(englishCatalogue),
         )
     }
@@ -468,10 +471,11 @@ class DiagCapabilityPolicyTest {
             sensitivity = "default",
             micGainDb = 6,
             stopWord = false,
+            requireSpeech = "hey_jarvis,okay_nabu",
         )
         assertTrue(line, line.startsWith("[voice] enabled=true microphone=unproven check=no_audio muted=false "))
         assertTrue(line, line.contains("detail=\"read returned 0\" wake_words=[\"okay_nabu\"] pipelines=- "))
-        assertTrue(line, line.endsWith("source=voice_recognition sensitivity=default gain_db=6 stop_word=false route=- aec=- rebuilds=-"))
+        assertTrue(line, line.endsWith("source=voice_recognition sensitivity=default gain_db=6 stop_word=false require_speech=hey_jarvis,okay_nabu route=- aec=- rebuilds=-"))
     }
 
     @Test fun theVoiceLineSaysWhichRouteThePanelCapturesThrough() {
@@ -482,7 +486,7 @@ class DiagCapabilityPolicyTest {
                 io.panelassistant.android.audio.MicrophonePresence.PROVEN,
                 route = io.panelassistant.android.audio.CaptureRouteReport(requested, active, rebuilds = 2),
             ),
-            wakeWords = "", pipelines = "", audioSource = "", sensitivity = "", micGainDb = 0, stopWord = false,
+            wakeWords = "", pipelines = "", audioSource = "", sensitivity = "", micGainDb = 0, stopWord = false, requireSpeech = "",
         )
         val open = line(
             io.panelassistant.android.audio.ActiveCapture(

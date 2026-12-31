@@ -92,11 +92,37 @@ int guard_maintenance_replacement_parent_abort(const char nonce[65]) {
         (replacement.phase == GUARD_REPLACEMENT_REQUESTED ||
          replacement.phase == GUARD_REPLACEMENT_GRANTED) &&
         replacement_boot_current(&replacement) && replacement_old_caller_exact(&replacement) == 0;
-    int removed = safe && unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
+    int removed = 0;
+    if (safe) {
+        guard_empty_sync_mark_pending();
+        removed = unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
+        if (removed) guard_empty_sync_clear_durable();
+    }
     if (dir >= 0) close(dir);
     int revoked = revoke_replacement_lease() == 0;
     pthread_mutex_unlock(&guard_lock);
     return removed && revoked ? 0 : -1;
+}
+
+int guard_maintenance_replacement_parent_abort_requested(void) {
+    if (!guard_maintenance_supervisor_authoritative()) return -1;
+    pthread_mutex_lock(&guard_lock);
+    int dir = open_guard_dir();
+    guard_replacement replacement;
+    int loaded = dir >= 0 ? load_replacement_reconciled(dir, &replacement) : -1;
+    int ok = 0;
+    if (loaded == 0) {
+        ok = 1;
+    } else if (loaded == 1 && replacement.phase == GUARD_REPLACEMENT_REQUESTED &&
+               replacement_boot_current(&replacement) &&
+               replacement_old_caller_exact(&replacement) == 0) {
+        guard_empty_sync_mark_pending();
+        ok = unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
+        if (ok) guard_empty_sync_clear_durable();
+    }
+    if (dir >= 0) close(dir);
+    pthread_mutex_unlock(&guard_lock);
+    return ok ? 0 : -1;
 }
 
 static int adopt_replacement_lease(const char nonce[65], guard_replacement *replacement,
@@ -258,7 +284,8 @@ int guard_maintenance_replacement_supervisor_adopt_app(const char nonce[65]) {
     }
     int flags = fcntl(GUARD_REPLACEMENT_LEASE_FD, F_GETFD, 0);
     if (flags < 0 || fcntl(GUARD_REPLACEMENT_LEASE_FD, F_SETFD,
-                           flags | FD_CLOEXEC) != 0) {
+                           flags | FD_CLOEXEC) != 0 ||
+        guard_empty_sync_ensure_shared() != 0) {
         close(dir);
         return -1;
     }
@@ -278,11 +305,13 @@ int guard_maintenance_replacement_worker_commit_app(const char nonce[65]) {
     int previous_present = parent >= 0
         ? known_file_present(parent, GUARD_APP_HELPER_PREVIOUS) : -1;
     if (loaded == 0 && previous_present == 0 && dir >= 0 && empty_inventory_safe(dir)) {
-        guard_initialized = 1;
+        int synced = !guard_empty_sync_is_pending() || fsync(dir) == 0;
+        if (synced) guard_empty_sync_clear_durable();
+        guard_initialized = synced;
         if (parent >= 0) close(parent);
         close(dir);
         pthread_mutex_unlock(&guard_lock);
-        return 0;
+        return synced ? 0 : -1;
     }
     if (loaded == 1 && previous_present == 0 && parent >= 0 &&
         replacement.phase == GUARD_REPLACEMENT_SWAPPED &&
@@ -291,7 +320,9 @@ int guard_maintenance_replacement_worker_commit_app(const char nonce[65]) {
         app_helper_identity_matches(parent, GUARD_APP_HELPER_LIVE,
             replacement.new_bytes, replacement.new_sha,
             replacement.new_dev, replacement.new_ino) == 0) {
+        guard_empty_sync_mark_pending();
         int resumed = unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
+        if (resumed) guard_empty_sync_clear_durable();
         close(parent);
         close(dir);
         guard_initialized = resumed;
@@ -311,7 +342,12 @@ int guard_maintenance_replacement_worker_commit_app(const char nonce[65]) {
             &previous_bytes, previous_sha, &previous_dev, &previous_ino) == 0 &&
         previous_bytes == replacement.old_bytes && strcmp(previous_sha, replacement.old_sha) == 0;
     int committed = exact && unlinkat(parent, GUARD_APP_HELPER_PREVIOUS, 0) == 0 &&
-        fsync(parent) == 0 && unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
+        fsync(parent) == 0;
+    if (committed) {
+        guard_empty_sync_mark_pending();
+        committed = unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
+        if (committed) guard_empty_sync_clear_durable();
+    }
     if (parent >= 0) close(parent);
     if (dir >= 0) close(dir);
     guard_initialized = committed;
@@ -466,9 +502,12 @@ int guard_reconcile_prior_boot_replacement_at(int parent, int dir, guard_replace
     if (!respect_stale_faults && TEST_FAULT(GUARD_TEST_FAULT_REPLACEMENT_ABORT_AFTER_PREVIOUS))
         return -1;
     if (respect_stale_faults && TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK)) return -1;
+    guard_empty_sync_mark_pending();
     if (unlinkat(dir, GUARD_REPLACEMENT, 0) != 0) return -1;
     if (respect_stale_faults && TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC)) return -1;
-    return fsync(dir) == 0 ? 0 : -1;
+    if (fsync(dir) != 0) return -1;
+    guard_empty_sync_clear_durable();
+    return 0;
 }
 
 int guard_reconcile_prior_boot_stale_at(int parent, int dir, guard_replacement *replacement,
@@ -562,9 +601,13 @@ int guard_reconcile_prior_boot_stale_tmp_at(int parent, int dir) {
             replacement.new_sha, replacement.new_dev, replacement.new_ino);
     if (clean_pre) {
         if (!stale_replacement_custody_exact(parent, dir, &replacement, &journal, boot)) return -1;
-        return !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK) &&
-            unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 &&
-            !TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) && fsync(dir) == 0 ? 0 : -1;
+        if (TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_UNLINK)) return -1;
+        guard_empty_sync_mark_pending();
+        if (unlinkat(dir, GUARD_REPLACEMENT, 0) != 0 ||
+            TEST_FAULT(GUARD_TEST_FAULT_STALE_REPLACEMENT_DIR_SYNC) || fsync(dir) != 0)
+            return -1;
+        guard_empty_sync_clear_durable();
+        return 0;
     }
     return guard_reconcile_prior_boot_stale_at(parent, dir, &replacement, &journal, boot);
 }
@@ -712,6 +755,28 @@ static int bootstrap_foreign_journals_absent(int parent, int guard_dir) {
     return 1;
 }
 
+void sweep_app_helper_stage_uploads(int parent) {
+    int dupfd = openat(parent, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dupfd < 0) return;
+    DIR *stream = fdopendir(dupfd);
+    if (!stream) { close(dupfd); return; }
+    static const char prefix[] = ".hapaneld-helper.app-stage-";
+    const size_t prefix_len = sizeof prefix - 1;
+    int removed = 0;
+    struct dirent *entry;
+    while ((entry = readdir(stream)) != NULL) {
+        if (strncmp(entry->d_name, prefix, prefix_len) != 0 ||
+            !lower_hex_64(entry->d_name + prefix_len)) continue;
+        struct stat st;
+        if (fstatat(parent, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 &&
+            unlinkat(parent, entry->d_name, 0) == 0)
+            removed = 1;
+    }
+    closedir(stream);
+    if (removed) (void)fsync(parent);
+}
+
 static int bootstrap_stage_self(int parent, uint64_t self_bytes, const char self_sha[65]) {
     helper_transaction_lock lock;
     if (acquire_helper_transaction_lock(&lock) != HELPER_TRANSACTION_LOCK_ACQUIRED) return -1;
@@ -721,6 +786,7 @@ static int bootstrap_stage_self(int parent, uint64_t self_bytes, const char self
         (void)release_helper_transaction_lock(&lock);
         return -1;
     }
+    sweep_app_helper_stage_uploads(parent);
     char upload_name[128];
     snprintf(upload_name, sizeof upload_name, ".hapaneld-helper.app-stage-%s", self_sha);
     if (remove_fixed_nondir(parent, upload_name) != 0) {

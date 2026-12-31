@@ -100,16 +100,30 @@ resetFetch = async () => { throw new Error('offline'); };
 await ids['entity-reset'].fire('click');
 await settle();
 assert.equal(alerts.at(-1), undefined, 'reset failures should use the inline status, not an alert');
-assert.match(ids['entity-action-result'].textContent, /Reset failed\. offline/);
+assert.match(ids['entity-action-result'].textContent, /did not answer.*offline/);
 assert.equal(ids['entity-reset'].disabled, false, 'reset remained disabled after rejected fetch');
 assert.equal(ids['entity-auto-static'].disabled, false, 'policy remained disabled after rejected fetch');
 
 resetFetch = async () => response('reset denied', 409);
 await ids['entity-reset'].fire('click');
 await settle();
-assert.match(ids['entity-action-result'].textContent, /Reset failed\. reset denied/);
+assert.match(ids['entity-action-result'].textContent, /did not complete the reset.*reset denied/);
 assert.equal(ids['entity-reset'].disabled, false, 'reset remained disabled after non-2xx response');
 assert.equal(ids['entity-auto-static'].disabled, false, 'policy remained disabled after non-2xx response');
+
+// Panel Assistant took the entities over while this page was open: the page says so instead of naming a retry.
+resetFetch = async () => response({error:'managed_by_panel_assistant',message:'entity filter is managed by Panel Assistant'}, 409);
+await ids['entity-reset'].fire('click');
+await settle();
+assert.match(ids['entity-action-result'].textContent, /Panel Assistant now manages/);
+
+// The sidebar answers a lost connection with a bare 'failed': the reset may have happened.
+const request = window.PaneldTransport.request;
+window.PaneldTransport.request = (op, args) => op === 'dashboard.entities.reset' ? Promise.resolve({outcome:'failed',code:'failed'}) : request.call(window.PaneldTransport, op, args);
+await ids['entity-reset'].fire('click');
+await settle();
+window.PaneldTransport.request = request;
+assert.match(ids['entity-action-result'].textContent, /may or may not have gone through/);
 
 deferPolicy = true;
 const policyRun = ids['entity-auto-static'].fire('change');

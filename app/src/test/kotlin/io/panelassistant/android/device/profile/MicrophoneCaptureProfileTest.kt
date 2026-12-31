@@ -72,6 +72,13 @@ class MicrophoneCaptureProfileTest {
         }
     }
 
+    @Test fun modeNamesAreAcceptedAsTheRouteReadsThemAndKeptAsWritten() {
+        val written = declared.copy(downmix = " LEFT ", preferredDevice = "USB", platformAec = "Off")
+        val yaml = ProfileYaml.serialize(withCapture(written))
+        assertEquals(emptyList<ProfileIssue>(), issuesOf(yaml))
+        assertEquals(written, ProfileYaml.parse(yaml).document?.hardware?.microphoneCapture)
+    }
+
     @Test fun aRouteNeedsAMicrophone() {
         val document = withCapture(declared).let { it.copy(hardware = it.hardware.copy(microphoneDeclared = false)) }
         val issues = ProfileValidator.validate(document, "1.0.0", bundled = false)

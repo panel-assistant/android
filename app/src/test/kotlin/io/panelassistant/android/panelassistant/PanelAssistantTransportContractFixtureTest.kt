@@ -83,7 +83,7 @@ internal class PanelAssistantTransportContractFixtureTest : PanelRuntimeRig() {
         fun sample(key: String) = family.matchEntire(key)?.let { it.groupValues[1] + "1" } ?: key
         val registered = everyChannel().map(::sample).toSet()
         val fixtureChannels = fixture.getJSONArray("channelDescriptors").objects().map { it.getString("channel") }
-        val actions = setOf("reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents", "button", "gesture")
+        val actions = setOf("restart_app", "reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents", "button", "gesture")
         val wires = (registered + fixtureChannels + actions).sorted()
         if (!recordingProducer()) {
             val unregistered = fixtureChannels.filter { sample(it) !in registered + actions }
@@ -255,5 +255,5 @@ internal class PanelAssistantTransportContractFixtureTest : PanelRuntimeRig() {
     }
 }
 
-/** A rendered panel report as the dashboard's Send to the developer hands it over (SupportReport.kt's format). */
+/** A rendered panel report as the dashboard's Support hands it over (SupportReport.kt's format). */
 private const val SUPPORT_REPORT = "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\npanel_app.version: 0.9.8-rc2\n```"

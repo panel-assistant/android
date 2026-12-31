@@ -220,11 +220,11 @@ object PowerSafetyPolicy {
             PowerRiskLevel.SAFE ->
                 "Panel reachability has the required app power locks and a positively observed Android power guard."
             PowerRiskLevel.CAUTION ->
-                "Panel reachability currently depends on only one observed power guard."
+                "Only one of the two protections that keep this panel reachable while its screen is off is active."
             PowerRiskLevel.AT_RISK ->
-                "The panel can suspend or enter Doze after screen-off, making HTTP and background work unreachable."
+                "This panel may go to sleep when its screen turns off. Home Assistant then cannot reach it until it wakes."
             PowerRiskLevel.UNKNOWN ->
-                "Power safety could not be established because one or more Android power probes were unavailable or ambiguous."
+                "Android did not report all of its power settings, so Panel Assistant cannot tell whether this panel stays reachable while its screen is off."
         }
         return PowerSafetyAssessment(
             level = level,

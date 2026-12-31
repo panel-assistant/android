@@ -18,8 +18,11 @@ interface LedController {
     /** Last settled topology; reporting can read this without opening the device or helper socket. */
     val confirmedAbsent: Boolean get() = false
 
-    /** True if the backend can set arbitrary RGB; false = brightness-only (HA publishes no colour). */
+    /** True if the backend can set arbitrary RGB; false = monochrome (HA publishes no colour). */
     fun colorCapable(): Boolean
+
+    /** True if the backend scales brightness (0..255); false = on/off per channel (HA publishes no brightness). */
+    fun brightnessCapable(): Boolean = true
 
     /** Apply one RGB value and report whether the backend confirmed the complete operation. */
     fun setRgb(r: Int, g: Int, b: Int): Boolean
@@ -34,6 +37,7 @@ interface LedController {
 enum class LedBackend(val ready: Boolean, val label: String) {
     LEDJNI(true, "Rockchip /dev/ledjni (RGB)"),
     WS2812(true, "WS2812 /dev/ws2812_pwm (RGB)"),
+    SYSFS(true, "sysfs LED"),
     HELPER_LEDJNI(true, "Rockchip /dev/ledjni helper daemon (RGB)"),
     HELPER_SYSFS(true, "sysfs helper daemon (RGB)"),
     HELPER_LEGACY(true, "helper daemon (RGB)"),
@@ -47,6 +51,7 @@ class NoOpLedController : LedController {
     override fun backend() = LedBackend.ABSENT
     override val confirmedAbsent = true
     override fun colorCapable() = false
+    override fun brightnessCapable() = false
     override fun setRgb(r: Int, g: Int, b: Int) = false
     override fun off() = false
 }
@@ -69,7 +74,8 @@ class NoOpLedController : LedController {
 object LedFactory {
     fun detect(profile: DeviceProfile): LedController = when (profile.ledMechanism) {
         LedMechanism.NONE -> NoOpLedController()
-        LedMechanism.SYSFS_DAEMON -> socket(profile)
+        LedMechanism.SYSFS -> profile.ledSysfs?.let { SysfsLedController(it, profile.ledTransfer) } ?: NoOpLedController()
+        LedMechanism.SYSFS_DAEMON -> SocketLedController(transfer = profile.ledTransfer, sysfs = profile.ledSysfs)
         LedMechanism.RK3576_IOCTL_DAEMON -> socket(profile)
         LedMechanism.RK3576_IOCTL, LedMechanism.AUTODETECT ->
             appDirect(profile, Rk3576LedController(profile.ledTransfer), NativeWs2812())

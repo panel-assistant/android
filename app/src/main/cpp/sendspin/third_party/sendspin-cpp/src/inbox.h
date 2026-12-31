@@ -24,6 +24,8 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -46,13 +48,15 @@ static constexpr uint32_t INBOX_TOPIC_METADATA = 1U << 3;              // Metada
 static constexpr uint32_t INBOX_TOPIC_COLOR = 1U << 4;                 // Color state slot
 static constexpr uint32_t INBOX_TOPIC_PLAYER_COMMAND = 1U << 5;        // Player command slot
 static constexpr uint32_t INBOX_TOPIC_PLAYER_STREAM_PARAMS = 1U << 6;  // Player stream params slot
-static constexpr uint32_t INBOX_TOPIC_VISUALIZER_CONFIG = 1U << 7;     // Visualizer config slot
+static constexpr uint32_t INBOX_TOPIC_VISUALIZER_PASSED = 1U << 7;     // Visualizer drain passed
 static constexpr uint32_t INBOX_TOPIC_ARTWORK_DISPLAY = 1U << 8;       // Artwork display slot
 static constexpr uint32_t INBOX_TOPIC_PERSIST = 1U << 9;               // Owed provider writes slot
 static constexpr uint32_t INBOX_TOPIC_TIME = 1U << 10;                 // Time-sync report slot
-static constexpr uint32_t INBOX_TOPIC_PAIRING = 1U << 11;              // Pairing/trust notes slot
+static constexpr uint32_t INBOX_TOPIC_PAIRING = 1U << 11;              // Pairing notes slot
 static constexpr uint32_t INBOX_TOPIC_HIGH_PERFORMANCE = 1U << 12;     // High-performance requests
 static constexpr uint32_t INBOX_TOPIC_PLAYER_SYNC_IDLE = 1U << 13;     // Sync task left a stream
+static constexpr uint32_t INBOX_TOPIC_SERVER = 1U << 14;               // Server information slot
+static constexpr uint32_t INBOX_TOPIC_VISUALIZER_START = 1U << 15;     // Visualizer start notice
 
 // ============================================================================
 // Event ring types
@@ -89,7 +93,9 @@ struct InboxEvent {
     InboxEventType type{};
     uint8_t code{0};  // Role-local enum value; 0 when unused
     /// Producer-defined sequence number, 0 when unused: the stream ordinal of a player
-    /// STREAM_START, which the drain hands back to the sync task as its start acknowledgement.
+    /// STREAM_START, which the drain hands back to the sync task as its start acknowledgement, or
+    /// a visualizer stream event's lifecycle ordinal, which the drain hands back to the drain
+    /// thread likewise.
     uint16_t serial{0};
     /// Teardown generation of the producing role at push time, 0 for events that have none; the
     /// consumer drops a mismatch so an event queued before a teardown cannot act after it (see
@@ -117,18 +123,21 @@ class InboxSlot;
  * the inbox mutex is held. merge() functors passed to InboxSlot must be pure data operations on
  * the slot value, so nothing that calls back into application code. The Inbox mutex is a leaf, like
  * every library lock (docs/conventions.md): nothing takes another library lock while holding it,
- * and nothing locks the Inbox while holding another library lock.
+ * and nothing locks the Inbox while holding another library lock. So no slot takes a payload
+ * conditionally on a server-clock deadline, whose clock read takes a lock of its own: a role whose
+ * state waits for one decides with no lock held (ScheduledStateSlot). Every critical section is a
+ * short copy of bounded size; the largest is documented at MetadataRole::Impl::fill_place().
  *
  * @code
  * Inbox inbox;
- * InboxSlot<GroupUpdateObject> group_slot(inbox, INBOX_TOPIC_GROUP);
+ * InboxSlot<GroupUpdatePayload> group_slot(inbox, INBOX_TOPIC_GROUP);
  *
  * // Producer thread:
  * group_slot.write(update);
  *
  * // Main loop:
  * if (inbox.poll() & INBOX_TOPIC_GROUP) {
- *     GroupUpdateObject update;
+ *     GroupUpdatePayload update;
  *     if (group_slot.take(update)) { ... }
  * }
  * @endcode
@@ -195,6 +204,27 @@ public:
         return n;
     }
 
+    /// @brief Blocks the main loop until something was queued or wake() was called since the last
+    /// wait, or for at most `timeout_ms`.
+    ///
+    /// Waits on its own flag, not on the topic bits: a drain may leave a bit set on purpose (stream
+    /// params behind a held END), and waiting on the bits would then spin. Built for an Android API
+    /// below 30, as here, the timed wait uses the wall clock, so a clock stepped back can lengthen
+    /// it. Correctness therefore rests on the signal; the timeout only recovers a *_CLEARED event
+    /// the full ring dropped.
+    void wait(uint32_t timeout_ms) {
+        std::unique_lock<std::mutex> lock(this->mutex_);
+        this->work_ready_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                                   [this] { return this->signalled_; });
+        this->signalled_ = false;
+    }
+
+    /// @brief Ends the current wait(), or the next one if none is running. Any thread.
+    void wake() {
+        std::lock_guard<std::mutex> lock(this->mutex_);
+        this->signal_locked();
+    }
+
     /// @brief Discards all pending ring events
     void reset_events() {
         std::lock_guard<std::mutex> lock(this->mutex_);
@@ -207,6 +237,13 @@ private:
     /// @brief Sets `bit` in the dirty-topic mask. Caller must hold `mutex_`
     void set_bit_locked(uint32_t bit) {
         this->pending_.fetch_or(bit, std::memory_order_release);
+        this->signal_locked();
+    }
+
+    /// @brief Ends the main loop's wait(). Caller must hold `mutex_`
+    void signal_locked() {
+        this->signalled_ = true;
+        this->work_ready_.notify_one();
     }
 
     /// @brief Clears `bit` in the dirty-topic mask. Caller must hold `mutex_`
@@ -232,6 +269,7 @@ private:
 
     // Struct fields
     std::mutex mutex_;
+    std::condition_variable work_ready_;
     std::array<InboxEvent, EVENT_CAPACITY> events_{};
 
     // size_t fields
@@ -243,17 +281,21 @@ private:
     // copy-pasted bind() reusing a bit, which would otherwise drop wakeups intermittently.
     uint32_t claimed_bits_{INBOX_TOPIC_EVENTS};
     std::atomic<uint32_t> pending_{0};
+
+    // 8-bit fields
+    bool signalled_{false};  // Work or a wake() since the last wait(). Guarded by mutex_
 };
 
-/// @brief Pushes a lifecycle event, logging a drop if the ring is full
+/// @brief Pushes a payload-free lifecycle event, logging a drop if the ring is full
 ///
 /// Shared by the role stream-event and cleared-event producers. `epoch` stamps the producing
 /// role's teardown generation onto the event for event_is_current() to check; it is required,
 /// not defaulted, because an event stamped 0 by omission reads as "the role was never torn
 /// down". `error_level` logs the drop at ERROR rather than WARN: use it for events whose loss
 /// wedges the stream (player START/END), not for the idempotent CLEARED events. `serial` is the
-/// event's InboxEvent::serial. `received_us` is the event's InboxEvent::received_us.
-inline void push_event_or_log(Inbox* inbox, InboxEventType type, uint8_t code, const char* tag,
+/// event's InboxEvent::serial and `received_us` its InboxEvent::received_us.
+/// @return false when the event was dropped, for a producer that must make up for its loss.
+inline bool push_event_or_log(Inbox* inbox, InboxEventType type, uint8_t code, const char* tag,
                               const char* what, uint32_t epoch, bool error_level = false,
                               uint16_t serial = 0, int64_t received_us = 0) {
     InboxEvent event{};
@@ -268,7 +310,9 @@ inline void push_event_or_log(Inbox* inbox, InboxEventType type, uint8_t code, c
         } else {
             SS_LOGW(tag, "Inbox event ring full; dropping %s", what);
         }
+        return false;
     }
+    return true;
 }
 
 /// @brief Whether count `a` is later than `b`, across the unsigned counter's wrap
@@ -329,6 +373,16 @@ public:
     InboxSlot(Inbox& inbox, uint32_t topic_bit) {
         this->bind(inbox, topic_bit);
     }
+
+    /// @brief Constructs bound to `inbox`, holding `clean` as the clean value, such as a vector
+    /// reserved ahead so the first update() does not allocate
+    InboxSlot(Inbox& inbox, uint32_t topic_bit, T clean) : slot_(std::move(clean)) {
+        this->bind(inbox, topic_bit);
+    }
+
+    /// @brief Constructs unbound, holding `initial`, for a value read() and settle() keep in the
+    /// slot between drains rather than reset (see bind())
+    explicit InboxSlot(T initial) : slot_(std::move(initial)) {}
 
     ~InboxSlot() {
         // Release the bit claim so a replacement slot (e.g. a role re-added before start) can
@@ -406,9 +460,10 @@ public:
     }
 
     /// @brief Edits a pending value in place with fn(T& current), which returns whether anything
-    /// is still pending; when it returns false the slot is cleaned and its topic bit cleared, so
-    /// an edit that leaves nothing behind wakes no drain. A clean slot is left untouched. `fn`
-    /// runs under the Inbox mutex: a pure data operation only.
+    /// is still pending; when it returns false it leaves `current` as the slot's clean value (the
+    /// storage of an emptied vector stays with the slot), and the slot is cleaned and its topic
+    /// bit cleared, so an edit that leaves nothing behind wakes no drain. A clean slot is left
+    /// untouched. `fn` runs under the Inbox mutex: a pure data operation only.
     template <typename EditFn>
     void edit(EditFn&& fn) {
         if (!this->check_bound()) {
@@ -418,7 +473,37 @@ public:
         if (!this->dirty_ || fn(this->slot_)) {
             return;
         }
-        this->slot_ = T{};
+        this->dirty_ = false;
+        this->inbox_->clear_bit_locked(this->topic_bit_);
+    }
+
+    /// @brief Calls fn(const T& current) under the Inbox mutex, pending or not, and returns what it
+    /// returns: for a value that stays in the slot after a drain decided on it. `fn` runs under
+    /// the Inbox mutex: a pure data operation only.
+    template <typename ReadFn>
+    auto read(ReadFn&& fn) const {
+        using Result = std::invoke_result_t<ReadFn&, const T&>;
+        if (!this->check_bound()) {
+            return Result{};
+        }
+        std::lock_guard<std::mutex> lock(this->inbox_->mutex_);
+        return fn(static_cast<const T&>(this->slot_));
+    }
+
+    /// @brief Changes the value in place with fn(T& current), pending or not; fn returns whether
+    /// anything is still pending, as for edit(): false cleans the slot and clears its topic bit,
+    /// keeping the value as fn left it, and true leaves the slot as pending as it was. For a value
+    /// that stays in the slot after a drain decided on it, unlike edit(), which leaves a clean slot
+    /// untouched. `fn` runs under the Inbox mutex: a pure data operation only.
+    template <typename SettleFn>
+    void settle(SettleFn&& fn) {
+        if (!this->check_bound()) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(this->inbox_->mutex_);
+        if (fn(this->slot_)) {
+            return;
+        }
         this->dirty_ = false;
         this->inbox_->clear_bit_locked(this->topic_bit_);
     }
@@ -435,6 +520,27 @@ public:
         }
         out = std::move(this->slot_);
         this->slot_ = T{};
+        this->dirty_ = false;
+        this->inbox_->clear_bit_locked(this->topic_bit_);
+        return true;
+    }
+
+    /// @brief Swap the accumulated value into `out` if dirty, the slot keeping `out`'s previous
+    /// value as its clean value
+    ///
+    /// For a value whose storage should stay put, such as a reserved vector: the caller passes
+    /// one it has emptied, and the two buffers trade places on every take instead of the slot
+    /// starting over with an empty one.
+    /// @return true if a value was taken, false if the slot was clean or unbound.
+    bool exchange(T& out) {
+        if (!this->check_bound()) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(this->inbox_->mutex_);
+        if (!this->dirty_) {
+            return false;
+        }
+        std::swap(out, this->slot_);
         this->dirty_ = false;
         this->inbox_->clear_bit_locked(this->topic_bit_);
         return true;
@@ -488,8 +594,9 @@ private:
  * Every write and merge keeps the newest generation's content: a delta stamped with a later
  * generation than the pending content replaces it, and one stamped with an earlier generation
  * than the pending content is dropped, so a producer that lost a race with a teardown cannot
- * revive the content the teardown discarded. Lives on the shared Inbox mutex like every
- * InboxSlot; no lock of its own.
+ * revive the content the teardown discarded. A drain that takes a payload belonging to an event it
+ * already holds, rather than at its head, takes it with take_stamped() under that event's stamp.
+ * Lives on the shared Inbox mutex like every InboxSlot; no lock of its own.
  */
 template <typename T>
 class GenerationSlot {
@@ -502,9 +609,9 @@ public:
     }
 
     /// @brief Overwrites the pending payload (latest-wins) unless it belongs to a later generation
-    /// @param value The payload.
+    /// @param value The payload, taken by reference for the reason merge() states.
     /// @param generation The producing role's teardown generation the payload was admitted under.
-    void write(T value, uint32_t generation) {
+    void write(T&& value, uint32_t generation) {
         this->merge([](T& current, T&& delta) { current = std::move(delta); }, std::move(value),
                     generation);
     }
@@ -512,7 +619,7 @@ public:
     /// @brief Merges a delta into the pending payload with fn(T& current, T&& delta), under the
     /// rule in the class comment. `fn` runs under the Inbox mutex: a pure data operation only.
     /// The delta is taken and merged by reference: a by-value or stamped copy would put another
-    /// payload, a metadata state's strings among them, on the protocol task's stack.
+    /// payload on the protocol task's stack.
     template <typename MergeFn>
     void merge(MergeFn&& fn, T&& delta, uint32_t generation) {
         this->slot_.update([&fn, &delta, generation](Stamped& current) {
@@ -538,6 +645,29 @@ public:
         out = std::move(taken.value);
         generation = taken.generation;
         return true;
+    }
+
+    /// @brief Moves the pending payload out only when it is stamped `generation`, for a payload
+    /// that belongs to something the drain already holds (the player's stream parameters, taken
+    /// with their STREAM_START): one stamped with a later generation stays pending for its own
+    /// taker, and one stamped with an earlier generation is discarded
+    /// @return false when no payload stamped `generation` was pending.
+    bool take_stamped(T& out, uint32_t generation) {
+        bool taken = false;
+        this->slot_.edit([&out, &taken, generation](Stamped& current) {
+            if (current.generation != generation) {
+                if (count_after(current.generation, generation)) {
+                    return true;  // A later generation's: left for its own taker
+                }
+                current = Stamped{};
+                return false;
+            }
+            out = std::move(current.value);
+            current = Stamped{};
+            taken = true;
+            return false;
+        });
+        return taken;
     }
 
     /// @brief Discards the pending payload

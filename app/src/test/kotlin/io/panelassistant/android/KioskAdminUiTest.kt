@@ -31,7 +31,7 @@ class KioskAdminUiTest {
             dashboardRecoveryBlocked = false,
             currentVersionCode = 336L,
             lastShownVersionCode = 336L,
-            explicitAdminEntry = true,
+            entry = LaunchEntry.ADMIN_TILE,
         )
         val owners = KioskAdminUiOwners()
         val intro = Any()

@@ -341,6 +341,7 @@ class SettingsBehaviorContractTest {
             "auto_brightness_ha_entity" to "sensor.contract_lux",
             "voice_wake_words" to "[\"hey_jarvis\"]",
             "voice_pipelines" to "{\"hey_jarvis\":\"contract-pipeline\"}",
+            "voice_require_speech" to "[\"hey_jarvis\"]",
             "gesture_overrides" to "{\"two_down\":\"launcher\"}",
             "ha_trusted_certificates" to javaClass.getResource("/ha-server-trust/selfA.pem")!!.readText(),
         )
@@ -383,7 +384,6 @@ class SettingsBehaviorContractTest {
         var snapshot = linkedMapOf<String, Any>()
         override fun initialize(): Map<String, Any> = snapshot.toMap()
         override fun persist(mutation: StateMutation): Boolean {
-            if (mutation.clear) snapshot.clear()
             mutation.changes.forEach { (key, value) ->
                 if (value == null) snapshot.remove(key) else snapshot[key] = value
             }

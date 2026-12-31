@@ -27,13 +27,12 @@ class StorageHealthHttpProjectionTest {
 
         val result = refreshedStatusStorage(
             refreshRequested = true,
-            refreshUpdates = { events += "updates" },
             refreshStorage = { events += "storage"; fresh },
             cachedStorage = { error("refresh must not reuse cached storage") },
         )
         events += "status-json"
 
-        assertEquals(listOf("updates", "storage", "status-json"), events)
+        assertEquals(listOf("storage", "status-json"), events)
         assertEquals(fresh, result.snapshot)
         assertTrue(result.fresh)
         assertEquals(
@@ -46,7 +45,6 @@ class StorageHealthHttpProjectionTest {
         val cachedHealthy = snapshot(StorageHealthSeverity.HEALTHY)
         val result = refreshedStatusStorage(
             refreshRequested = true,
-            refreshUpdates = {},
             refreshStorage = { null },
             cachedStorage = { cachedHealthy },
         )
@@ -55,6 +53,15 @@ class StorageHealthHttpProjectionTest {
         assertFalse(result.fresh)
         assertNull(databaseObservationProof(true, "0123456789abcdef0123456789abcdef", result))
         assertNull(databaseObservationProof(true, "ABCDEF0123456789ABCDEF0123456789", result.copy(fresh = true)))
+    }
+
+    @Test fun incompleteRefreshStillShowsAKnownDatabaseFailure() = runBlocking {
+        val failed = snapshot(StorageHealthSeverity.DATABASE_FAILURE, StorageDatabaseFailureKind.CORRUPTION, null)
+        val result = refreshedStatusStorage(true, { null }, { failed })
+
+        assertEquals(failed, result.snapshot)
+        assertFalse(result.fresh)
+        assertNull(databaseObservationProof(true, "0123456789abcdef0123456789abcdef", result))
     }
 
     @Test fun uncheckedIsExplicitWithoutInventingMetricsOrWarning() {
@@ -96,7 +103,7 @@ class StorageHealthHttpProjectionTest {
         assertTrue(json.getString("action").startsWith("Review free space and WAL/database-file growth"))
         val banner = storageBanner(projection, englishCatalogue)
         assertTrue(banner.startsWith("<div class=\"notice\" data-severity=\"warning\">"))
-        assertTrue(banner.contains("<b class=\"notice-title\">Storage pressure: warning</b>"))
+        assertTrue(banner.contains("<b class=\"notice-title\">Storage is running low</b>"))
     }
 
     private fun remediation(verdict: StorageRemediationVerdict) = StorageRemediationSummary(
@@ -171,7 +178,7 @@ class StorageHealthHttpProjectionTest {
     @Test fun criticalAndDatabaseFailureUsePersistentSeverityCopyWithoutRawFailureText() {
         val critical = HealthAudit.storage(snapshot(StorageHealthSeverity.CRITICAL))
         assertTrue(storageBanner(critical, englishCatalogue).startsWith("<div class=\"notice\" data-severity=\"action_needed\">"))
-        assertTrue(storageNotice(critical, englishCatalogue)!!.wire().contains("Recover storage headroom or address WAL growth now"))
+        assertTrue(storageNotice(critical, englishCatalogue)!!.wire().contains("300.0 MiB"))
 
         val failure = HealthAudit.storage(
             snapshot(
@@ -183,8 +190,7 @@ class StorageHealthHttpProjectionTest {
         val json = JSONObject(failure.statusJson())
         assertEquals("storage_full", json.getString("failure"))
         assertEquals("critical", json.getString("pressure_state"))
-        assertTrue(storageBanner(failure, englishCatalogue).contains("recovery is not yet verified"))
-        assertTrue(storageBanner(failure, englishCatalogue).contains("storage-full"))
+        assertTrue(storageBanner(failure, englishCatalogue).contains("ran out of storage while saving"))
         assertTrue(failure.diagnosticLine().contains("failure=storage_full"))
         assertFalse(failure.diagnosticLine().contains("config_write"))
 

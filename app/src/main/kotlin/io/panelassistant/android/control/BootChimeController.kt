@@ -55,13 +55,16 @@ class BootChimeController internal constructor(
      * Apply the transition and report what the attempt learned. A caller that journals unapplied intent
      * needs to tell a panel that has no path to this hardware from one that merely failed this time —
      * only the attempt itself knows, and a snapshot or persistence failure here is always retryable.
+     *
+     * An ON is stored before the volumes are written, so the next start completes one that failed, unless
+     * [storeOnceApplied]: the All panels value, which its reconcile tries again for as long as it is not stored.
      */
     @Synchronized
-    internal fun apply(on: Boolean): ControlApplyOutcome {
+    internal fun apply(on: Boolean, storeOnceApplied: Boolean = false): ControlApplyOutcome {
         if (on) {
             if (!ensureSnapshot()) return ControlApplyOutcome.FAILED
-            setConfigured(true)
-            return silenceAndRecord()
+            if (!storeOnceApplied) setConfigured(true)
+            return silenceAndRecord().also { if (storeOnceApplied && it.applied) setConfigured(true) }
         }
 
         val prior = stateStore.load()

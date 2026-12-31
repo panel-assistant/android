@@ -51,7 +51,16 @@ class HaConnectionRoutesTest {
         "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296" +
         "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
     private fun server() = Endpoint().also { servers += it }
-    @After fun close() { servers.forEach { it.close() }; HaCredentialManager.forgetRefusal() }
+    // Background checks have tests of their own (HaAddressBookTest); held here, they add no request to a count.
+    private val heldChecks = CopyOnWriteArrayList<Runnable>()
+    private val inBackground = HaConnectionRoutes.inBackground
+    @org.junit.Before fun holdBackgroundChecks() { HaConnectionRoutes.inBackground = { heldChecks += it } }
+    @After fun close() {
+        servers.forEach { it.close() }
+        heldChecks.forEach(Runnable::run)
+        HaConnectionRoutes.inBackground = inBackground
+        HaCredentialManager.forgetRefusal()
+    }
 
     @Test fun oldPeerWithoutAdvertisementKeepsConfiguredCredentialRoute() {
         val ha = server()
@@ -680,7 +689,9 @@ class HaConnectionRoutesTest {
         assertEquals("the route and its epoch hold", before, after)
         assertEquals(emptyList<RendererRebuildCause>(), rebuildCauses(before, after))
         assertEquals("the stalled connection was retried on a fresh one", 2, configured.connections.get())
-        assertTrue("the peer was never needed", peer.requests.isEmpty())
+        assertTrue("the peer is asked who it is and never signed in to",
+            peer.requests.all { it.path == "/api/panel_assistant/instance" })
+        assertNoProofCredentials(peer)
     }
 
     @Test fun reusedAccessTokenStillRequiresInstanceProof() {
@@ -937,6 +948,62 @@ class HaConnectionRoutesTest {
         assertEquals(1, endpoint.requests.count { it.path == "/auth/token" })
     }
 
+    /** Home Assistant answers at the configured address but did not load Panel Assistant: safe mode, a failed
+     *  setup, or the last panel entry deleted before a restart. */
+    @Test fun theDashboardStillOpensAfterHomeAssistantRestartsWithoutPanelAssistant() = runTest {
+        val ha = server()
+        val (config, values) = config(ha.url)
+        values["ha_token"] = "held"
+        values["ha_token_expiry"] = Long.MAX_VALUE
+        val native = native(config, Socket { result ->
+            result.put("entry_id", "entry")
+                .put("connection", JSONObject().put("instance_id", instance).put("user_id", user).put("urls", JSONArray()))
+        })
+        native.owner.replaceDemand(PanelAssistantTransportDemand(HaConnectionRoutes.current(config).owner, helloIdentity))
+        runCurrent()
+        assertTrue(HaConnectionRoutes.hasLearned(config))
+        native.owner.close()
+        runCurrent()
+
+        suspend fun dashboard() = DashboardV2CompatibilityProbe(Config(preferences(values, true))).check()
+        val live = DashboardV2ProbeResult.Compatible("2026.5.0")
+        assertEquals(live, dashboard())
+        ha.panelAssistantLoaded = false
+        assertEquals(live, dashboard())
+        assertEquals(2, ha.requests.count { it.path == "/api/config" && it.authorization == "Bearer held" })
+        ha.panelAssistantLoaded = true
+        ha.identity = "d".repeat(32)
+        assertTrue(dashboard() is DashboardV2ProbeResult.Unavailable)
+        assertEquals(2, ha.requests.count { it.path == "/api/config" })
+    }
+
+    @Test fun onlyTheConfiguredAddressCanRefreshWithoutPanelAssistantAndAProvedPeerWinsAgain() {
+        val ha = server()
+        val peer = server()
+        val other = server().apply { panelAssistantLoaded = false }
+        val (config, _) = config(ha.url)
+        assertTrue(learn(config, peer.url, other.url))
+        val provider = DashboardHaApiSessionProvider(config)
+        ha.status = 401
+        assertEquals(peer.url, provider.resolve(force = true).baseUrl)
+        peer.panelAssistantLoaded = false
+        assertNull(provider.resolve(force = true).accessToken)
+        ha.status = 200
+        ha.panelAssistantLoaded = false
+        val fallback = provider.resolve(force = true)
+        assertEquals("fresh", fallback.accessToken)
+        assertEquals(ha.url, fallback.baseUrl)
+        assertEquals(1, ha.requests.count { it.path == "/auth/token" })
+        assertEquals(1, peer.requests.count { it.path == "/auth/token" })
+
+        peer.panelAssistantLoaded = true
+        assertEquals(peer.url, provider.resolve(force = true).baseUrl)
+        assertEquals(2, peer.requests.count { it.path == "/auth/token" })
+        assertNoProofCredentials(peer)
+        assertEquals(setOf("/api/panel_assistant/instance"), other.requests.map { it.path }.toSet())
+        assertNoProofCredentials(ha)
+    }
+
     @Test fun advertisedRoutesRejectNonOriginsAndUnsupportedSchemes() {
         for (url in listOf("ftp://ha.example", "https://user:password@ha.example", "https://ha.example/path",
                 "https://ha.example?token=x", "https://ha.example#fragment", "https://ha.example:0")) {
@@ -1016,8 +1083,12 @@ class HaConnectionRoutesTest {
     }
 
     private fun advertisement(vararg urls: String) = HaConnectionAdvertisement(instance, user, urls.toList())
-    private fun learn(config: Config, vararg urls: String) =
-        HaConnectionRoutes.learn(config, HaConnectionRoutes.current(config), advertisement(*urls))
+    /** An accepted hello naming [urls], each of which this panel has reached before. */
+    private fun learn(config: Config, vararg urls: String): Boolean =
+        HaConnectionRoutes.learn(config, HaConnectionRoutes.current(config), advertisement(*urls)).also {
+            val owner = HaConnectionRoutes.ownerKey(config)
+            HaAddressBook.write(config, owner, instance, HaAddressBook.read(config, owner, instance).map(HaAddress::answered))
+        }
     private fun assertNoProofCredentials(endpoint: Endpoint) {
         endpoint.requests.filter { it.path == "/api/panel_assistant/instance" }.forEach {
             assertNull(it.authorization)
@@ -1075,6 +1146,8 @@ class HaConnectionRoutesTest {
         @Volatile var tokenStatus = 200
         @Volatile var identity = "a".repeat(32)
         @Volatile var location = ""
+        /** False answers 404 at Panel Assistant's own paths while the rest of Home Assistant works. */
+        @Volatile var panelAssistantLoaded = true
         @Volatile var holdToken = CountDownLatch(0)
         val tokenArrived = CountDownLatch(1)
         val requests = CopyOnWriteArrayList<Request>()
@@ -1088,10 +1161,16 @@ class HaConnectionRoutesTest {
                 val token = path == "/auth/token"
                 if (token) { tokenArrived.countDown(); holdToken.await(10, TimeUnit.SECONDS) }
                 val body = if (token) """{"access_token":"fresh","expires_in":1800}"""
+                    else if (path == "/api/config") """{"version":"2026.5.0"}"""
                     else """{"instance_id":"$identity"}"""
                 if (location.isNotBlank()) exchange.responseHeaders.set("Location", location)
                 val bytes = body.toByteArray()
-                exchange.sendResponseHeaders(if (token) tokenStatus else status, bytes.size.toLong())
+                val code = when {
+                    token -> tokenStatus
+                    !panelAssistantLoaded && path.startsWith("/api/panel_assistant/") -> 404
+                    else -> status
+                }
+                exchange.sendResponseHeaders(code, bytes.size.toLong())
                 exchange.responseBody.use { it.write(bytes) }
             }
             start()

@@ -8,6 +8,7 @@ import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.WakeOutcome
 import io.panelassistant.android.gesture.PanelGestureDispatcher
 import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.media.PanelMediaPlayer
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.SingleFlightExecutor
 
@@ -25,6 +26,8 @@ internal class ServiceGestures(
     private val controls: () -> ServiceSystemControls,
     private val commands: () -> PanelCommandDispatcher,
     private val voice: () -> VoiceAssistantCoordinator,
+    private val media: () -> PanelMediaPlayer,
+    private val waveDetected: () -> Boolean,
 ) : PanelGestureDispatcher.Service {
     private val worker = SingleFlightExecutor("ha-paneld-gesture")
 
@@ -46,7 +49,9 @@ internal class ServiceGestures(
         if (!submitted) Log.i(TAG, "gesture action $action dropped: the previous one is still running")
     }
 
-    override fun wake() = run("wake") {
+    override fun wake() = run("wake") { wakeScreen() }
+
+    private fun wakeScreen() {
         if (screen().ensureOn() == WakeOutcome.WOKEN) core().publishScreenOn()
     }
 
@@ -59,13 +64,20 @@ internal class ServiceGestures(
         controls().navbar.stepBrightness(up)
     }
 
-    override fun navbar() = run("navbar") { BuiltinDashboard.requestNavbarReveal() }
+    // The worker accepts a single action at a time. Keep the wake and what it reveals in that action.
+    override fun navbar(wakeFirst: Boolean) = run("navbar") {
+        if (wakeFirst) wakeScreen()
+        BuiltinDashboard.requestNavbarReveal()
+    }
 
-    override fun launcher() = run("launcher") {
+    override fun launcher(wakeFirst: Boolean) = run("launcher") {
         // Kiosk lock keeps the panel on its dashboard, as the launcher command does.
         if (config().kioskLock) {
             Log.i(TAG, "gesture launcher refused: the dashboard is locked")
-        } else if (!controls().system.launchLauncher(config().launcherPackage)) {
+            return@run
+        }
+        if (wakeFirst) wakeScreen()
+        if (!controls().system.launchLauncher(config().launcherPackage)) {
             Log.w(TAG, "gesture launcher did not open")
         }
     }
@@ -80,6 +92,12 @@ internal class ServiceGestures(
         val result = voice().trigger()
         if (result != VoiceTestTrigger.Result.Accepted) Log.i(TAG, "gesture Assist not started: $result")
     }
+
+    override fun assistStop() = run("assist_stop") { voice().stopAssist() }
+
+    override fun playPause() = run("play_pause") { media().playPause() }
+
+    override fun detectsWave() = waveDetected()
 
     override fun report(trigger: String, action: String) = core().publishGesture(trigger, action)
 

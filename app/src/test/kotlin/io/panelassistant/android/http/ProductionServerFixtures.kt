@@ -73,11 +73,11 @@ internal fun withFullReadServer(block: (Config, PaneldServerHttpFixture) -> Unit
 
 
 /** A restore invalidates the management caches. Keep subsequent reads grounded in available hardware. */
-internal fun PaneldServerHttpFixture.enableRestoreCapabilityRefresh() {
+internal fun PaneldServerHttpFixture.enableRestoreCapabilityRefresh(capabilities: Capabilities = Capabilities()) {
     val observations = ManagementObservations(
         context,
         io.panelassistant.android.control.DensityController(canSu = false),
-        { ManagementProjection(emptyMap(), emptyMap(), Capabilities(), emptyList(), wifiChronic = false) },
+        { ManagementProjection(emptyMap(), emptyMap(), capabilities, emptyList(), wifiChronic = false) },
         { _, _ -> error("Unexpected diagnostics") },
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
         { true },
@@ -170,12 +170,10 @@ internal fun routeServer(
         reconcile = { _, _ -> error("Stopped route fixture must not actuate packages") },
         stopping = { true },
     ).also { check(it.closeAndJoin(1_000)) })
-    val mutationLock = Any()
-    fixtureSetField(server, "directConfigMutationLock", mutationLock)
+    fixtureSetField(server, "directConfigMutationLock", Any())
     fixtureSetField(server, "haArea", HaAreaRuntime(
         config,
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job().apply { cancel() }),
-        mutationLock,
     ) { true })
     fixtureSetField(server, "revisions", RevisionStore(scratchDirectory("config-route-revisions").toFile()))
     fixtureSetField(server, "powerSafety", { safePowerAssessment() })
@@ -208,6 +206,8 @@ internal fun safePowerAssessment(): PowerSafetyAssessment = PowerSafetyAssessmen
 
 internal class JdbcStatePersistence(private val database: File) : StateNamespacePersistence {
     var failWrites = false
+    /** Refuse the database another page, so a write that needs one fails as it does on a full disk. */
+    var diskFull = false
     /** Every key each durable commit wrote, in order. */
     val written = mutableListOf<Set<String>>()
     init {
@@ -233,7 +233,6 @@ internal class JdbcStatePersistence(private val database: File) : StateNamespace
 
     override fun persist(mutation: StateMutation): Boolean = transaction { connection ->
         written += mutation.changes.keys
-        if (mutation.clear) connection.createStatement().use { it.executeUpdate("DELETE FROM app_state") }
         mutation.changes.forEach { (key, value) ->
             if (value == null) {
                 connection.prepareStatement("DELETE FROM app_state WHERE state_key=?").use {
@@ -270,7 +269,10 @@ internal class JdbcStatePersistence(private val database: File) : StateNamespace
         }
     }.isSuccess
 
-    private fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite:${database.absolutePath}")
+    private fun connection(): Connection = DriverManager.getConnection("jdbc:sqlite:${database.absolutePath}").also {
+        // SQLite raises a limit below the current size to the current size.
+        if (diskFull) it.createStatement().use { statement -> statement.execute("PRAGMA max_page_count=1") }
+    }
 
     private fun encode(value: Any): Pair<String, String> = when (value) {
         is Boolean -> "boolean" to value.toString()

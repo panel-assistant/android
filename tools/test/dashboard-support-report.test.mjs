@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { browserTest, chrome, deferred, json, startHarness } from './fixtures/browser-harness.mjs';
 
 // ---------------------------------------------------------------------------------------------
-// Send to the developer on the dashboard's Capabilities card. The first press says what is sent and who
-// reads it; only the second sends. The panel answers the reference to quote, or an error that leaves the
-// owner with the diagnostics dump to share by hand. The markup is DashboardPage.kt's capNote.
+// Ask the developer on the dashboard's Capabilities card: the same page as in Home Assistant Repairs. Automatic is
+// marked already and sends on Submit; Manual shows the diagnostics dump to copy. Nothing is sent or read before Submit.
+
+const english = JSON.parse(readFileSync(new URL('../../app/src/main/assets/i18n/en.json', import.meta.url))).strings;
+const say = (key) => english[`dashboard.support_report.${key}`].text;
+// The dialog as DashboardPage.kt writes it, with its English.
+const kotlin = readFileSync(new URL('../../app/src/main/kotlin/io/panelassistant/android/http/DashboardPage.kt', import.meta.url), 'utf8');
+const dialog = kotlin.match(/<dialog id="support-dialog"[^]*?<\/dialog>/)[0].replace(/\$\{text\("(\w+)"\)\}/g, (_, key) => say(key));
+const DUMP = '[device] model=NSPanel\n[app] version=1.1.0\n';
 
 function fixture() {
   return `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/info.css">${i18nBridge({ strings: {} })}</head>
@@ -16,101 +23,136 @@ function fixture() {
     <table id="noisyentities"></table><small id="smhdr"></small><small id="perfage"></small><small id="sensage"></small>
     <small id="insthdr"></small><table id="senstbl"></table><p id="insthint"></p><div id="ctlzone"></div>
     <div id="dashboard-cards"><div class="card" data-layout-key="captbl"><h2>Capabilities</h2><table id="captbl"></table>
-    <p class="note"><a href="api/v1/diag" data-op="diag" data-relay-only data-file="diag.txt" target="_blank">⭳ Diagnostics dump</a> — a copy-paste report.</p>
-    <div class="note" id="supportreport"><button type="button" class="pbtn" id="supportreportsend" onclick="supportReportSend()">Send to the developer</button> <button type="button" class="pbtn" id="supportreportcancel" onclick="supportReportCancel()" hidden>Cancel</button>
-    <p id="supportreportmsg" role="status" aria-live="polite">Having a problem with this panel? Send its diagnostics dump and recent log lines to the developer.</p></div>
+    <button type="button" class="pbtn" id="support-open" onclick="supportOpen()">${say('open')}</button>${dialog}
     </div></div>
     <script>window.CardColumnAlignment={attach:()=>()=>{}};</script><script src="/info.js"></script></body></html>`;
 }
 
 // `state.answer` is what the panel answers the next send with; `state.hold` keeps that answer back.
-async function startSendHarness(t) {
-  const state = { answer: json({ id: 'PA-482913' }), hold: null, sends: [] };
+async function startSupport(t, viewport = { width: 1000, height: 800 }) {
+  const state = { answer: json({ id: 'PA-482913' }), dump: { body: DUMP, type: 'text/plain; charset=utf-8' }, hold: null, sends: [], reads: 0 };
   const harness = await startHarness(async (path, request) => {
+    if (path === '/api/v1/diag') { state.reads += 1; return state.dump; }
     if (path !== '/api/v1/support-report') return null;
     state.sends.push(request.method);
     if (state.hold) await state.hold.promise;
     return state.answer;
   }, fixture);
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport });
   page.setDefaultTimeout(4_000);
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+  await page.click('#support-open');
   return { page, state };
 }
+const shown = (page, id) => page.locator(`#support-${id}`).isVisible();
+const text = (page, id) => page.locator(`#support-${id}`).textContent();
+const until = (page, id) => page.locator(`#support-${id}`).waitFor({ state: 'visible' });
+const active = (page) => page.evaluate(() => document.activeElement.id);
 
-const controls = (page) => page.evaluate(() => ({
-  send: document.getElementById('supportreportsend').textContent,
-  disabled: document.getElementById('supportreportsend').disabled,
-  cancel: !document.getElementById('supportreportcancel').hidden,
-  message: document.getElementById('supportreportmsg').textContent,
-}));
-const untilMessage = (page, needle) => page.waitForFunction(
-  (text) => document.getElementById('supportreportmsg').textContent.includes(text), needle,
-);
-
-browserTest('Send to the developer confirms first, then shows the reference to quote', async (t) => {
-  const { page, state } = await startSendHarness(t);
-
-  await page.click('#supportreportsend');
-  let shown = await controls(page);
-  assert.equal(shown.send, 'Send');
-  assert.equal(shown.cancel, true);
-  assert.match(shown.message, /Only the developer can read it/);
-  assert.match(shown.message, /diagnostics dump and recent log lines/);
-  assert.deepEqual(state.sends, [], 'the first press sends nothing');
-
-  await page.click('#supportreportcancel');
-  shown = await controls(page);
-  assert.equal(shown.send, 'Send to the developer');
-  assert.equal(shown.cancel, false);
-  assert.deepEqual(state.sends, [], 'cancel sends nothing');
+browserTest('Ask the developer has Automatic marked, and one Submit sends and shows the reference', async (t) => {
+  const { page, state } = await startSupport(t);
+  assert.equal(await text(page, 'title'), 'Ask the developer');
+  assert.equal(await page.isChecked('#support-automatic'), true);
+  assert.equal(await active(page), 'support-automatic');
+  assert.match(await text(page, 'choose'), /diagnostics dump and its recent log lines\. Only the developer can read it/);
+  assert.equal(await shown(page, 'error'), false);
+  await page.click('#support-close');
+  assert.equal(await shown(page, 'dialog'), false);
+  assert.equal(await active(page), 'support-open');
+  assert.deepEqual([state.sends, state.reads], [[], 0], 'opening and Cancel send and read nothing');
 
   state.hold = deferred();
-  await page.click('#supportreportsend');
-  await page.click('#supportreportsend');
-  await page.waitForFunction(() => document.getElementById('supportreportsend').disabled);
-  shown = await controls(page);
-  assert.equal(shown.send, 'Sending…');
-  assert.equal(shown.cancel, false);
+  await page.click('#support-open');
+  await page.click('#support-submit');
+  await page.waitForFunction(() => document.getElementById('support-submit').disabled);
+  assert.equal(await text(page, 'status'), 'Sending…');
+  await page.keyboard.press('Escape');
+  assert.equal(await shown(page, 'dialog'), true, 'the reference is still to come');
   state.hold.resolve();
 
-  await untilMessage(page, 'PA-482913');
-  shown = await controls(page);
-  assert.equal(shown.message, 'Sent. Your reference is PA-482913. Quote it in a GitHub issue or Discord message about this panel.');
-  assert.equal(shown.disabled, false);
-  assert.equal(shown.send, 'Send to the developer');
-  assert.deepEqual(state.sends, ['POST'], 'one confirmed press sends once');
+  await until(page, 'sent');
+  assert.equal(await text(page, 'title'), 'Report sent');
+  assert.equal(await active(page), 'support-title');
+  assert.equal(await text(page, 'receipt'), 'The report was sent. Your reference is PA-482913.');
+  assert.match(await text(page, 'quote'), /quote PA-482913 in any GitHub discussion/);
+  const issue = new URL(await page.getAttribute('#support-issue', 'href'));
+  assert.equal(issue.origin + issue.pathname, 'https://github.com/panel-assistant/ha-integration/issues/new');
+  assert.equal(issue.searchParams.get('title'), 'Panel problem (support report PA-482913)');
+  assert.match(issue.searchParams.get('body'), /^Support report reference: PA-482913\n/);
+  await page.click('#support-copy-reference');
+  assert.equal(await page.evaluate(() => getSelection().toString()), 'PA-482913', 'only the reference is copied');
+  assert.deepEqual([state.sends, state.reads], [['POST'], 0], 'one Submit sends once');
+
+  await page.click('#support-close');
+  await page.click('#support-open');
+  assert.equal(await text(page, 'title'), 'Ask the developer');
+  assert.equal(await shown(page, 'sent'), false, 'the next report starts again');
 });
 
-browserTest('A failed upload keeps the owner on the diagnostics dump with an error', async (t) => {
-  const { page, state } = await startSendHarness(t);
-  state.answer = json({ error: 'send_failed' }, 502);
+browserTest('Manual shows the diagnostics dump to copy and sends nothing', async (t) => {
+  const { page, state } = await startSupport(t);
+  await page.check('#support-manual');
+  assert.equal(state.reads, 0, 'choosing Manual reads nothing yet');
+  await page.click('#support-submit');
+  await until(page, 'copy');
+  assert.equal(await text(page, 'title'), 'Copy the report');
+  assert.equal(await page.inputValue('#support-text'), DUMP);
+  assert.equal(await shown(page, 'choose'), false);
+  await page.click('#support-copy-report');
+  assert.equal(await page.evaluate(() => { const f = document.getElementById('support-text'); return f.value.slice(f.selectionStart, f.selectionEnd); }), DUMP);
+  assert.equal(await text(page, 'status'), 'Copied to the clipboard.');
+  await page.evaluate(() => { document.execCommand = () => false; });
+  await page.click('#support-copy-report');
+  assert.match(await text(page, 'status'), /The text is selected/);
+  assert.deepEqual(state.sends, []);
+  await page.click('#support-close');
+  await page.click('#support-open');
+  assert.equal(await page.isChecked('#support-automatic'), true, 'Automatic is marked again the next time');
+});
 
-  await page.click('#supportreportsend');
-  await page.click('#supportreportsend');
-  await untilMessage(page, 'could not be sent');
-  const shown = await controls(page);
-  assert.equal(shown.message, 'The report could not be sent. Download the diagnostics dump above and attach it to a GitHub issue instead.');
-  assert.equal(shown.disabled, false);
-  assert.doesNotMatch(shown.message, /PA-/);
-  assert.equal(await page.locator('a[data-op="diag"]').count(), 1, 'the dump stays to share by hand');
-
-  // The next confirmed press tries again.
+browserTest('A failed send keeps its message on the page, where Submit tries again and Manual works', async (t) => {
+  const { page, state } = await startSupport(t);
+  for (const answer of [json({ error: 'send_failed' }, 502), json({ id: 'PA-012345' })]) {
+    state.answer = answer;
+    await page.click('#support-submit');
+    await until(page, 'error');
+    assert.equal(await text(page, 'error'), say('failed'));
+    assert.equal(await page.isChecked('#support-automatic'), true);
+    assert.equal(await active(page), 'support-submit');
+    assert.equal(await shown(page, 'sent'), false);
+  }
+  state.dump = json({ error: 'busy' }, 503);
+  await page.check('#support-manual');
+  await page.click('#support-submit');
+  await page.waitForFunction((message) => document.getElementById('support-error').textContent === message, say('load_failed'));
+  state.dump = { body: DUMP, type: 'text/plain; charset=utf-8' };
+  await page.click('#support-submit');
+  await until(page, 'copy');
+  await page.click('#support-close');
+  await page.click('#support-open');
+  assert.equal(await shown(page, 'error'), false, 'an old message is gone the next time');
   state.answer = json({ id: 'PA-100001' });
-  await page.click('#supportreportsend');
-  await page.click('#supportreportsend');
-  await untilMessage(page, 'PA-100001');
-  assert.deepEqual(state.sends, ['POST', 'POST']);
+  await page.click('#support-submit');
+  await until(page, 'sent');
+  assert.match(await text(page, 'receipt'), /PA-100001/);
+  assert.equal(state.sends.length, 3);
 });
 
-browserTest('An answer without a valid reference reads as a failed send', async (t) => {
-  const { page, state } = await startSendHarness(t);
-  state.answer = json({ id: 'PA-012345' });
-
-  await page.click('#supportreportsend');
-  await page.click('#supportreportsend');
-  await untilMessage(page, 'could not be sent');
-  assert.doesNotMatch((await controls(page)).message, /PA-012345/);
+browserTest('Every Ask the developer step fits a small panel', async (t) => {
+  const { page } = await startSupport(t, { width: 480, height: 480 });
+  const fits = () => page.evaluate(() => {
+    const box = document.getElementById('support-dialog'), edge = box.getBoundingClientRect();
+    return edge.left >= 0 && edge.right <= innerWidth && edge.top >= 0 && edge.bottom <= innerHeight && box.scrollWidth <= box.clientWidth;
+  });
+  assert.equal(await fits(), true);
+  assert.equal(await page.evaluate(() => ['automatic', 'manual'].every((id) => {
+    const radio = document.getElementById(`support-${id}`), words = radio.nextElementSibling;
+    return words.getBoundingClientRect().left > radio.getBoundingClientRect().right;
+  })), true, 'each choice has its words beside it');
+  await page.check('#support-manual');
+  await page.click('#support-submit');
+  await until(page, 'copy');
+  assert.equal(await fits(), true);
 });

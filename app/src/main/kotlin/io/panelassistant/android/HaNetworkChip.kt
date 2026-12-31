@@ -2,6 +2,7 @@ package io.panelassistant.android
 
 import android.content.Context
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.annotation.StringRes
@@ -75,7 +76,11 @@ internal class HaNetworkChip private constructor(private val chip: CompactNotice
         }
         val context = chip.view.context
         val text = haNetworkChipText(requireNotNull(snap))
-        chip.show(context.getString(text.title), context.getString(text.detail, *text.args.toTypedArray()))
+        val title = context.getString(text.title)
+        // The figures move all the time; only a new fault is worth interrupting a screen reader for.
+        val news = chip.view.visibility != View.VISIBLE || chip.title.text?.toString() != title
+        chip.show(title, context.getString(text.detail, *text.args.toTypedArray()))
+        if (news) chip.view.announceForAccessibility(chip.view.contentDescription)
     }
 
     fun detach() {

@@ -569,7 +569,7 @@ class DashboardConfigurationLintTest {
 
         assertTrue(result.safeEntityIds.isEmpty())
         assertTrue(result.blocking)
-        assertEquals("Map person locations require complete zone registry metadata", result.issues.single().ruleSummary)
+        assertEquals("The panel could not confirm the full list of zones for the people on this map", result.issues.single().ruleSummary)
     }
 
     @Test fun autoEntitiesInjectsBoundedPeopleIntoChildMapAndIncludesStatelessZones() {

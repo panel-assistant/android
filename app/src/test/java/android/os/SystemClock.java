@@ -1,6 +1,6 @@
 package android.os;
 
-import java.util.PriorityQueue;
+import java.util.concurrent.PriorityBlockingQueue;
 
 /** Opt-in virtual time for caller tests; otherwise matches the SDK stub's zero clock. */
 public final class SystemClock {
@@ -15,6 +15,11 @@ public final class SystemClock {
 
     public static void beginSensorTest() { active.set(new Timeline()); }
     public static void endSensorTest() { active.remove(); }
+    /** [work] for another thread, whose posts then reach this thread's timeline instead of being dropped. */
+    public static Runnable onThisTimeline(Runnable work) {
+        Timeline timeline = active.get();
+        return () -> { active.set(timeline); work.run(); };
+    }
     public static void advanceSensorTest(long millis) {
         Timeline timeline = active.get();
         if (timeline == null || millis < 0) throw new IllegalStateException("No active sensor timeline");
@@ -40,7 +45,7 @@ public final class SystemClock {
         long now = 10_000;
         final long wallAnchor = System.currentTimeMillis();
         long sequence;
-        final PriorityQueue<Scheduled> pending = new PriorityQueue<>();
+        final PriorityBlockingQueue<Scheduled> pending = new PriorityBlockingQueue<>();
     }
     static final class Scheduled implements Comparable<Scheduled> {
         final Handler handler;

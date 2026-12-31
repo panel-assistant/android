@@ -101,7 +101,7 @@ internal class DashboardPageHandler(
                 rowHtml = { id -> s?.let { rows.render(id, it, h, strings) } },
             ),
             strings = strings,
-            translationPrefixes = setOf("shell.", "dashboard.", "runtime."),
+            translationPrefixes = setOf("shell.", "dashboard.", "runtime.", "configure.oauth."),
         )
     }
 }

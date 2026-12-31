@@ -82,9 +82,21 @@ UKRAINIAN_ALPHABETIC_CHARACTERS = frozenset(
 )
 REQUIRED_FROZEN_LITERALS = ("Home Assistant", "dB")
 RENDERABLE_STATES = {"machine-cross-checked", "community-corrected"}
-# Mirrors Kotlin AppLocale.EARLY_ACCESS_LOCALES: for exactly these locales, Strings.resolve()
-# also renders a current machine-draft record instead of falling back to English.
+# The original machine-preview locales also show a current machine-draft record instead of falling
+# back to English.
 EARLY_ACCESS_LOCALES = {"nl", "pl", "uk", "cs", "pt-BR"}
+
+
+def renders(locale: str, record: dict[str, Any], source_record: dict[str, Any] | None) -> bool:
+    """Whether the app shows this translation; every other key of the locale is shown in English."""
+    return (
+        source_record is not None
+        and record["sourceHash"] == source_record["sourceHash"]
+        and (
+            record["state"] in RENDERABLE_STATES
+            or (locale in EARLY_ACCESS_LOCALES and record["state"] == "machine-draft")
+        )
+    )
 
 
 def held_for_review(locale: str, record: dict[str, Any], source_record: dict[str, Any]) -> bool:
@@ -101,17 +113,12 @@ MAX_REPLACEMENT_FILE_BYTES = MAX_TARGET_TEXT_BYTES + 2
 TARGET_PARAGRAPH_COUNTS = {
     "configure.zigbee.join_confirm": 3,
 }
-TARGET_NEWLINE_RUNS = {
-    "profiles.modal.delete_detail": (1, 2),
-}
 UNCHANGED_TARGET_EXCEPTIONS = {
-    ("nb", "profiles.severity.info"): "info",
     ("nb", "configure.enum.presence_mode.hybrid"): "Hybrid",
     ("nb", "configure.enum.voice_sensitivity.normal"): "Normal",
     ("nb", "configure.gestures.action.assist"): "Start Assist",
     ("nb", "configure.gestures.group.panel"): "Panel",
     ("da", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
-    ("da", "dashboard.support_report.confirm"): "Send",
     ("nb", "configure.group.system"): "System",
     ("nb", "configure.option.auto"): "auto",
     ("nb", "configure.option.auto_detail"): "auto ({value})",
@@ -153,15 +160,10 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("sv", "dashboard.fact.ha_companion"): "Home Assistant Companion",
     ("sv", "dashboard.runtime.database.schema"): "schema {version}",
     ("sv", "install.shared.version"): "Version",
-    ("sv", "profiles.severity.info"): "info",
     ("sv", "setup.progress.server"): "Server",
     ("ro", "configure.gestures.group.media"): "Media",
     ("fi", "dashboard.camera.frame_rate.of_requested"): "{delivered} / {requested} fps",
     ("fi", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
-    ("pt-PT", "profiles.catalog.option.local"): "{name} · Local · {revision}",
-    ("pt-PT", "profiles.maturity.experimental"): "experimental",
-    ("pt-PT", "profiles.origin.local"): "Local",
-    ("pt-PT", "profiles.report.hardware"): "Hardware",
     ("pt-PT", "configure.duration.hours_minutes"): "{hours} h {minutes} min",
     ("pt-PT", "configure.duration.minutes"): "{count} min",
     ("nb", "configure.duration.minutes"): "{count} min",
@@ -203,9 +205,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("da", "configure.enum.presence_mode.hybrid"): "Hybrid",
     ("da", "configure.enum.voice_sensitivity.normal"): "Normal",
     ("da", "configure.group.system"): "System",
-    ("da", "profiles.reference.default"): "Reference",
-    ("da", "profiles.report.hardware"): "Hardware",
-    ("da", "profiles.severity.info"): "info",
     ("sv", "dashboard.top_processes.process"): "Process",
     ("sv", "dashboard.value.auto_detail"): "auto ({value})",
     ("fi", "configure.duration.hours_minutes"): "{hours} h {minutes} min",
@@ -244,10 +243,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("pt-BR", "settings.bluetooth_proxy.label"): "Proxy Bluetooth",
     ("pt-BR", "dashboard.fact.ha_companion"): "Home Assistant Companion",
     ("pt-BR", "dashboard.live.volume"): "Volume",
-    ("pt-BR", "profiles.catalog.option.local"): "{name} · Local · {revision}",
-    ("pt-BR", "profiles.maturity.experimental"): "experimental",
-    ("pt-BR", "profiles.origin.local"): "Local",
-    ("pt-BR", "profiles.report.hardware"): "Hardware",
     ("pt-BR", "settings.dashboard_zoom.label"): "Zoom (%)",
     ("pt-BR", "setup.progress.dashboard"): "Dashboard",
     ("pt-BR", "shell.menu.label"): "Menu",
@@ -276,10 +271,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ('cs', 'dashboard.value.auto_detail'): 'auto ({value})',
     ('cs', 'entities.row.option.auto'): 'Auto',
     ('cs', 'install.backup.dynamic.preview_panel'): 'Panel',
-    ('cs', 'profiles.action.import'): 'Import',
-    ('cs', 'profiles.editor.codemirror.regexp'): 'regexp',
-    ('cs', 'profiles.report.hardware'): 'Hardware',
-    ('cs', 'profiles.severity.info'): 'info',
     ('cs', 'settings.model.label'): 'Model',
     ('cs', 'settings.zigbee_router.label'): 'Zigbee router',
     ('cs', 'setup.progress.server'): 'Server',
@@ -300,7 +291,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("de", "dashboard.runtime.database.schema"): "Schema {version}",
     ("de", "entities.dynamic.default_dashboard"): "Dashboard",
     ("de", "entities.issue.default_dashboard"): "Dashboard",
-    ("de", "profiles.action.rollback"): "Rollback",
     ("de", "setup.progress.name"): "Name",
     ("de", "setup.progress.dashboard"): "Dashboard",
     ("de", "setup.progress.server"): "Server",
@@ -315,8 +305,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("fr", "entities.row.option.auto"): "Auto",
     ("fr", "install.shared.version"): "Version",
     ("fr", "setup.dashboard.panel.maintenance"): "Maintenance",
-    ("fr", "profiles.editor.codemirror.diagnostics"): "Diagnostics",
-    ("fr", "profiles.section.validation"): "Validation",
     ("fr", "shell.runtime.duration_minutes"): "{count} min",
     ("fr", "shell.runtime.duration_seconds"): "{count} s",
     ("fr", "configure.descriptions"): "Descriptions",
@@ -333,7 +321,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("it", "dashboard.controls.dashboard"): "Dashboard",
     ("it", "dashboard.controls.launcher"): "Launcher",
     ("it", "dashboard.fact.firmware"): "Firmware",
-    ("it", "profiles.report.hardware"): "Hardware",
     ("it", "dashboard.live.volume"): "Volume",
     ("it", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
     ("it", "dashboard.runtime.database.schema"): "schema {version}",
@@ -377,7 +364,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("nl", "dashboard.live.volume"): "Volume",
     ("nl", "dashboard.noisy.payload"): "Payload",
     ("nl", "dashboard.performance.clock_max"): "/ {gigahertz} GHz max",
-    ("nl", "dashboard.responsiveness.heap_churn"): "· heap/OOM churn",
     ("nl", "dashboard.responsiveness.tap_percentiles"): "~p50 {p50} ms · ~p95 {p95} ms",
     ("nl", "dashboard.runtime.database.schema"): "schema {version}",
     ("nl", "dashboard.sensors.volume"): "Volume",
@@ -390,10 +376,6 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("nl", "install.presentation.version_upgrade"): "Upgrade",
     ("nl", "install.radio.efr32"): "EFR32 radio",
     ("nl", "install.tame.tag.overlay"): "overlay",
-    ("nl", "profiles.action.fork"): "Fork",
-    ("nl", "profiles.editor.codemirror.regexp"): "regexp",
-    ("nl", "profiles.report.hardware"): "Hardware",
-    ("nl", "profiles.severity.info"): "info",
     ("nl", "settings.camera_enabled.label"): "Camera",
     ("nl", "settings.dashboard_zoom.label"): "Zoom (%)",
     ("nl", "settings.model.label"): "Model",
@@ -418,14 +400,15 @@ UNCHANGED_TARGET_EXCEPTIONS = {
     ("pl", "dashboard.value.auto_detail"): "auto ({value})",
     ("pl", "entities.row.option.auto"): "Auto",
     ("pl", "install.backup.dynamic.preview_panel"): "Panel",
-    ("pl", "profiles.editor.codemirror.regexp"): "regexp",
-    ("pl", "profiles.severity.info"): "info",
     ("pl", "settings.model.label"): "Model",
     ("pl", "shell.menu.label"): "Menu",
     ("pl", "shell.runtime.duration_minutes"): "{count} min",
     ("pl", "shell.runtime.duration_seconds"): "{count} s",
 }
 TARGET_LITERAL_EXCEPTIONS = {
+    ("uk", "dashboard.screenshot.keys"): ("Shift", "Enter"),
+    ("zh-Hans", "dashboard.screenshot.keys"): ("Shift", "Enter"),
+    ("zh-Hant", "dashboard.screenshot.keys"): ("Shift", "Enter"),
     ("da", "install.presentation.status_no_renderer"): ("ℹ",),
     ("nb", "install.presentation.status_no_renderer"): ("ℹ",),
     ("pt-PT", "install.presentation.status_no_renderer"): ("ℹ",),
@@ -463,12 +446,11 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.presentation.backup_companion_too_large"): ("Companion",),
     ("uk", "install.companion.urls_repaired.other"): ("Companion",),
     ("uk", "install.companion.urls_repaired.one"): ("Companion",),
-    ("uk", "install.companion.error.helper_unavailable"): ("Companion",),
-    ("uk", "install.companion.error.helper_busy"): ("Companion",),
     ("uk", "install.backup.restore.description.with_companion"): ("Companion",),
     ("uk", "install.backup.dynamic.preview_companion"): ("Companion",),
     ("uk", "install.backup.companion.include_login"): ("Companion",),
     ("uk", "dashboard.fact.ha_companion"): ("Companion",),
+    ("uk", "install.restore.result.component.companion"): ("Companion",),
     ("pt-BR", "install.presentation.status_no_renderer"): ("ℹ",),
     ('cs', 'install.presentation.status_no_renderer'): ('ℹ',),
     ("uk", "shell.runtime.ha_lifecycle.reason_core_update"): ("Core",),
@@ -482,10 +464,9 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.apk_status.invalid_url"): ("https://",),
     ("uk", "install.presentation.status_zigbee_legacy_watchdog"): ("LD_LIBRARY_PATH",),
     ("uk", "settings.kiosk_lock.help"): ("root",),
+    ("uk", "configure.kiosk.root"): ("root",),
     ("uk", "configure.oauth.enter_url"): ("URL",),
     ("uk", "configure.oauth.valid_url_first"): ("URL",),
-    ("uk", "configure.proximity.detail.local"): ("Touch-to-wake",),
-    ("uk", "configure.proximity.message.test_cancelled"): ("Wave",),
     ("uk", "configure.proximity.setup.local"): ("Touch-to-wake",),
     ("uk", "configure.proximity.setup.no_source"): ("Wake-to-wave", "Touch-to-wake"),
     ("uk", "configure.zigbee.join_confirm"): ("Repeater",),
@@ -498,7 +479,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "dashboard.banner.zoom.explanation"): ("Companion",),
     ("uk", "dashboard.capability.note.daemon_sandbox_path"): ("root",),
     ("uk", "dashboard.capability.note.led_unreachable"): ("root",),
-    ("uk", "dashboard.capability.note.preferred_route_prefix"): ("root",),
     ("uk", "dashboard.capability.note.rockchip_led_direct"): ("Rockchip", "app-direct"),
     ("uk", "dashboard.capability.note.rockchip_led_helper"): ("Rockchip", "ioctl", "root"),
     ("uk", "dashboard.capability.note.root_or_helper"): ("root",),
@@ -507,7 +487,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "dashboard.inspect.instructions"): ("Companion",),
     # Chrome DevTools exposes these controls in English on chrome://inspect.
     ("uk", "dashboard.inspect.running"): ("Remote Target", "inspect"),
-    ("uk", "dashboard.responsiveness.heap_churn"): ("heap",),
     ("uk", "dashboard.responsiveness.tap_breakdown"): ("ms",),
     ("uk", "dashboard.state_stream.main_thread_detail"): ("ms",),
     ("uk", "entities.issue.button-card-limited-support.reason"): ("config-template",),
@@ -525,14 +504,7 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.components.play_managed"): ("Play",),
     ("uk", "install.presentation.companion_prior_files_retained"): ("Companion",),
     ("uk", "install.presentation.companion_relaunch_unconfirmed"): ("Companion",),
-    ("uk", "install.presentation.guard_db_arm_not_started"): ("Guard DB", "ARM"),
-    ("uk", "install.presentation.guard_db_candidate_discard_finished"): ("Guard",),
-    ("uk", "install.presentation.guard_db_candidate_staging_finished"): ("Guard",),
-    ("uk", "install.presentation.guard_db_retirement_settled"): ("Guard DB",),
     ("uk", "install.presentation.install_guard_db_owned"): ("Guard DB",),
-    ("uk", "install.presentation.restore_app_state_invalid"): ("app_state",),
-    ("uk", "install.presentation.restore_companion_section_invalid"): ("Companion",),
-    ("uk", "install.presentation.restore_entity_object_invalid"): ("entity_state",),
     ("uk", "install.presentation.status_external_renderer_crash_loop"): ("Companion",),
     ("uk", "install.presentation.status_no_renderer"): ("ℹ",),
     ("uk", "install.presentation.status_storage_critical"): ("WAL",),
@@ -543,7 +515,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "install.progress.start_failed"): ("root", "daemon"),
     ("uk", "install.status.companion_url_missing.one"): ("Companion", "Host"),
     ("uk", "install.status.companion_url_missing.other"): ("Companion", "Host"),
-    ("uk", "profiles.issue.expected-boolean"): ("boolean",),
     ("uk", "runtime.mdns.not_running"): ("mDNS",),
     ("uk", "runtime.mdns.recovering"): ("mDNS",),
     ("uk", "runtime.mdns.stale_address"): ("mDNS",),
@@ -553,10 +524,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("uk", "runtime.power_safety.action.repair_degraded"): ("root",),
     ("uk", "runtime.power_safety.action.repair_limited"): ("stay-awake",),
     ("uk", "runtime.power_safety.action.review"): ("stay-awake",),
-    ("uk", "settings.ha_client_id.help"): ("config",),
-    ("uk", "settings.ha_refresh_token.help"): ("config",),
-    ("uk", "settings.ha_token_expiry.help"): ("access-token", "access", "refresh"),
-    ("uk", "settings.ha_token_expiry.label"): ("access-token",),
     ("uk", "settings.home_dashboard.help"): ("Custom",),
     ("uk", "settings.launcher_package.help"): ("Blank", "Panel launcher"),
     ("uk", "settings.room_temp_offset.help"): ("°C",),
@@ -569,7 +536,6 @@ TARGET_LITERAL_EXCEPTIONS = {
     ("zh-Hans", "entities.issue.auto-entities-options-javascript.summary"): ("Auto-entities",),
     ("zh-Hans", "entities.issue.auto-entities-seed-row-dynamic.summary"): ("Auto-entities",),
     ("zh-Hans", "entities.issue.auto-entities-typed-row-dynamic.summary"): ("Auto-entities",),
-    ("zh-Hans", "entities.issue.kio\u0073k-mode-dynamic-javascript.recommendation"): ("Kiosk",),
     ("zh-Hans", "entities.status.unresolved_help"): ("ID",),
     ("zh-Hans", "settings.camera_exposure.help"): ("EV",),
     ("zh-Hans", "settings.camera_exposure.summary"): ("EV",),
@@ -761,18 +727,11 @@ def validate_target_text_hygiene(key: str, text: str, source_text: str | None = 
         len(paragraphs) == TARGET_PARAGRAPH_COUNTS.get(key)
         and all(paragraph and "\n" not in paragraph for paragraph in paragraphs)
     )
-    expected_runs = TARGET_NEWLINE_RUNS.get(key)
-    newline_parts = re.split(r"\n+", text)
-    allows_structured_breaks = (
-        expected_runs is not None
-        and tuple(len(run) for run in re.findall(r"\n+", text)) == expected_runs
-        and all(newline_parts)
-    )
     unsafe = sorted({
         f"U+{ord(character):04X}"
         for character in text
         if unicodedata.category(character) in {"Cc", "Cf"}
-        and not (character == "\n" and (allows_paragraph_breaks or allows_structured_breaks or allows_markup_breaks))
+        and not (character == "\n" and (allows_paragraph_breaks or allows_markup_breaks))
     })
     if unsafe:
         raise CatalogueError(f"{key}: target contains unsafe control or format characters: {', '.join(unsafe)}")
@@ -1425,12 +1384,8 @@ def catalogue_report(
             if records[key]["sourceHash"] != source_strings[key]["sourceHash"]
         }
         current_keys = present_keys - stale_keys
-        renderable_states = (
-            RENDERABLE_STATES | {"machine-draft"} if locale in EARLY_ACCESS_LOCALES else RENDERABLE_STATES
-        )
         translated_keys = {
-            key for key in current_keys
-            if records[key]["state"] in renderable_states
+            key for key in current_keys if renders(locale, records[key], source_strings[key])
         }
         fallback_keys = source_keys - translated_keys
         state_counts = Counter(record["state"] for record in records.values())
@@ -1491,6 +1446,30 @@ def selected_targets(
     return selected
 
 
+def compact_catalogues(source_path: Path, target_dir: Path, output_dir: Path) -> None:
+    """Check every catalogue and write what the app reads: one {key: text} file per language."""
+    source = validate_source(source_path)["strings"]
+    targets = {path.stem: path for path in selected_targets(source_path, [], target_dir)}
+    if set(targets) != LOCALES:
+        raise CatalogueError(f"{target_dir}: catalogues do not match the supported locales")
+    texts = {"en": {key: record["text"] for key, record in source.items()}}
+    for locale, path in targets.items():
+        records = validate_target(path, {"strings": source}, expected_locale=locale)["strings"]
+        texts[locale] = {
+            key: record["text"] for key, record in records.items()
+            if renders(locale, record, source.get(key))
+        }
+    files = {
+        f"{locale}.json": json.dumps(strings, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        for locale, strings in texts.items()
+    }
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for earlier in output_dir.glob("*.json"):
+        earlier.unlink()
+    for name, content in files.items():
+        (output_dir / name).write_bytes(content)
+
+
 def entry_identity(path: Path) -> tuple[Path, str]:
     absolute = Path(os.path.abspath(path))
     return absolute.parent.resolve(), absolute.name
@@ -1544,6 +1523,10 @@ def parser() -> argparse.ArgumentParser:
     validate.add_argument("--source", type=Path, required=True)
     validate.add_argument("--target", type=Path, action="append", default=[])
     validate.add_argument("--target-dir", type=Path)
+    compact = sub.add_parser("compact", help="check the catalogues and write the files the app packages")
+    compact.add_argument("--source", type=Path, required=True)
+    compact.add_argument("--target-dir", type=Path, required=True)
+    compact.add_argument("--output-dir", type=Path, required=True)
     report = sub.add_parser(
         "report",
         help="report per-locale catalogue state, currency, and runtime fallback coverage as JSON",
@@ -1590,6 +1573,8 @@ def main() -> int:
             source = validate_source(args.source)
             for target in selected_targets(args.source, args.target, args.target_dir):
                 validate_target(target, source, expected_locale=target.stem)
+        elif args.command == "compact":
+            compact_catalogues(args.source, args.target_dir, args.output_dir)
         elif args.command == "report":
             context_path = report_context_path(args.source, args.context)
             report = catalogue_report(

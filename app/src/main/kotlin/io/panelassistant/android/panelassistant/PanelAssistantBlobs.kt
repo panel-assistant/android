@@ -4,6 +4,7 @@ import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
+import io.panelassistant.android.util.isStorageFull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -44,7 +45,7 @@ internal class PanelAssistantBlobs(
             if (current != null && admitted()) current else authenticated.copy(accessToken = null)
         }, openConnection)
 
-    enum class Fetched { WRITTEN, MISMATCH, UNAVAILABLE }
+    enum class Fetched { WRITTEN, MISMATCH, UNAVAILABLE, DISK_FULL }
 
     /** GET [reference] into [destination]; anything but exactly its size and SHA-256 is refused. */
     suspend fun download(reference: Reference, destination: File): Fetched = withContext(Dispatchers.IO) {
@@ -67,8 +68,8 @@ internal class PanelAssistantBlobs(
                 }
             }
             if (total == reference.size && hex(digest.digest()) == reference.sha256) Fetched.WRITTEN else Fetched.MISMATCH
-        } catch (_: IOException) {
-            Fetched.UNAVAILABLE
+        } catch (error: IOException) {
+            if (error.isStorageFull()) Fetched.DISK_FULL else Fetched.UNAVAILABLE
         } finally {
             connection.disconnect()
         }
@@ -222,12 +223,14 @@ internal class PanelAssistantRelayBlobs(
         taken[reference]?.let { return it.inputStream() }
         dir?.mkdirs()
         val file = File.createTempFile("relay", ".blob", dir)
-        if (blobs.download(reference, file) != PanelAssistantBlobs.Fetched.WRITTEN) {
-            file.delete()
-            return null
+        try {
+            if (blobs.download(reference, file) != PanelAssistantBlobs.Fetched.WRITTEN) return null
+            taken[reference] = file
+            return file.inputStream()
+        } finally {
+            // A request cancelled while its body arrives leaves no file either.
+            if (taken[reference] !== file) file.delete()
         }
-        taken[reference] = file
-        return file.inputStream()
     }
 
     /** Delete every body [take] fetched; the request has its final answer. */

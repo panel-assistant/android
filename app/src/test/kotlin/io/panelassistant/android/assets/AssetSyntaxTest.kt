@@ -82,8 +82,8 @@ class AssetSyntaxTest {
             cfg.autoSleepStatus=null;cfg.autoSleepLoading=false;cfg.autoSleepRequest=0;
             cfg.autoSleepHistory=null;cfg.autoSleepHistoryLoading=false;cfg.autoSleepHistoryError='';
             cfg.autoSleepHistoryRequest=0;cfg.autoSleepHistoryHours=6;cfg.autoSleepHistoryWaiting=false;
-            cfg.autoSleepHistoryWaitingMessage='';cfg.autoSleepHistoryReadyTimer=null;
-            cfg.autoSleepAssignedAreaName='';
+            cfg.autoSleepHistoryReadyTimer=null;
+            cfg.autoSleepAssignedAreaName='';cfg.autoSleepPrerequisite={eligible:false,phase:'checking',area_name:''};
             cfg.autoSleepReadinessDelayMs=1000;cfg.autoSleepHistoryRetryDelayMs=5000;
             const lines=Array.from({length:5},()=>({textContent:''}));
             const summary={querySelectorAll:()=>lines,getAttribute(key){return this[key]},setAttribute(key,value){this[key]=value}};
@@ -149,27 +149,31 @@ class AssetSyntaxTest {
               if(!cfg.autoSleepHistoryError.includes('forbidden')||timers.some(timer=>!timer.cancelled))process.exit(12);
               // A stable status client error is also terminal.
               timers.splice(0);statuses=[{httpStatus:403}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('HTTP 403')||timers.some(timer=>!timer.cancelled))process.exit(13);
+              if(!cfg.autoSleepHistoryError.includes('403')||timers.some(timer=>!timer.cancelled))process.exit(13);
               // A stable failure must be truthful and terminal, not silently polled forever.
               timers.splice(0);statuses=[{available:false,enabled:true,phase:'no_credible_sources',reason:'no_credible_sources',source_count:0}];
               cfg.invalidateAutoSleepData();
               cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('No credible device-backed')||timers.some(timer=>!timer.cancelled))process.exit(14);
-              // Typed parser failure copy must not falsely blame the HA connection.
+              if(!cfg.autoSleepHistoryError.includes('found no activity sensor')||timers.some(timer=>!timer.cancelled))process.exit(14);
+              // A failure the page has no words of its own for must not falsely blame the HA connection.
               timers.splice(0);statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'history_parse',source_count:0}];
               cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('activity timestamps')||cfg.autoSleepHistoryError.includes('connection')||timers.some(timer=>!timer.cancelled))process.exit(15);
+              if(!cfg.autoSleepHistoryError.includes('could not work out which activity sensors')||cfg.autoSleepHistoryError.includes('connection')||timers.some(timer=>!timer.cancelled))process.exit(15);
               // A known prerequisite Area plus a blank-Area terminal failure is not an Area transition.
               timers.splice(0);cfg.autoSleepAssignedAreaName='Office';statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'registry_projection',area_name:'',source_count:0}];
               cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
-              if(!cfg.autoSleepHistoryError.includes('source discovery failed')||timers.some(timer=>!timer.cancelled))process.exit(16);
+              if(!cfg.autoSleepHistoryError.includes('could not work out which activity sensors')||timers.some(timer=>!timer.cancelled))process.exit(16);
               // A transport failure remains observable on the slow retry path and converges when live.
               timers.splice(0);const beforeTransportRecovery=historyCalls;
-              statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'registry_transport',area_name:'',source_count:0},{...live,area_name:'Office'}];
+              statuses=[{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'history_transport',area_name:'',source_count:0},{available:false,enabled:true,phase:'discovery_failed',reason:'discovery_failed',detail:'history_transport',area_name:'',source_count:0},{...live,area_name:'Office'}];
               historyResults=[{available:true,area_name:'Office',segments:[{start_epoch_ms:1,end_epoch_ms:2,output:'hold_awake'}],source_lanes:[]}];cfg.invalidateAutoSleepData();cfg.loadAutoSleepData();await flush();
               const transportTimer=timers.find(candidate=>!candidate.cancelled);
               if(!transportTimer||transportTimer.ms!==5000||cfg.autoSleepHistoryError)process.exit(17);
+              // From the second failure in a row the owner is told, while the page keeps trying.
               transportTimer.cancelled=true;transportTimer.fn();await flush();await flush();
+              const slowerTimer=timers.find(candidate=>!candidate.cancelled);
+              if(!slowerTimer||slowerTimer.ms!==10000||!cfg.autoSleepHistoryError.includes('tries again by itself'))process.exit(25);
+              slowerTimer.cancelled=true;slowerTimer.fn();await flush();await flush();
               if(historyCalls!==beforeTransportRecovery+1)process.exit(18);
               if(!cfg.autoSleepHistory)process.exit(19);
               if(timers.some(timer=>!timer.cancelled))process.exit(20);
@@ -227,7 +231,7 @@ class AssetSyntaxTest {
               return nodes.smtbl.textContent;
             }
             let visible=update('builtin_unavailable',{status:'ok',pkg:'builtin',mainPct:99});
-            assert.equal(nodes.smhdr.textContent,'· built-in observer unavailable');
+            assert.equal(nodes.smhdr.textContent,'· no live measurements');
             assert.ok(visible.includes('reload the built-in dashboard to retry'));
             assert.ok(!visible.includes('Companion proxy'));
             visible=update('foreign_proxy',{status:'ok',pkg:'com.example.wallpanel',mainPct:17});
@@ -241,7 +245,7 @@ class AssetSyntaxTest {
             visible=update('foreign_proxy',{pkg:'builtin',mainPct:40,jankPct:20,p99:17});
             assert.ok(visible.includes('worst frame 17 ms'));
             visible=update('foreign_proxy',{status:'no-renderer'});
-            assert.ok(visible.includes('External renderer proxy needs root/helper access'));
+            assert.ok(visible.includes('no running dashboard app seen yet'));
         """.trimIndent()
         val (code, out) = Node.run("-e", script, File(dir, "info.js").absolutePath)
         assertEquals("renderer measurement presentation contract failed:\n$out", 0, code)
@@ -262,7 +266,7 @@ class AssetSyntaxTest {
             global.fetch=(url)=>Promise.resolve({ok:true,json:()=>Promise.resolve(url.includes('/issues')?{dashboard_issue_count:1,blocking_issue_count:ignoredMode?0:1,ignored_issue_count:ignoredMode?1:0,items:[{blocking:!ignoredMode,ignored:ignoredMode,fingerprint:'0123456789abcdef',view_title:issue,source_locations:[issue],rule_summary:issue,candidate_count:1600,limit:64,reason:issue,recommendation:issue}],dynamic_expressions:[{source_location:issue,literal:issue,fingerprint:'dynamic-1',truncated:true}]}:{state:'active',stream_entity_count:10,stream_mode:'filtered',catalog_count:100,suggested_count:0,unresolved_count:2,last_sync_at:0,db_bytes:0}),text:()=>Promise.resolve('')});
             global.window={};${NodeI18n.REAL_BRIDGE}
             vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
-            setImmediate(()=>{const row=ids['entity-issues-list'].child,html=row.innerHTML,dynamic=ids['entity-dynamic-list'].child.innerHTML;if(!ids['entity-status'].innerHTML.includes('2 dynamic expressions not statically resolvable'))process.exit(7);if(html.includes(issue)||!html.includes('&lt;img src=x onerror=alert(1)&gt;'))process.exit(2);if(ignoredMode){if(ids['entity-issues-summary'].textContent.includes('requires review')||!ids['entity-issues-summary'].textContent.includes('previously allowed'))process.exit(3);if(row.className!=='entity-issue allowed'||!row.child||row.child.textContent!=='Re-enable safety check')process.exit(4)}else{if(!ids['entity-issues-summary'].textContent.includes('1 check requires review'))process.exit(3);if(row.className!=='entity-issue blocking'||!html.includes('Automatic updates paused')||!row.child||row.child.textContent!=='Ignore potential entities and continue')process.exit(4)}if(dynamic.includes(issue)||!dynamic.includes('&lt;img src=x onerror=alert(1)&gt;'))process.exit(5);if(ids['entity-dynamic'].hidden)process.exit(6);window.PaneldTransport.close()});
+            setImmediate(()=>{const row=ids['entity-issues-list'].child,html=row.innerHTML,dynamic=ids['entity-dynamic-list'].child.innerHTML;if(!ids['entity-status'].innerHTML.includes('2 dynamic expressions not statically resolvable'))process.exit(7);if(html.includes(issue)||!html.includes('&lt;img src=x onerror=alert(1)&gt;'))process.exit(2);if(ignoredMode){if(ids['entity-issues-summary'].textContent.includes('needs your attention')||!ids['entity-issues-summary'].textContent.includes('previously allowed'))process.exit(3);if(row.className!=='entity-issue allowed'||!row.child||row.child.textContent!=='Re-enable safety check')process.exit(4)}else{if(!ids['entity-issues-summary'].textContent.includes('1 check needs your attention'))process.exit(3);if(row.className!=='entity-issue blocking'||!html.includes('Automatic updates paused')||!row.child||row.child.textContent!=='Ignore potential entities and continue')process.exit(4)}if(dynamic.includes(issue)||!dynamic.includes('&lt;img src=x onerror=alert(1)&gt;'))process.exit(5);if(ids['entity-dynamic'].hidden)process.exit(6);window.PaneldTransport.close()});
         """.trimIndent()
         for (mode in listOf("blocking", "ignored")) {
             val (code, out) = Node.run("-e", script, File(dir, "entities.js").absolutePath, mode)
@@ -286,7 +290,7 @@ class AssetSyntaxTest {
             global.fetch=(url)=>Promise.resolve({ok:true,json:()=>Promise.resolve(url.includes('/issues')?{dashboard_issue_count:3,blocking_issue_count:1,ignored_issue_count:0,items:[overflow,gap,notice],dynamic_expressions:[]}:{state:'blocked',stream_entity_count:10,stream_mode:'filtered',catalog_count:100,suggested_count:0,blocking_issue_count:1,automatic_activation_blocked:true,unresolved_count:0,last_sync_at:0,db_bytes:0}),text:()=>Promise.resolve('')});
             global.window={};${NodeI18n.REAL_BRIDGE}
             vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
-            setImmediate(()=>{const rows=ids['entity-issues-list'].children,summary=ids['entity-issues-summary'].textContent;if(rows.length!==3||!summary.includes('1 check requires review'))process.exit(2);const overflowRow=rows[0],gapRow=rows[1],limited=rows[2];if(overflowRow.className!=='entity-issue blocking'||!overflowRow.innerHTML.includes('Automatic updates paused')||overflowRow.child)process.exit(5);if(gapRow.className!=='entity-issue advisory'||!gapRow.innerHTML.includes('Limited coverage')||gapRow.innerHTML.includes('Candidate set')||gapRow.child)process.exit(3);if(limited.className!=='entity-issue advisory'||!limited.innerHTML.includes('Limited coverage')||!limited.innerHTML.includes('Button Card has limited entity discovery support')||limited.innerHTML.includes('Candidate set')||limited.child)process.exit(4);window.PaneldTransport.close()});
+            setImmediate(()=>{const rows=ids['entity-issues-list'].children,summary=ids['entity-issues-summary'].textContent;if(rows.length!==3||!summary.includes('1 check needs your attention'))process.exit(2);const overflowRow=rows[0],gapRow=rows[1],limited=rows[2];if(overflowRow.className!=='entity-issue blocking'||!overflowRow.innerHTML.includes('Automatic updates paused')||overflowRow.child)process.exit(5);if(gapRow.className!=='entity-issue advisory'||!gapRow.innerHTML.includes('Limited coverage')||gapRow.innerHTML.includes('Candidate set')||gapRow.child)process.exit(3);if(limited.className!=='entity-issue advisory'||!limited.innerHTML.includes('Limited coverage')||!limited.innerHTML.includes('Button Card has limited entity discovery support')||limited.innerHTML.includes('Candidate set')||limited.child)process.exit(4);window.PaneldTransport.close()});
         """.trimIndent()
         val (code, out) = Node.run("-e", script, File(dir, "entities.js").absolutePath)
         assertEquals("mixed dashboard issue presentation contract failed:\n$out", 0, code)
@@ -324,7 +328,7 @@ class AssetSyntaxTest {
             submitHandler({target:form,submitter:submit,preventDefault(){}});
             setImmediate(()=>setImmediate(()=>{
               if(mode==='failure'){
-                if(note.children[0]?.textContent!=='Could not apply this change.'||note.children[2]?.textContent!=='Display command was rejected.'||note.children[2]?.lang!=='en'||location.href!=='http://panel/install'||submit.disabled)process.exit(2);
+                if(note.children[0]?.textContent!=='The panel could not complete this change. Reload this page to see the current state.'||note.children[2]?.textContent!=='Display command was rejected.'||note.children[2]?.lang!=='en'||location.href!=='http://panel/install'||submit.disabled)process.exit(2);
               }else if(location.href!=='install#cfg-tame'||!note.textContent.includes('Taming started.'))process.exit(3);
             }));
         """.trimIndent()
@@ -348,20 +352,20 @@ class AssetSyntaxTest {
             global.URL={createObjectURL:()=> 'blob:test',revokeObjectURL(){}};
             global.fetch=url=>{
               if(url==='api/v1/radio')return Promise.resolve({json:()=>Promise.resolve({present:false})});
-              if(mode==='refused')return Promise.resolve({status:403,ok:false,json:()=>Promise.resolve({error:'rest_api_off'})});
+              if(mode==='refused')return Promise.resolve({status:422,ok:false,json:()=>Promise.resolve({error:'exact refusal'})});
               // The export route answers its bundle as JSON (ConfigBundleRoutes).
               return Promise.resolve({status:200,ok:true,headers:{get:n=>/^content-type$/i.test(n)?'application/json':null,forEach(){}},json:()=>Promise.resolve({settings:{friendly_name:'test-panel'}})});
             };
             ${NodeI18n.REAL_BRIDGE}
             const i18n=global.HaI18n;
             global.HaI18n={...i18n,locale:'de',t:(key,fallback,values)=>
-              key==='install.backup.dynamic.export_failed_prefix'?'Export fehlgeschlagen:':i18n.t(key,fallback,values)};
+              key==='install.backup.dynamic.download_failed'?'Export fehlgeschlagen:':i18n.t(key,fallback,values)};
             vm.runInThisContext(fs.readFileSync(process.argv[1],'utf8'));
             global.configExport(true,button);
             setImmediate(()=>setImmediate(()=>{
               if(mode==='refused'){
                 if(out.children[0]?.textContent!=='Export fehlgeschlagen:'||
-                  out.children[2]?.textContent!=='rest_api_off'||out.children[2]?.lang!=='en'||
+                  out.children[2]?.textContent!=='exact refusal'||out.children[2]?.lang!=='en'||
                   clicks!==0||button.disabled)process.exit(2);
               }else if(clicks!==1||button.disabled||!out.textContent.includes('stored credentials'))process.exit(3);
             }));

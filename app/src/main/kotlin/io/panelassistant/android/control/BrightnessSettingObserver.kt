@@ -24,6 +24,7 @@ internal class BrightnessSettingObserver(
     private val background: (() -> Unit) -> Unit,
     private val captureOffGeneration: () -> Long? = { null },
     private val handleWhileOff: (Long, Int) -> Unit = { _, _ -> },
+    private val onLevel: (Int) -> Unit = {},
 ) : ContentObserver(handler) {
     // Touched only by the delivering looper.
     private var lastLevel = initialLevel
@@ -34,6 +35,8 @@ internal class BrightnessSettingObserver(
         val level = levelFromSetting(setting)
         val prior = lastLevel
         lastLevel = level
+        // The bar follows every change, including our own writes from Home Assistant and auto-brightness.
+        onLevel(level)
         if (consumeOwnedWrite(setting)) return
         // A delayed outside write belongs to the off it arrived during, never a newer off or preference.
         val offGeneration = captureOffGeneration()

@@ -18,7 +18,6 @@ import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.config.navbarModeDefault
-import io.panelassistant.android.config.isLiteralNullAreaName
 import io.panelassistant.android.config.normalizedHaAreaName
 import io.panelassistant.android.config.panelIdSlug
 import io.panelassistant.android.dashboard.HomeDashboardLaunchCache
@@ -98,7 +97,31 @@ internal data class DashboardEntityBackupState(
     val servedInstance: String = "",
     val servedOrigin: String = "",
     val servedWantedIds: String = "",
-)
+) {
+    /** Whose entity list a revision holds. A restore refuses an applied list saved without these. */
+    fun revisionValues(): Map<String, String> = LinkedHashMap<String, String>().apply {
+        put("$ENTITY_REVISION_PREFIX.instance_key", instanceKey)
+        put("$ENTITY_REVISION_PREFIX.instance_origin", instanceOrigin)
+        put("$ENTITY_REVISION_PREFIX.instance_uuid", instanceUuid)
+        put("$ENTITY_REVISION_PREFIX.dashboard_path", dashboardPath)
+        put("$ENTITY_REVISION_PREFIX.filter_ids", filterIds)
+        put("$ENTITY_REVISION_PREFIX.filter_enabled", filterEnabled.toString())
+        put("$ENTITY_REVISION_PREFIX.filter_owner", filterOwner)
+        put("$ENTITY_REVISION_PREFIX.learning_applied", learningApplied.toString())
+        put("$ENTITY_REVISION_PREFIX.applied_owner", appliedOwner)
+        put("$ENTITY_REVISION_PREFIX.overrides", overrides)
+        put("$ENTITY_REVISION_PREFIX.override_owner", overrideOwner)
+        if (servedAuthority.isNotEmpty() || servedInstance.isNotEmpty() ||
+            servedOrigin.isNotEmpty() || servedWantedIds.isNotEmpty()) {
+            put("$ENTITY_REVISION_PREFIX.served_authority", servedAuthority)
+            put("$ENTITY_REVISION_PREFIX.served_instance", servedInstance)
+            put("$ENTITY_REVISION_PREFIX.served_origin", servedOrigin)
+            put("$ENTITY_REVISION_PREFIX.served_wanted_ids", servedWantedIds)
+        }
+    }
+}
+
+internal const val ENTITY_REVISION_PREFIX = "_local.entity_state"
 
 /** One-time migration input for the adaptive proximity learner. */
 internal data class ProximityLearningSeed(
@@ -143,6 +166,14 @@ class Config private constructor(
             override fun writeAutoDim(value: String): Boolean = durableCommit {
                 putString("device_local_vendor_auto_dim_custody", value)
             }
+            override fun readScreenSaver(): String? = prefs.getString("device_local_vendor_screen_saver_custody", null)
+            override fun writeScreenSaver(value: String): Boolean = durableCommit {
+                putString("device_local_vendor_screen_saver_custody", value)
+            }
+            override fun readAutoOff(): String? = prefs.getString("device_local_vendor_auto_off_custody", null)
+            override fun writeAutoOff(value: String): Boolean = durableCommit {
+                putString("device_local_vendor_auto_off_custody", value)
+            }
         }
 
     private val wakeOnWaveEpoch = AtomicLong()
@@ -177,7 +208,6 @@ class Config private constructor(
     var httpPort: Int
         get() = prefs.getInt("http_port", DEFAULT_PORT)
         internal set(value) {
-            require(value in 1024..65535)
             check(prefs.edit().putInt("http_port", value).commit()) { "HTTP port did not persist" }
         }
 
@@ -229,9 +259,7 @@ class Config private constructor(
     private fun defaultPanelId(): String {
         val resolver = requireNotNull(contentResolver) { "Android settings unavailable" }
         val name = Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME)
-        // A meaningful, non-generic device name → use it; else model + a short id suffix.
-        return if (!name.isNullOrBlank() && !name.equals(Build.MODEL, ignoreCase = true)) slug(name)
-        else slug(Build.MODEL) + "_" + defaultPanelIdSuffix()
+        return generatedPanelId(name, Build.MODEL, defaultPanelIdSuffix())
     }
 
     /** The disambiguating suffix a generated panel id carries when the device name is generic. */
@@ -298,18 +326,6 @@ class Config private constructor(
         }
     }
 
-    /** Synchronous variant for writes that must survive an immediate reboot. Still composes into a batch. */
-    private fun editCommit(block: SharedPreferences.Editor.() -> Unit): Boolean =
-        synchronized(CONFIG_LOCK) {
-            val b = batchEditor
-            if (b != null && batchThread === Thread.currentThread()) {
-                b.block()
-                true
-            } else {
-                durableCommit(block)
-            }
-        }
-
     /** Persist a new panel id (used by the HTTP config page). */
     fun setPanelId(id: String) {
         edit { this@Config.stagePanelId(this, id) }
@@ -348,7 +364,10 @@ class Config private constructor(
      *  is supplied beside it. Call after staging the accepted values so these safety clears win. */
     internal fun stageImportDependencies(editor: SharedPreferences.Editor, accepted: Map<String, String>) {
         accepted["dashboard_package"]?.let { next ->
-            if (next != dashboardPackage) editor.putBoolean("renderer_launch_pending", true)
+            if (next != dashboardPackage) {
+                editor.putBoolean("renderer_launch_pending", true)
+                editor.putBoolean(HOME_HANDED_BACK_PREF, false)
+            }
         }
         accepted["home_dashboard"]?.let { next ->
             val nextPath = dashboardEntityScopePath(next)
@@ -392,22 +411,6 @@ class Config private constructor(
                 editor.putLong("ha_token_expiry", 0L)
             }
         }
-    }
-
-    /** Update versions the user dismissed from the dashboard banner, label -> ignored latestVersion.
-     *  Stored as newline-joined "label\tversion" rows (component labels + semver never contain \t or \n).
-     *  Only the dashboard banner honours this — the Install tab always lists every available update. The
-     *  suppression is version-exact ([UpdateChecker.visible]), so a newer release re-surfaces the banner. */
-    val ignoredUpdates: Map<String, String>
-        get() = prefs.getString("update_ignored", "")!!.lineSequence()
-            .mapNotNull { row -> row.indexOf('\t').let { i -> if (i <= 0) null else row.substring(0, i) to row.substring(i + 1) } }
-            .toMap()
-
-    /** Record that [label]'s update to [version] was dismissed (merges with any existing ignores). */
-    fun ignoreUpdate(label: String, version: String) {
-        val raw = ignoredUpdates.toMutableMap().apply { put(label, version) }
-            .entries.joinToString("\n") { "${it.key}\t${it.value}" }
-        edit { putString("update_ignored", raw) }
     }
 
     /** Owner preference for installing an arbitrary user-uploaded APK over root. */
@@ -490,7 +493,10 @@ class Config private constructor(
         val changed = pkg != dashboardPackage
         edit {
             putString("dashboard_package", pkg)
-            if (changed) putBoolean("renderer_launch_pending", true)
+            if (changed) {
+                putBoolean("renderer_launch_pending", true)
+                putBoolean(HOME_HANDED_BACK_PREF, false)
+            }
         }
     }
 
@@ -517,7 +523,10 @@ class Config private constructor(
     /** Hand-back: drop the tame blocklist and the launcher choice in one durable write; false publishes neither. */
     internal fun clearHandBackDesiredState(): Boolean = withHomeCustody {
         applyBatch {
-            edit { putBoolean("device_local_home_takeover_pending", false) }
+            edit {
+                putBoolean("device_local_home_takeover_pending", false)
+                putBoolean(HOME_HANDED_BACK_PREF, true)
+            }
             setTameVendorPackages("")
             setLauncherPackage("")
         }
@@ -573,8 +582,7 @@ class Config private constructor(
         if (prefs.getBoolean(WAVE_SWITCH_MIGRATED_PREF, false) || !earlier) return stored
         val own = io.panelassistant.android.gesture.PanelGestures.fromJson(stored)
         if (io.panelassistant.android.gesture.PanelGestures.WAVE in own) return stored
-        // A schema-3 store relied on the old true fallback without storing it (see [migrateLiveStore]).
-        val kept = if (prefs.getBoolean("wake_on_wave", storedSchema == 3)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
+        val kept = if (prefs.getBoolean("wake_on_wave", false)) io.panelassistant.android.gesture.PanelGestures.WAKE else io.panelassistant.android.gesture.PanelGestures.NONE
         return io.panelassistant.android.gesture.PanelGestures.toJson(own + (io.panelassistant.android.gesture.PanelGestures.WAVE to kept))
     }
     /**
@@ -648,6 +656,10 @@ class Config private constructor(
     /** Durably record the touch-sound intent. Persist-before-actuation, like every other live setting. */
     fun commitTouchSound(on: Boolean): Boolean = commitRaw(specOf("touch_sound"), on.toString())
 
+    /** The stored touch sound was read from Android at a new panel's first start, and nobody has chosen one since. */
+    val touchSoundUnchosen: Boolean get() = prefs.getBoolean(TOUCH_SOUND_UNCHOSEN_PREF, false)
+    fun commitTouchSoundUnchosen(): Boolean = durableCommit { putBoolean(TOUCH_SOUND_UNCHOSEN_PREF, true) }
+
     // Camera trial: the master switch and the hard caps that clamp every stream/snapshot request. The
     // HTTP config route persists all five through the registry writer; only the master switch needs a
     // typed commit, used by the Panel Assistant command before it is acknowledged.
@@ -665,9 +677,7 @@ class Config private constructor(
     // user does not remain away from the dashboard. Persisted, off by default, with recovery routes and a
     // startup escape window before enforcement is reasserted (see KioskController and PaneldService).
     val kioskLock: Boolean get() = boolPref("kiosk_lock")
-    fun commitKioskLock(on: Boolean): Boolean = synchronized(CONFIG_LOCK) {
-        durableCommit { putBoolean("kiosk_lock", on) }
-    }
+    fun commitKioskLock(on: Boolean): Boolean = commitRaw(specOf("kiosk_lock"), on.toString())
 
     // Voice assistant: on-panel wake-word listener + Home Assistant Assist pipeline routing. Off by
     // default (no microphone-capable panel exists yet); the actual pipeline runtime is a separate lane.
@@ -686,6 +696,13 @@ class Config private constructor(
     /** JSON object of wake-word model id to Home Assistant Assist pipeline id (blank = preferred). */
     val voicePipelines: String get() = stringPref("voice_pipelines")
 
+    /** Wake words that wake the panel only when its speech check heard someone; none when the stored value is damaged. */
+    val voiceRequireSpeech: Set<String>
+        get() = runCatching {
+            val ids = org.json.JSONArray(stringPref("voice_require_speech"))
+            (0 until ids.length()).mapTo(HashSet()) { ids.optString(it) }
+        }.getOrDefault(emptySet()).intersect(io.panelassistant.android.assist.wakeword.SpeechGate.HOLDABLE)
+
     val voiceAudioSource: String get() = stringPref("voice_audio_source")
 
     /** Capture route settings; `auto` follows the profile's `hardware.microphone_capture` block. */
@@ -700,6 +717,7 @@ class Config private constructor(
     val voiceWakeChime: Boolean get() = boolPref("voice_wake_chime")
 
     val voiceStopWord: Boolean get() = boolPref("voice_stop_word")
+    val voiceThinkingSound: Boolean get() = boolPref("voice_thinking_sound")
     val roomNoiseSensor: Boolean get() = boolPref("room_noise_sensor")
     val adaptiveVolume: Boolean get() = boolPref("adaptive_volume")
     val adaptiveVolumeQuietPercent: Int get() = intPrefInRange("adaptive_volume_quiet_percent")
@@ -857,17 +875,29 @@ class Config private constructor(
         }
     }
 
-
-    // The last catalog targets (UpdateChecker.persistableTargets), kept only so a restart reports them.
-    val softwareUpdateTargets: Pair<String, String> get() =
-        (prefs.getString("update_target_paneld", "") ?: "") to (prefs.getString("update_target_companion", "") ?: "")
-    fun setSoftwareUpdateTargets(targets: Pair<String, String>) {
-        if (targets == softwareUpdateTargets) return
-        prefs.edit()
-            .putString("update_target_paneld", targets.first)
-            .putString("update_target_companion", targets.second)
-            .apply()
+    internal fun isPre104AdbHoldEligible(): Boolean = synchronized(CONFIG_LOCK) {
+        !prefs.getBoolean(ADB_LEASE_MIGRATION_PREF, false) &&
+            !prefs.getBoolean(LEGACY_HARDENED_MODE_PREF, false) &&
+            !networkAdbEnabled &&
+            !networkAdbExplicitOff &&
+            !prefs.contains("adb_keep_off")
     }
+
+    /**
+     * One-time 1.1 carry-over for direct pre-1.0.4 -> 1.1 upgrades where the helper still holds
+     * the old automatic lease: adopt Keep ADB off instead of reopening port 5555, unless this was
+     * the removed Hardened mode or the owner has stored an ADB choice.
+     */
+    internal fun adoptPre104AdbHoldIfEligible(): LegacyAdbHoldAdoption = synchronized(CONFIG_LOCK) {
+        if (!isPre104AdbHoldEligible()) return@synchronized LegacyAdbHoldAdoption.INELIGIBLE
+        val committed = durableCommit {
+            putBoolean(ADB_LEASE_MIGRATION_PREF, true)
+            stage(this, requireNotNull(SettingsRegistry.spec("adb_keep_off")), "true")
+        }
+        if (committed) LegacyAdbHoldAdoption.ADOPTED else LegacyAdbHoldAdoption.PERSIST_FAILED
+    }
+
+
     /** An accepted session, an enrollment refusal or a setup handover proves Panel Assistant manages this panel. */
     val panelAssistantConnectionSeen: Boolean
         get() = haSetupHandover || prefs.getBoolean(PANEL_ASSISTANT_CONNECTION_SEEN_PREF, false)
@@ -1044,51 +1074,23 @@ class Config private constructor(
     // restart but re-navigates HERE once the frontend is back up, instead of leaving the Companion on its
     // user-default view. Empty = keep current behaviour (cold-start to the Companion default).
     /**
-     * The panel's REQUESTED Home Assistant area, by name. Home Assistant's value is canonical over
-     * ADOPTED values, but a person's explicit choice is a deliberate local override that adoption must
-     * not undo — a panel whose own HA area holds no motion entities may have its area
-     * deliberately set to a neighbouring room for auto-sleep sources. [haAreaUserOverride]
-     * records which kind of value this is. Setter is a plain pref write on purpose — adoption must not
-     * re-trigger the write-back side effect.
+     * The name of this panel's Area: its device's in Home Assistant, as Panel Assistant last stated it, or the one a
+     * person chose before the panel was added ([haAreaUnsent]). [io.panelassistant.android.http.HaAreaRuntime] is its
+     * only writer.
      */
-    var haArea: String
-        get() = synchronized(CONFIG_LOCK) {
-            val stored = stringPref("ha_area")
-            val invalid = isLiteralNullAreaName(stored)
-            if (invalid) editCommit {
-                putString("ha_area", "")
-                putBoolean(HA_AREA_USER_OVERRIDE_PREF, false)
-            }
-            if (invalid) "" else stored
-        }
-        set(value) = synchronized(CONFIG_LOCK) {
-            durableCommit { putString("ha_area", normalizedHaAreaName(value)) }
-            Unit
-        }
+    val haArea: String get() = stringPref("ha_area")
 
     /**
-     * True while [haArea] holds a value a PERSON chose, as opposed to one adopted from Home Assistant.
-     * Set when a user saves a non-blank area, cleared when they save blank ("follow Home Assistant") and
-     * when Home Assistant comes to agree — an override that matches HA is no longer overriding anything.
-     * Without this bit the two kinds of value are indistinguishable, and the convergence pass reverted
-     * every deliberate divergence seconds after it was saved.
+     * True while [haArea] is a choice Home Assistant has not had yet. The stored name is from versions whose Area
+     * could override Home Assistant's; there it marked that override, which is sent only if Home Assistant has none.
      */
-    var haAreaUserOverride: Boolean
-        get() = synchronized(CONFIG_LOCK) {
-            haArea // Repair a legacy literal and its stale override before either can be reported.
-            prefs.getBoolean(HA_AREA_USER_OVERRIDE_PREF, false)
-        }
-        set(value) = synchronized(CONFIG_LOCK) {
-            durableCommit { putBoolean(HA_AREA_USER_OVERRIDE_PREF, value) }
-            Unit
-        }
+    val haAreaUnsent: Boolean get() = prefs.getBoolean(HA_AREA_UNSENT_PREF, false)
 
-    /** Persist the requested Area and its ownership bit as one live-setting authority. */
-    internal fun commitHaArea(value: String, userOverride: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+    internal fun commitHaArea(value: String, unsent: Boolean): Boolean = synchronized(CONFIG_LOCK) {
         val normalized = normalizedHaAreaName(value)
         durableCommit {
             putString("ha_area", normalized)
-            putBoolean(HA_AREA_USER_OVERRIDE_PREF, userOverride && normalized.isNotBlank())
+            putBoolean(HA_AREA_UNSENT_PREF, unsent && normalized.isNotBlank())
         }
     }
 
@@ -1117,6 +1119,9 @@ class Config private constructor(
 
     /** Best effort alignment with the authenticated Home Assistant, enabled until this panel opts out. */
     val haTimeSyncEnabled: Boolean get() = boolPref(SettingsRegistry.HA_TIME_SYNC_KEY)
+
+    /** Whether the app stops the firmware's own log recorder at every start, on until the owner keeps it. */
+    val stopFirmwareLogRecorder: Boolean get() = boolPref(SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY)
 
     /** Owner opt-in for dashboard notification alerts and the native audio offer. */
     val notificationsEnabled: Boolean get() = boolPref(SettingsRegistry.PANEL_NOTIFICATIONS_KEY)
@@ -1402,15 +1407,31 @@ class Config private constructor(
     // that replaced the one that went dark. -1 = none recorded.
     val displacedScreenOnLevel: Int get() = prefs.getInt("displaced_screen_on_level", -1)
 
-    /** Durably record [v] as [displacedScreenOnLevel]; false when the write did not commit, and then nothing of it
-     *  stays visible for a later, unrelated write to persist. */
-    fun recordDisplacedScreenOnLevel(v: Int): Boolean =
-        durableCommit { putInt("displaced_screen_on_level", v) }
+    /** True when [displacedScreenOnLevel] came from a refused-off floor dim rather than raw-zero or vendor off. */
+    val displacedScreenOnFromFloor: Boolean
+        get() = displacedScreenOnLevel in 1..255 && prefs.getBoolean("displaced_screen_on_from_floor", false)
+
+    /** Durably record [v] as [displacedScreenOnLevel] (with [fromFloor] when a floor dim displaced it);
+     *  false when the write did not commit, and then nothing of it stays visible for a later, unrelated write to persist. */
+    fun recordDisplacedScreenOnLevel(v: Int, fromFloor: Boolean = false): Boolean =
+        durableCommit {
+            putInt("displaced_screen_on_level", v)
+            putBoolean("displaced_screen_on_from_floor", v in 1..255 && fromFloor)
+        }
+
+    /** True while a process may have left `bl_power` powered off (4). Durable across process replacement
+     *  so a restarted process without the helper still refuses unproven wakes, while an unrooted panel
+     *  that has never powered `bl_power` off works through brightness-zero cleanly. */
+    val displacedBlPowerOff: Boolean get() = prefs.getBoolean("displaced_bl_power_off", false)
+
+    /** Durably record whether `bl_power` may be powered off; false when the write did not commit. */
+    fun recordDisplacedBlPowerOff(off: Boolean): Boolean =
+        durableCommit { putBoolean("displaced_bl_power_off", off) }
 
     // Silence the firmware startup chime by zeroing the ring/notification volume via Settings.System.
     // Default on: fresh panels should reboot silently; an explicit saved choice remains authoritative.
     val silenceBootChime: Boolean get() = boolPref("silence_boot_chime")
-    fun setSilenceBootChime(on: Boolean) { edit { putBoolean("silence_boot_chime", on) } }
+    fun setSilenceBootChime(on: Boolean) { commitRaw(specOf("silence_boot_chime"), on.toString()) }
 
     /** Last measured DashboardActivity-start → Android default-network wait. Used only to make the
      * next boot's launch progress honest for this particular panel; zero means no learned estimate. */
@@ -1463,6 +1484,8 @@ class Config private constructor(
     val zigbeeRouterConfigured: Boolean
         get() = prefs.getBoolean("zigbee_router_configured", false) ||
             (!prefs.contains("zigbee_router") && effectiveDefault(specOf("zigbee_router")) == "true")
+    val zigbeeSupervisionEnabled: Boolean
+        get() = boolPref(SettingsRegistry.ZIGBEE_SUPERVISION_KEY)
     fun setZigbeeRouterEnabled(on: Boolean) {
         edit { putBoolean("zigbee_router", on); putBoolean("zigbee_router_configured", true) }
     }
@@ -1525,7 +1548,6 @@ class Config private constructor(
         // complete user-captured near/far pair. New proximity state is owned by the learner.
         proximityCalibrationProfilePrefix = "profile_calibration.${sanitizeProfileIdentity(p.id)}"
         proximityCalibrationPrefix = "${proximityCalibrationProfilePrefix}.${sanitizeProfileIdentity(p.revision)}"
-        migrateLegacyButtonBacklight(p)
         profile = p
     }
 
@@ -1543,14 +1565,6 @@ class Config private constructor(
 
     internal fun buttonBacklightKey(profile: DeviceProfile): String =
         "last_button_backlight.${profileStateSuffix(profile)}"
-
-    private fun migrateLegacyButtonBacklight(profile: DeviceProfile) {
-        if (!profile.hasButtonBacklight || !prefs.contains("last_button_backlight")) return
-        val target = buttonBacklightKey(profile)
-        val editor = prefs.edit()
-        if (!prefs.contains(target)) editor.putInt(target, prefs.getInt("last_button_backlight", -1))
-        editor.remove("last_button_backlight").apply()
-    }
 
     /** Raw user-set values (empty if unset) — for the Configure form's input value. */
     val manufacturerRaw: String get() = stringPref("manufacturer")
@@ -1653,7 +1667,7 @@ class Config private constructor(
         get() = prefs.getBoolean("camera_permission_declined", false)
         set(v) { prefs.edit().putBoolean("camera_permission_declined", v).apply() }
 
-    /** Last LED state packed as "on,br,r,g,b" (e.g. "1,255,255,0,0"); empty if never set. */
+    /** Last LED state packed as "on,br,r,g,b" (e.g. "1,255,255,0,0"), with the last colour while off; empty if never set. */
     var lastLed: String
         get() = prefs.getString("last_led", "")!!
         set(v) { prefs.edit().putString("last_led", v).apply() }
@@ -1690,11 +1704,13 @@ class Config private constructor(
 
     /** Default for the active profile; reads never materialize it as a user preference. */
     fun effectiveDefault(spec: SettingSpec, caps: Capabilities? = null): String {
+        if (SettingsRegistry.isProfileForbiddenCredential(spec)) return spec.default
         val declared = profile?.settingDefaults?.get(spec.key)
         return when (spec.key) {
             "navbar_mode" -> resolveNavbarMode(declared, caps ?: navbarCapabilities())
             PresenceMode.KEY -> declared
                 ?: (caps ?: PresenceCapabilityHint.capabilities)?.let(spec::defaultFor) ?: spec.default
+            SettingsRegistry.ZIGBEE_SUPERVISION_KEY -> spec.default
             // A panel whose profile declares a microphone is a voice satellite out of the box.
             "voice_enabled" -> declared ?: if (profile?.microphoneDeclared == true) "true" else spec.default
             // A profile's capture route names its source; an owner's stored choice still wins.
@@ -1749,9 +1765,7 @@ class Config private constructor(
     }
     /** An INT setting clamped to its spec's range, so the range is declared once, in the registry. */
     internal fun intPrefInRange(key: String): Int = clampToSpec(key, intPref(key))
-    private fun clampToSpec(key: String, value: Int): Int = specOf(key).let { spec ->
-        value.coerceIn(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt())
-    }
+    private fun clampToSpec(key: String, value: Int): Int = value.coerceIn(specOf(key).intRange)
 
     /** Current raw string value for a registry key (the active profile's default if unset). */
     fun getRaw(spec: SettingSpec): String = when (spec.type) {
@@ -1772,8 +1786,27 @@ class Config private constructor(
             // different option set must present as one of THIS build's declared options.
             "dashboard_theme" -> dashboardTheme
             "camera_resolution" -> cameraResolution.wire
+            "voice_require_speech" -> org.json.JSONArray(voiceRequireSpeech.sorted()).toString()
             io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY -> gestureOverrides
             else -> stringPref(spec.key)
+        }
+    }
+
+    private val centralWrite = ThreadLocal<Boolean?>()
+
+    /** Whether this thread is inside [writingCentral]. */
+    internal val isWritingCentral: Boolean get() = centralWrite.get() == true
+
+    /**
+     * Run [block], whose settings writes on this thread carry the All panels value and so are never this panel's own
+     * choice, even when All panels changes again before they are stored.
+     */
+    internal fun <T> writingCentral(block: () -> T): T {
+        centralWrite.set(true)
+        try {
+            return block()
+        } finally {
+            centralWrite.remove()
         }
     }
 
@@ -1789,7 +1822,10 @@ class Config private constructor(
         }
         // A central setting changed here becomes this panel's own, or follows All panels again when set to the All
         // panels value; the fleet's own writes carry that value, so they never mark it.
-        io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { it.stageOwn(this, editor, spec, normalized) }
+        if (centralWrite.get() != true) {
+            io.panelassistant.android.panelassistant.CentralGroup.ALL.forEach { it.stageOwn(this, editor, spec, normalized) }
+        }
+        if (spec.key == "touch_sound") editor.remove(TOUCH_SOUND_UNCHOSEN_PREF)
         // A written choice is the panel's whole own map, so the Wake on wave carry-over is done.
         if (spec.key == io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY) editor.putBoolean(WAVE_SWITCH_MIGRATED_PREF, true)
         if (spec.key == "wake_on_wave") {
@@ -1847,10 +1883,6 @@ class Config private constructor(
         val committed = durableCommit {
             when (spec.key) {
                 "home_dashboard" -> stageHomeDashboard(this, value, homeDashboard)
-                "ha_area" -> {
-                    stage(this, spec, value)
-                    putBoolean(HA_AREA_USER_OVERRIDE_PREF, value.isNotBlank())
-                }
                 // A committed choice is the owner's, so the router is reconciled to it from the same commit.
                 "zigbee_router" -> {
                     stage(this, spec, value)
@@ -1953,100 +1985,6 @@ class Config private constructor(
     private val storedSchema: Int get() = prefs.getInt("config_schema", 1)
 
     /**
-     * Migrate the live config store to the current [SettingsRegistry.SCHEMA] when it was
-     * written by an older shape, using the same [Migrations] chain as bundle import. When a key is renamed
-     * or retyped its persisted value must be carried forward, not silently reset to its default.
-     * A current store is a no-op unless it contains retired records from a legacy restore; call once at
-     * startup before the store is read. Committed synchronously so a reboot can't race the write.
-     */
-    /**
-     * Re-root the stored entity-filter owners onto the dashboard root.
-     *
-     * The owner key used to embed the whole configured route and now embeds only its root, so a panel
-     * that stored `…:key/lovelace/kiosk` computes `…:key/lovelace` after an upgrade, the ownership test
-     * fails, and the filter reads as unowned. The panel then opens Home Assistant with no interception
-     * and subscribes to the entire catalogue — the load the filter exists to prevent.
-     *
-     * The binding path already re-roots owners, but every route to it runs through entity learning, and
-     * committing a MANUAL filter sets `dashboard_entity_learning` false. So the repair could never run
-     * on exactly the panels that needed it.
-     *
-     * Shortening a stored owner to its own root is lossless and cannot adopt a different dashboard:
-     * learning fetches per dashboard root and extracts from the whole document, so a view and its
-     * dashboard yield the same set. A different root is left alone, because that is a genuine dashboard
-     * change and failing closed so it re-learns is the intended behaviour. Idempotent, so it runs on
-     * every start rather than only on a schema change — a panel that already booted an affected build
-     * is repaired too.
-     */
-    private fun rerootDashboardEntityOwners() = synchronized(CONFIG_LOCK) {
-        val editor = prefs.edit()
-        var changed = false
-        for (preference in listOf("dashboard_entity_filter_instance", "dashboard_entity_applied_instance")) {
-            val owner = prefs.getString(preference, "").orEmpty()
-            if (owner.isBlank()) continue
-            val instance = dashboardEntityInstanceOf(owner)
-            if (instance.isBlank()) continue
-            val rerooted = dashboardEntityTargetKey(instance, dashboardEntityPathOf(owner))
-            if (rerooted.isBlank() || rerooted == owner) continue
-            editor.putString(preference, rerooted)
-            changed = true
-        }
-        if (changed) editor.apply()
-    }
-
-    /**
-     * Canonicalize a `home_dashboard` stored before the setting had a validator.
-     *
-     * v0.9.6 stored whatever it was given, so an upgraded panel can hold `https://ha.example/lovelace/0`.
-     * The renderer canonicalizes as it reads and never noticed, but the Companion reload path now uses the
-     * stored value verbatim, on the premise that it is canonical by construction — true of anything this
-     * build wrote, false of anything an earlier one did. It then builds `homeassistant://navigate` plus a
-     * whole URL, and the reload lands nowhere.
-     *
-     * Applies exactly the rule the validator applies, so a stored value becomes what saving it today would
-     * have produced. A value that cannot be canonicalized is left alone: it is no worse than it already
-     * is, and silently rewriting it would change which dashboard the panel opens.
-     */
-    private fun canonicalizeStoredHomeDashboard() = synchronized(CONFIG_LOCK) {
-        val stored = prefs.getString("home_dashboard", "").orEmpty()
-        if (stored.isNotBlank()) {
-            // An absolute route has to lose its origin before the path rule can read it — the canonicalizer
-            // refuses a URL scheme outright, which is correct for a WRITE and useless here, where the value
-            // is already stored and the alternative is leaving it broken. Only this panel's own Home
-            // Assistant is stripped. A route naming a DIFFERENT origin is left exactly as it is: rewriting
-            // it would silently retarget the panel at a dashboard on another server.
-            val candidate = sameOriginDashboardRoute(stored) ?: stored
-            // The spec's own rule, without the write-time length gate: a stored value is repaired, not refused.
-            val canonical = (specOf("home_dashboard").validate(candidate) as? Validation.Ok)?.normalized
-            if (canonical != null && canonical != stored) {
-                prefs.edit().putString("home_dashboard", canonical).apply()
-            }
-        }
-    }
-
-    private fun sameOriginDashboardRoute(raw: String): String? =
-        sameOriginDashboardRoute(raw, canonicalHaOrigin(haUrl))
-
-    /**
-     * Remove [retired] keys, among them the legacy broker address and credentials. A panel whose last session
-     * was accepted, or whose integration claimed its update entity, keeps that as connection evidence.
-     */
-    private fun SharedPreferences.Editor.retireStoredKeys(retired: List<String>) {
-        val all = prefs.all
-        if (all["panel_assistant_authority"] in setOf("shadow", "native") ||
-            (all["panel_assistant_update_owner_seen_ms"] as? Long ?: 0L) > 0L
-        ) {
-            putBoolean(PANEL_ASSISTANT_CONNECTION_SEEN_PREF, true)
-        }
-        // A controller's old storage key carries its value onto the setting's own key. It is what the
-        // panel acted on, so it wins over a registry write the controller had not followed.
-        SettingsRegistry.LEGACY_CONTROLLER_KEYS.forEach { (legacy, key) ->
-            (all[legacy] as? Boolean)?.let { putBoolean(key, it) }
-        }
-        retired.forEach(::remove)
-    }
-
-    /**
      * The schema-18 presence mode for a store written with the auto-sleep activity source. Home Assistant
      * and touch map directly; a store that had auto_sleep but never a source kept the Home Assistant
      * policy. The panel sensor, chosen or defaulted on an installed panel, depends on the wizard model in
@@ -2065,20 +2003,26 @@ class Config private constructor(
         }
     }
 
+    /**
+     * Migrate the live config store to the current [SettingsRegistry.SCHEMA] when it was
+     * written by an older shape, using the same [Migrations] chain as bundle import. When a key is renamed
+     * or retyped its persisted value must be carried forward, not silently reset to its default.
+     * A current store is a no-op unless it still holds retired records; call once at startup before the
+     * store is read. Committed synchronously so a reboot can't race the write. A store from before 1.0 never
+     * gets here: opening it is refused ([io.panelassistant.android.dashboard.SettingsBeforeVersion1]).
+     */
     fun migrateLiveStore(): Boolean = synchronized(CONFIG_LOCK) {
         // Also reads config_schema as install evidence, so ahead of every write of it below.
         migrateWaveSwitch()
         // Reads config_schema as upgrade evidence, so ahead of every write of it below.
         migrateStartupSettleMarkers()
-        rerootDashboardEntityOwners()
-        canonicalizeStoredHomeDashboard()
         val from = storedSchema
         val retired = prefs.all.keys.filter(SettingsRegistry::isRetired)
         val activateRestPolicy = !hasManagedRestApiPolicy() && restApiVerifier() != null
         if (from == SettingsRegistry.SCHEMA) {
             if (retired.isEmpty() && !activateRestPolicy) return@synchronized true
             return@synchronized durableCommit {
-                retireStoredKeys(retired)
+                retired.forEach(::remove)
                 if (activateRestPolicy) putBoolean(REST_API_MANAGED_PREF, true)
                 putInt("config_schema", SettingsRegistry.SCHEMA)
             }
@@ -2092,57 +2036,12 @@ class Config private constructor(
             val next = migrated[spec.key] ?: continue
             if (next != current[spec.key]) stage(ed, spec, next)
         }
-        if (from < 11 && !prefs.contains("dashboard_network_warning")) {
-            ed.putBoolean("dashboard_network_warning", true)
-        }
-        // Schema 6 moves the adaptive response to a new key, so the chain cannot carry it here: the
-        // retired key is no longer a registered setting and never appears in the map built above. This
-        // is the one place that can read it, and the one place that can tell a stored value from a
-        // defaulted one.
-        //
-        // The schema marker decides whether there is anything to carry. A store at schema 2 or later has
-        // booted a build that shipped the setting, so its response — chosen or defaulted — must survive.
-        // A store still on the schema-1 sentinel is either genuinely fresh or predates the setting
-        // entirely (v0.9.4 shipped schema 1 with no sensitivity setting; v0.9.5 shipped schema 2 with
-        // it), and in both cases has no previous response, so the current default is correct.
-        if (from >= SettingsRegistry.FIRST_SCHEMA_WITH_SENSITIVITY &&
-            !prefs.contains(SettingsRegistry.RESPONSE_PERCENT_KEY)
-        ) {
-            val legacy = prefs.getInt(
-                SettingsRegistry.LEGACY_SENSITIVITY_KEY,
-                SettingsRegistry.LEGACY_NEUTRAL_SENSITIVITY,
-            )
-            ed.putInt(SettingsRegistry.RESPONSE_PERCENT_KEY, Migrations.rescaleSensitivity(legacy))
-        }
-        ed.remove(SettingsRegistry.LEGACY_SENSITIVITY_KEY)
-        // Schema 15 renames the address family setting. As with the sensitivity above, the retired key is
-        // no registered setting, so only this read can carry a chosen value; the retired-key removal
-        // below then drops the old one in the same commit.
-        if (from < 15 && !prefs.contains(SettingsRegistry.ADDRESS_FAMILY_KEY)) {
-            prefs.getString(SettingsRegistry.LEGACY_ADDRESS_FAMILY_KEY, null)?.let {
-                ed.putString(SettingsRegistry.ADDRESS_FAMILY_KEY, it)
-            }
-        }
-        // Schema 17 shows Home Assistant navigation once on every panel, including explicit hidden choices.
-        // Persist the reset with its schema marker; choices made afterwards must survive later updates.
-        if (from < 17) {
-            ed.putBoolean(SettingsRegistry.NATIVE_KIOSK_KEY, false)
-        }
         // Schema 18 replaces the auto-sleep activity source with the presence mode. The retired key is no
         // registered setting, so only this read can carry it; the retired-key removal below drops it.
         if (from < 18 && !prefs.contains(PresenceMode.KEY)) stageLegacyPresence(ed, from)
-        // A schema-3 live store may have relied on the old true fallbacks without ever materializing
-        // them. Preserve that upgrade behavior, while fresh schema-1 stores receive schema-4 defaults.
-        if (from == 3) {
-            if (!prefs.contains("wake_on_wave")) ed.putBoolean("wake_on_wave", true)
-            SettingsRegistry.LEGACY_DEFAULT_ON_HA_EXPOSURES.forEach { key ->
-                val exposureKey = "${SettingsRegistry.HA_EXPOSE_PREFIX}$key"
-                if (!prefs.contains(exposureKey)) ed.putBoolean(exposureKey, true)
-            }
-        }
-        // Also clean a current-schema store dirtied by a raw legacy restore. Removal and the marker
-        // share one commit, so a failed migration leaves everything available for the next retry.
-        ed.retireStoredKeys(retired)
+        // Removal and the marker share one commit, so a failed migration leaves everything available for the
+        // next retry.
+        retired.forEach(ed::remove)
         if (activateRestPolicy) ed.putBoolean(REST_API_MANAGED_PREF, true)
         ed.putInt("config_schema", SettingsRegistry.SCHEMA)
         // The schema marker moves in the SAME transaction as the values it describes, so a failed commit
@@ -2177,14 +2076,14 @@ class Config private constructor(
         return bytes.joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
-    /** Whether an HA-capable setting is currently exposed to Home Assistant (per-panel override). */
-    fun haExposed(key: String, default: Boolean): Boolean =
-        prefs.getBoolean("${SettingsRegistry.HA_EXPOSE_PREFIX}$key", default)
+    /** Whether a setting is shared with Home Assistant: this panel's choice, else the registry's default. */
+    fun haExposed(key: String): Boolean {
+        val spec = specOf(key)
+        return prefs.getBoolean(SettingsRegistry.exposureKey(spec), spec.haExposedByDefault)
+    }
     fun setHaExposed(key: String, on: Boolean) {
         edit { putBoolean("${SettingsRegistry.HA_EXPOSE_PREFIX}$key", on) }
     }
-
-    private fun slug(s: String): String = panelIdSlug(s).ifEmpty { "ha_paneld_panel" }
 
     companion object {
         internal const val TAG = "ha-paneld/config"
@@ -2226,8 +2125,9 @@ class Config private constructor(
         private const val PORTAL_AMBIENT_PENDING = "device_local_portal_ambient_pending"
         private const val PREVENT_IDLE_DIM_APPLIED_PREF = "device_local_prevent_idle_dim_applied"
         private const val BOOT_CHIME_SILENCED_PREF = "device_local_boot_chime_silenced"
+        private const val TOUCH_SOUND_UNCHOSEN_PREF = "device_local_touch_sound_unchosen"
         private const val TOUCH_SOUND_SETTLED_PREF = "device_local_touch_sound_settled"
-        private const val HA_AREA_USER_OVERRIDE_PREF = "device_local_ha_area_user_override"
+        private const val HA_AREA_UNSENT_PREF = "device_local_ha_area_user_override"
         private const val LIGHT_SENSOR_REPORTED_PREF = "device_local_light_sensor_reported"
         internal const val AUTO_SLEEP_GENERATION_PREF = "auto_sleep_generation_v1"
         private const val LAST_LAUNCH_SCREEN_VERSION_PREF =
@@ -2251,24 +2151,10 @@ class Config private constructor(
     }
 }
 
-/**
- * The path of an absolute dashboard route that names [configuredOrigin], or null for anything else.
- *
- * Exists only for values stored before `home_dashboard` was validated. The path canonicalizer refuses a
- * URL scheme outright, which is right for a write and useless for a value already on disk, where the
- * alternative is leaving the panel with a route its own reload cannot use. A route naming a DIFFERENT
- * origin returns null and is left untouched: rewriting it would silently retarget the panel at a
- * dashboard on someone else's server.
- */
-internal fun sameOriginDashboardRoute(raw: String, configuredOrigin: String?): String? {
-    val trimmed = raw.trim()
-    val lower = trimmed.lowercase(Locale.ROOT)
-    if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null
-    if (configuredOrigin == null) return null
-    if (canonicalHaOrigin(trimmed) != configuredOrigin) return null
-    val afterScheme = trimmed.substringAfter("://")
-    val slash = afterScheme.indexOf('/')
-    return if (slash < 0) "/" else afterScheme.substring(slash)
+internal enum class LegacyAdbHoldAdoption {
+    ADOPTED,
+    INELIGIBLE,
+    PERSIST_FAILED,
 }
 
 /**
@@ -2284,3 +2170,14 @@ internal fun sameOriginDashboardRoute(raw: String, configuredOrigin: String?): S
  */
 internal fun panelIdSuffix(androidId: String, deviceUid: String): String =
     deviceUid.takeLast(4).ifBlank { androidId.takeLast(4).ifBlank { "panel" } }
+
+/**
+ * The id a panel gets when nobody chose one: a meaningful device name, else the model and [suffix]. It keeps
+ * within the length the registry accepts, or the panel's own backup would be refused on restore.
+ */
+internal fun generatedPanelId(deviceName: String?, model: String, suffix: String): String {
+    fun slug(raw: String, room: Int) = panelIdSlug(raw).take(room).trimEnd('_').ifEmpty { "ha_paneld_panel" }
+    return if (!deviceName.isNullOrBlank() && !deviceName.equals(model, ignoreCase = true)) {
+        slug(deviceName, SettingsRegistry.MAX_PANEL_ID_CHARS)
+    } else slug(model, SettingsRegistry.MAX_PANEL_ID_CHARS - suffix.length - 1) + "_" + suffix
+}

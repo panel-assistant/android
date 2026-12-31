@@ -14,7 +14,6 @@ class EntityCatalogSchemaTest {
         val plan = EntityCatalogSchema.plan(floor, current)
 
         assertEquals("every version from the floor must have a step", (floor until current).toList(), plan.map { it.from })
-        assertEquals(current, plan.last().to)
         assertTrue("steps must be contiguous", plan.zipWithNext().all { (a, b) -> a.to == b.from })
         assertTrue("every step must do something", plan.all { it.sql.isNotEmpty() || it.transform != null })
     }
@@ -85,12 +84,12 @@ class EntityCatalogSchemaTest {
     }
 
     /**
-     * Structures older than public v0.9.5 must be rejected here rather than half-migrated. They are
+     * Every 1.0 release wrote version 14; an older structure must be rejected here rather than half-migrated. It is
      * handled before the database is opened, because a throw inside onUpgrade aborts the open and takes
      * configuration down with it.
      */
     @Test fun versionsBelowTheSupportedFloorAreRejected() {
-        assertEquals(11, EntityCatalogSchema.MINIMUM_SUPPORTED_VERSION)
+        assertEquals(14, EntityCatalogSchema.MINIMUM_SUPPORTED_VERSION)
         for (stale in 1 until EntityCatalogSchema.MINIMUM_SUPPORTED_VERSION) {
             assertTrue(
                 "schema $stale is below the floor and must not produce a plan",

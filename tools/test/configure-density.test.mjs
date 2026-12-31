@@ -100,6 +100,14 @@ for (const engine of engines) {
     assert.equal(await help.isVisible(), true, 'clicking pins the help open when the pointer leaves');
     await p.keyboard.press('Escape');
     assert.equal(await help.isVisible(), false, 'Escape still closes the pinned help');
+    assert.equal(await button.evaluate((node) => node === document.activeElement), true, 'and the keyboard is back on its button');
+    await button.press('Enter');
+    await p.keyboard.press('Shift+Tab');
+    const outside = await p.evaluateHandle(() => document.activeElement);
+    assert.equal(await outside.evaluate((node) => !document.getElementById('cfg-help').contains(node)), true, 'Shift+Tab left the open help');
+    await p.keyboard.press('Escape');
+    assert.equal(await help.isVisible(), false, 'Escape closes the help from outside it');
+    assert.equal(await outside.evaluate((node) => node === document.activeElement), true, 'and leaves the keyboard where it was');
     assert.deepEqual(h.posts, [], 'viewing help sends nothing');
   });
 

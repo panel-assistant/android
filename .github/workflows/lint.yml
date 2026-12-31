@@ -2,9 +2,9 @@ name: Lint
 run-name: Lint · ${{ github.event_name == 'schedule' && 'nightly' || github.ref_name }}
 
 # Full Android lint takes about seven minutes on a hosted runner, so it runs beside CI rather than inside
-# it: on every push to main, on pull requests, nightly and on demand. It replaces the release build's
+# it: on every push to main or a release branch, on pull requests, nightly and on demand. It replaces the release build's
 # fatal-only lint pass, which CI and the Release workflow skip. The Release workflow requires this
-# check to have passed on main for the exact commit it publishes, so it must run on every push to main
+# check to have passed for the exact commit on its release branch, so it must run
 # without a path filter, and not on tags, where a newer run would hold the release until it finished.
 # The nightly run lints only a commit whose push lint did not pass: re-linting a passed commit cold on the
 # hosted runner took up to 654 s, past the 10-minute cap.
@@ -12,7 +12,7 @@ on:
   schedule:
     - cron: '23 2 * * *'
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]+.[0-9]+']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -20,12 +20,11 @@ on:
 permissions:
   contents: read
 
-# Branch and PR updates supersede their predecessors. Main checks belong to a
-# commit, so later pushes cannot evict a release cut even while it is pending.
-# Tags, manual trials and schedules each retain their own independent run.
+# Keep every release source commit's push checks, even while pending.
+# Only pull requests supersede earlier runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))) && 'latest' || github.run_id }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || github.event_name == 'pull_request' && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # A schedule looks up the push Lint run for this commit; a failed look-up leaves the output empty and lints.

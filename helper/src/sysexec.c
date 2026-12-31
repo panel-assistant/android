@@ -110,15 +110,25 @@ static char *const clean_env[] = {
     NULL
 };
 
+#define PLATFORM_ROOT_COUNT 6u
+
+struct platform_exec_env {
+    char *roots[PLATFORM_ROOT_COUNT];
+    char *env[sizeof clean_env / sizeof clean_env[0] + 1u + PLATFORM_ROOT_COUNT];
+};
+
+static char *const *prepare_platform_exec_env(const char *path, struct platform_exec_env *built);
+static void free_platform_exec_env(struct platform_exec_env *built);
+
 // Some vendor builds ship these fixed platform wrappers without a shebang. Raw execve then
 // returns ENOEXEC even though an interactive shell runs them. Interpret only that format failure,
 // only for these trusted paths, and keep every argument separate (never shell command text).
-static void exec_platform_argv(const char *path, const char *const argv[]) {
-    execve(path, (char *const *)argv, clean_env);
+static void exec_platform_argv(const char *path, const char *const argv[], char *const env[]) {
+    execve(path, (char *const *)argv, env);
     if (errno != ENOEXEC ||
         (strcmp(path, "/system/bin/pm") != 0 && strcmp(path, "/system/bin/am") != 0 &&
          strcmp(path, "/system/bin/appops") != 0 && strcmp(path, "/system/bin/settings") != 0 &&
-         strcmp(path, "/system/bin/dpm") != 0)) return;
+         strcmp(path, "/system/bin/dpm") != 0 && strcmp(path, "/system/bin/monkey") != 0)) return;
 
     // All callers have small fixed vectors. Bound the fallback without allocating after fork.
     const char *shell_argv[66] = { "sh", path };
@@ -128,7 +138,7 @@ static void exec_platform_argv(const char *path, const char *const argv[]) {
         shell_argv[i + 1] = argv[i];
     }
     shell_argv[i + 1] = NULL;
-    execve("/system/bin/sh", (char *const *)shell_argv, clean_env);
+    execve("/system/bin/sh", (char *const *)shell_argv, env);
 }
 
 static void close_inherited_fds(int keep_a, int keep_b) {
@@ -142,13 +152,8 @@ static void child_exec_env(const char *path, const char *const argv[], int input
     if (dup2(input, STDIN_FILENO) < 0 || dup2(output, STDOUT_FILENO) < 0 ||
         dup2(error, STDERR_FILENO) < 0) _exit(127);
     close_inherited_fds(-1, -1);
-    if (env == clean_env) exec_platform_argv(path, argv);
-    else execve(path, (char *const *)argv, env);
+    exec_platform_argv(path, argv, env);
     _exit(127);
-}
-
-static void child_exec(const char *path, const char *const argv[], int input, int output, int error) {
-    child_exec_env(path, argv, input, output, error, clean_env);
 }
 
 static int wait_child(pid_t pid) {
@@ -159,7 +164,7 @@ static int wait_child(pid_t pid) {
     return status;
 }
 
-static pid_t spawn_argv(const char *path, const char *const argv[], int quiet, int parent_death) {
+static pid_t spawn_argv(const char *path, const char *const argv[], int quiet) {
     if (!path || path[0] != '/' || !argv || !argv[0]) return -1;
 
     int null_fd = -1;
@@ -168,23 +173,25 @@ static pid_t spawn_argv(const char *path, const char *const argv[], int quiet, i
         if (null_fd < 0) return -1;
     }
 
+    struct platform_exec_env built;
+    char *const *env = prepare_platform_exec_env(path, &built);
     pid_t parent = getpid();
     pid_t pid = fork_owned_child();
-    if (pid < 0) {
-        if (null_fd >= 0) close(null_fd);
-        return -1;
-    }
     if (pid == 0) {
-        if (parent_death &&
-            (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent)) _exit(127);
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(127);
         // Own process group, so that killing an expired actuator kills everything it forked: several
         // /system/bin actuators are wrappers that spawn their real worker, and signalling only the
         // direct child would leave that worker running unowned past its deadline.
         (void)setpgid(0, 0);
-        if (quiet) child_exec(path, argv, null_fd, null_fd, null_fd);
+        if (quiet) child_exec_env(path, argv, null_fd, null_fd, null_fd, env);
         close_inherited_fds(-1, -1);
-        exec_platform_argv(path, argv);
+        exec_platform_argv(path, argv, env);
         _exit(127);
+    }
+    free_platform_exec_env(&built);
+    if (pid < 0) {
+        if (null_fd >= 0) close(null_fd);
+        return -1;
     }
 
     // Both sides create the group so neither can observe a window where it does not exist yet: this
@@ -196,7 +203,7 @@ static pid_t spawn_argv(const char *path, const char *const argv[], int quiet, i
 }
 
 int sysexec_run_argv(const char *path, const char *const argv[], int quiet) {
-    pid_t pid = spawn_argv(path, argv, quiet, 0);
+    pid_t pid = spawn_argv(path, argv, quiet);
     if (pid < 0) return -1;
     return wait_child(pid);
 }
@@ -275,7 +282,7 @@ static int terminate_child_bounded(pid_t pid, int *status) {
 int sysexec_run_argv_deadline(const char *path, const char *const argv[], int quiet,
                               unsigned deadline_ms, unsigned *elapsed_ms) {
     unsigned elapsed = 0;
-    pid_t pid = spawn_argv(path, argv, quiet, 0);
+    pid_t pid = spawn_argv(path, argv, quiet);
     if (pid < 0) {
         if (elapsed_ms) *elapsed_ms = 0;
         return -1;
@@ -311,7 +318,7 @@ int sysexec_run_argv_timeout(const char *path, const char *const argv[], int qui
                              unsigned timeout_ms, int *timed_out) {
     if (timed_out) *timed_out = 0;
     if (!path || path[0] != '/' || !argv || !argv[0] || timeout_ms == 0) return -1;
-    pid_t pid = spawn_argv(path, argv, quiet, 1);
+    pid_t pid = spawn_argv(path, argv, quiet);
     if (pid < 0) return -1;
     unsigned long long start;
     if (monotonic_millis(&start) != 0 || start > (~0ULL) - timeout_ms) {
@@ -352,13 +359,10 @@ int sysexec_start_argv(const char *path, const char *const argv[], int quiet, pi
     (void)fcntl(errors[1], F_SETFD, FD_CLOEXEC);
     int null_fd = quiet ? open("/dev/null", O_RDWR | O_CLOEXEC) : -1;
     if (quiet && null_fd < 0) { close(errors[0]); close(errors[1]); return -1; }
+    struct platform_exec_env built;
+    char *const *env = prepare_platform_exec_env(path, &built);
     pid_t parent = getpid();
     pid_t pid = fork_owned_child();
-    if (pid < 0) {
-        if (null_fd >= 0) close(null_fd);
-        close(errors[0]); close(errors[1]);
-        return -1;
-    }
     if (pid == 0) {
         close(errors[0]);
         int failure = 0;
@@ -369,7 +373,7 @@ int sysexec_start_argv(const char *path, const char *const argv[], int quiet, pi
              dup2(null_fd, STDERR_FILENO) < 0)) failure = errno ? errno : EIO;
         if (!failure) {
             close_inherited_fds(errors[1], -1);
-            exec_platform_argv(path, argv);
+            exec_platform_argv(path, argv, env);
             failure = errno ? errno : EIO;
         }
         const unsigned char *error_bytes = (const unsigned char *)&failure;
@@ -382,6 +386,12 @@ int sysexec_start_argv(const char *path, const char *const argv[], int quiet, pi
             error_used += (size_t)written;
         }
         _exit(127);
+    }
+    free_platform_exec_env(&built);
+    if (pid < 0) {
+        if (null_fd >= 0) close(null_fd);
+        close(errors[0]); close(errors[1]);
+        return -1;
     }
     (void)setpgid(pid, pid);
     if (null_fd >= 0) close(null_fd);
@@ -413,12 +423,10 @@ int sysexec_start_stdout_argv(const char *path, const char *const argv[], pid_t 
         close(output[0]); close(output[1]); close(errors[0]); close(errors[1]);
         return -1;
     }
+    struct platform_exec_env built;
+    char *const *env = prepare_platform_exec_env(path, &built);
     pid_t parent = getpid();
     pid_t pid = fork_owned_child();
-    if (pid < 0) {
-        close(null_fd); close(output[0]); close(output[1]); close(errors[0]); close(errors[1]);
-        return -1;
-    }
     if (pid == 0) {
         close(output[0]); close(errors[0]);
         int failure = 0;
@@ -428,7 +436,7 @@ int sysexec_start_stdout_argv(const char *path, const char *const argv[], pid_t 
             failure = errno ? errno : EIO;
         if (!failure) {
             close_inherited_fds(errors[1], -1);
-            exec_platform_argv(path, argv);
+            exec_platform_argv(path, argv, env);
             failure = errno ? errno : EIO;
         }
         const unsigned char *bytes = (const unsigned char *)&failure;
@@ -440,6 +448,11 @@ int sysexec_start_stdout_argv(const char *path, const char *const argv[], pid_t 
             used += (size_t)written;
         }
         _exit(127);
+    }
+    free_platform_exec_env(&built);
+    if (pid < 0) {
+        close(null_fd); close(output[0]); close(output[1]); close(errors[0]); close(errors[1]);
+        return -1;
     }
     (void)setpgid(pid, pid);
     close(null_fd); close(output[1]); close(errors[1]);
@@ -480,12 +493,15 @@ static int pipe_argv(const char *path, const char *const argv[], int output_fd,
     (void)fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
     int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null_fd < 0) { close(pipefd[0]); close(pipefd[1]); return -1; }
+    struct platform_exec_env built;
+    char *const *env = prepare_platform_exec_env(path, &built);
     pid_t pid = fork_owned_child();
-    if (pid < 0) { close(null_fd); close(pipefd[0]); close(pipefd[1]); return -1; }
     if (pid == 0) {
         close(pipefd[0]);
-        child_exec(path, argv, null_fd, pipefd[1], null_fd);
+        child_exec_env(path, argv, null_fd, pipefd[1], null_fd, env);
     }
+    free_platform_exec_env(&built);
+    if (pid < 0) { close(null_fd); close(pipefd[0]); close(pipefd[1]); return -1; }
     close(null_fd);
     close(pipefd[1]);
     size_t used = 0;
@@ -554,6 +570,282 @@ int sysexec_capture_argv_io_len(const char *path, const char *const argv[], char
                            stdin_fd, merge_stderr, 0);
 }
 
+#ifndef HAPANELD_INIT_ENVIRON_RC
+#define HAPANELD_INIT_ENVIRON_RC "/init.environ.rc"
+#endif
+#ifndef HAPANELD_INIT_ENVIRON_RC_FALLBACK
+#define HAPANELD_INIT_ENVIRON_RC_FALLBACK "/system/etc/init/hw/init.environ.rc"
+#endif
+#ifndef HAPANELD_DERIVED_CLASSPATH_RC
+#define HAPANELD_DERIVED_CLASSPATH_RC "/data/system/environ/classpath"
+#endif
+
+#define PLATFORM_ROOT_FILE_MAX 131072u
+#define PLATFORM_ROOT_VALUE_MAX 16384u
+
+static const char *const platform_root_names[PLATFORM_ROOT_COUNT] = {
+    "BOOTCLASSPATH",
+    "DEX2OATBOOTCLASSPATH",
+    "ANDROID_ART_ROOT",
+    "ANDROID_I18N_ROOT",
+    "ANDROID_TZDATA_ROOT",
+    "ANDROID_RUNTIME_ROOT",
+};
+
+static int platform_uid_trusted(uid_t uid, int allow_system_uid) {
+#ifdef HAPANELD_TEST
+    if (uid == geteuid()) return 1;
+#endif
+    return uid == 0 || (allow_system_uid && uid == 1000);
+}
+
+static int valid_platform_path_slice(const char *path, size_t len) {
+    if (len == 0 || path[0] != '/') return 0;
+    size_t i = 0;
+    while (i < len) {
+        unsigned char c = (unsigned char)path[i];
+        if (c < 0x21u || c > 0x7eu || c == ':') return 0;
+        if (c == '/') {
+            i++;
+            continue;
+        }
+        size_t start = i;
+        while (i < len && path[i] != '/') {
+            unsigned char ch = (unsigned char)path[i];
+            if (ch < 0x21u || ch > 0x7eu || ch == ':') return 0;
+            i++;
+        }
+        if (i - start == 2u && path[start] == '.' && path[start + 1u] == '.') return 0;
+    }
+    return 1;
+}
+
+static int valid_platform_root_value(size_t index, const char *value, size_t len) {
+    if (len == 0 || len > PLATFORM_ROOT_VALUE_MAX) return 0;
+    if (index > 1u) return valid_platform_path_slice(value, len);
+    // BOOTCLASSPATH and DEX2OATBOOTCLASSPATH are colon-separated lists of non-empty absolute paths.
+    size_t start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        if (i < len && value[i] != ':') continue;
+        if (!valid_platform_path_slice(value + start, i - start)) return 0;
+        start = i + 1u;
+    }
+    return 1;
+}
+
+static void parse_platform_roots_buffer(const char *buf, size_t len,
+                                        char *entries[PLATFORM_ROOT_COUNT]) {
+    if (memchr(buf, '\0', len) != NULL) return;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t line_end = pos;
+        while (line_end < len && buf[line_end] != '\n') line_end++;
+        size_t end = line_end;
+        if (end > pos && buf[end - 1u] == '\r') end--;
+        size_t p = pos;
+        pos = line_end < len ? line_end + 1u : len;
+
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        if (end - p < 7u || memcmp(buf + p, "export", 6u) != 0 ||
+            (buf[p + 6u] != ' ' && buf[p + 6u] != '\t')) continue;
+        p += 6u;
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        size_t name_start = p;
+        while (p < end && buf[p] != ' ' && buf[p] != '\t') p++;
+        size_t name_len = p - name_start;
+        if (name_len == 0 || p >= end) continue;
+
+        size_t match = PLATFORM_ROOT_COUNT;
+        for (size_t i = 0; i < PLATFORM_ROOT_COUNT; i++) {
+            size_t want_len = strlen(platform_root_names[i]);
+            if (name_len == want_len &&
+                memcmp(buf + name_start, platform_root_names[i], want_len) == 0) {
+                match = i;
+                break;
+            }
+        }
+        if (match == PLATFORM_ROOT_COUNT) continue;
+
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        size_t val_start = p;
+        while (p < end && buf[p] != ' ' && buf[p] != '\t') p++;
+        size_t val_len = p - val_start;
+        while (p < end && (buf[p] == ' ' || buf[p] == '\t')) p++;
+        if (p < end && buf[p] != '#') continue;
+
+        if (val_len >= 2u && buf[val_start] == '"' && buf[val_start + val_len - 1u] == '"') {
+            val_start++;
+            val_len -= 2u;
+        }
+        if (!valid_platform_root_value(match, buf + val_start, val_len)) continue;
+
+        char *entry = malloc(name_len + 1u + val_len + 1u);
+        if (!entry) continue;
+        memcpy(entry, platform_root_names[match], name_len);
+        entry[name_len] = '=';
+        memcpy(entry + name_len + 1u, buf + val_start, val_len);
+        entry[name_len + 1u + val_len] = '\0';
+        free(entries[match]);
+        entries[match] = entry;
+    }
+}
+
+static int open_platform_roots_file(const char *path, int follow_symlink, int allow_system_uid) {
+    if (!path || path[0] != '/') { errno = EINVAL; return -1; }
+    int fd = -1;
+    int dir_private = 0;
+    if (follow_symlink) {
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    } else {
+        const char *slash = strrchr(path, '/');
+        if (!slash || slash == path || slash[1] == '\0') { errno = EINVAL; return -1; }
+        size_t dir_len = (size_t)(slash - path);
+        if (dir_len >= PATH_MAX) { errno = ENAMETOOLONG; return -1; }
+        char dir_path[PATH_MAX];
+        memcpy(dir_path, path, dir_len);
+        dir_path[dir_len] = '\0';
+        int dir_fd = open(dir_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dir_fd < 0) return -1;
+        struct stat dir_st;
+        if (fstat(dir_fd, &dir_st) != 0 || !S_ISDIR(dir_st.st_mode) ||
+            !platform_uid_trusted(dir_st.st_uid, allow_system_uid) ||
+            (dir_st.st_mode & 0022u) != 0) {
+            close(dir_fd);
+            errno = EACCES;
+            return -1;
+        }
+        // Android 12+ derive_classpath writes /data/system/environ/classpath inside a 0700
+        // system:system directory using default open mode (which may be 0666 under init's umask).
+        dir_private = (dir_st.st_mode & 0077u) == 0;
+        fd = openat(dir_fd, slash + 1, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        int saved = errno;
+        close(dir_fd);
+        if (fd < 0) { errno = saved; return -1; }
+    }
+    if (fd < 0) return -1;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+        !platform_uid_trusted(st.st_uid, allow_system_uid) ||
+        (!dir_private && (st.st_mode & 0022u) != 0) ||
+        st.st_size < 0 || (uint64_t)st.st_size > PLATFORM_ROOT_FILE_MAX) {
+        close(fd);
+        errno = EACCES;
+        return -1;
+    }
+    return fd;
+}
+
+static int load_platform_roots_file(const char *path, int follow_symlink, int allow_system_uid,
+                                    char *entries[PLATFORM_ROOT_COUNT]) {
+    int fd = open_platform_roots_file(path, follow_symlink, allow_system_uid);
+    if (fd < 0) return -1;
+    char *buf = malloc(PLATFORM_ROOT_FILE_MAX + 1u);
+    if (!buf) { close(fd); errno = ENOMEM; return -1; }
+    size_t used = 0;
+    int overflow = 0;
+    int io_err = 0;
+    for (;;) {
+        ssize_t n = read(fd, buf + used, PLATFORM_ROOT_FILE_MAX + 1u - used);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            io_err = 1;
+            break;
+        }
+        if (n == 0) break;
+        used += (size_t)n;
+        if (used > PLATFORM_ROOT_FILE_MAX) { overflow = 1; break; }
+    }
+    close(fd);
+    if (!io_err && !overflow && used > 0) parse_platform_roots_buffer(buf, used, entries);
+    free(buf);
+    return 0;
+}
+
+// Fixed /system/bin actuators that invoke app_process on Android 10+ (dpm on Android 10-11,
+// input on Android 10 and some vendor 11 builds, monkey/uiautomator/svc across Android 10-14+).
+// Every other command (am, pm, appops, settings, wm, cmd, dumpsys, etc.) keeps minimal clean_env.
+static int path_needs_platform_runtime_roots(const char *path) {
+    return strcmp(path, "/system/bin/dpm") == 0 ||
+           strcmp(path, "/system/bin/monkey") == 0 ||
+           strcmp(path, "/system/bin/uiautomator") == 0 ||
+           strcmp(path, "/system/bin/svc") == 0 ||
+           strcmp(path, "/system/bin/input") == 0;
+}
+
+static void load_platform_runtime_roots(char *roots[PLATFORM_ROOT_COUNT]) {
+    if (load_platform_roots_file(HAPANELD_INIT_ENVIRON_RC, 1, 0, roots) != 0 &&
+        errno == ENOENT) {
+        (void)load_platform_roots_file(HAPANELD_INIT_ENVIRON_RC_FALLBACK, 1, 0, roots);
+    }
+    (void)load_platform_roots_file(HAPANELD_DERIVED_CLASSPATH_RC, 0, 1, roots);
+}
+
+static void free_platform_exec_env(struct platform_exec_env *built) {
+    int saved = errno;
+    for (size_t i = 0; i < PLATFORM_ROOT_COUNT; i++) {
+        free(built->roots[i]);
+        built->roots[i] = NULL;
+    }
+    errno = saved;
+}
+
+// Android 10+ app_process needs the platform's APEX runtime roots, BOOTCLASSPATH, and (Android
+// 12+/14+) DEX2OATBOOTCLASSPATH to start ART (measured on Android 11, 2026-12-20, and Android 14,
+// 2026-12-30: under clean_env alone it exits 0 with no output, and without DEX2OATBOOTCLASSPATH
+// Android 14 ART aborts). Read only the allowlisted keys from the platform's own init export files,
+// never from a caller or environ, and pass them only to app_process-based execs while keeping
+// clean_env minimal for every other command.
+static char *const *build_platform_exec_env(struct platform_exec_env *built, char *extra) {
+    memset(built, 0, sizeof *built);
+    load_platform_runtime_roots(built->roots);
+
+    size_t n = 0;
+    for (size_t i = 0; clean_env[i]; i++) built->env[n++] = clean_env[i];
+    if (extra) built->env[n++] = extra;
+    for (size_t i = 0; i < PLATFORM_ROOT_COUNT; i++) {
+        if (built->roots[i]) built->env[n++] = built->roots[i];
+    }
+    built->env[n] = NULL;
+    return built->env;
+}
+
+static char *const *prepare_platform_exec_env(const char *path, struct platform_exec_env *built) {
+    memset(built, 0, sizeof *built);
+    if (!path || !path_needs_platform_runtime_roots(path)) return clean_env;
+    // Android 11+ uiautomator's DumpCommand.<clinit> dereferences getenv("EXTERNAL_STORAGE") even
+    // when given an explicit dump path, crashing with NPE/SIGKILL when absent.
+    static char uiautomator_storage[] = "EXTERNAL_STORAGE=/sdcard";
+    char *extra = strcmp(path, "/system/bin/uiautomator") == 0 ? uiautomator_storage : NULL;
+    return build_platform_exec_env(built, extra);
+}
+
+int sysexec_capture_apk_verifier(const char *verifier_path, const char *sdk,
+                                 const char *apk_path, char *output, size_t capacity,
+                                 unsigned timeout_ms, size_t *used) {
+    if (used) *used = 0;
+    if (!verifier_path || verifier_path[0] != '/' || !sdk || !sdk[0] ||
+        !apk_path || apk_path[0] != '/' || !output || capacity == 0 || timeout_ms == 0)
+        return -1;
+    size_t verifier_len = strlen(verifier_path);
+    if (verifier_len >= PATH_MAX || !valid_platform_path_slice(verifier_path, verifier_len))
+        return -1;
+    static const char cp_prefix[] = "CLASSPATH=";
+    char classpath[PATH_MAX + sizeof cp_prefix];
+    memcpy(classpath, cp_prefix, sizeof cp_prefix - 1u);
+    memcpy(classpath + sizeof cp_prefix - 1u, verifier_path, verifier_len + 1u);
+
+    struct platform_exec_env built;
+    char *const *env = build_platform_exec_env(&built, classpath);
+    const char *const argv[] = {
+        "app_process", "/system/bin",
+        "io.panelassistant.android.helper.VerifyApk", sdk, apk_path, NULL
+    };
+    int status = capture_argv_io("/system/bin/app_process", argv, output, capacity,
+                                 timeout_ms, NULL, env, used, -1, 0, 0);
+    free_platform_exec_env(&built);
+    return status;
+}
+
 int sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
                                size_t capacity, size_t *used, unsigned timeout_ms) {
     return capture_argv_io(path, argv, output, capacity, timeout_ms, NULL, clean_env, used, -1, 1, 1);
@@ -574,18 +866,22 @@ static int capture_argv_io(const char *path, const char *const argv[], char *out
     (void)fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
     int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null_fd < 0) { close(pipefd[0]); close(pipefd[1]); return -1; }
+    struct platform_exec_env built;
+    memset(&built, 0, sizeof built);
+    if (env == clean_env) env = prepare_platform_exec_env(path, &built);
     pid_t parent = getpid();
     pid_t pid = fork_owned_child();
-    if (pid < 0) {
-        close(null_fd); close(pipefd[0]); close(pipefd[1]);
-        return -1;
-    }
     if (pid == 0) {
         close(pipefd[0]);
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent ||
             setpgid(0, 0) != 0) _exit(127);
         child_exec_env(path, argv, stdin_fd >= 0 ? stdin_fd : null_fd, pipefd[1],
                        merge_stderr ? pipefd[1] : null_fd, env);
+    }
+    free_platform_exec_env(&built);
+    if (pid < 0) {
+        close(null_fd); close(pipefd[0]); close(pipefd[1]);
+        return -1;
     }
     (void)setpgid(pid, pid);
     close(null_fd);
@@ -782,15 +1078,18 @@ int sysexec_stream_argv_timeout(const char *path, const char *const argv[], int 
     (void)fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
     int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null_fd < 0) { close(pipefd[0]); close(pipefd[1]); return -1; }
+    struct platform_exec_env built;
+    char *const *env = prepare_platform_exec_env(path, &built);
     pid_t parent = getpid();
     pid_t pid = fork_owned_child();
-    if (pid < 0) { close(null_fd); close(pipefd[0]); close(pipefd[1]); return -1; }
     if (pid == 0) {
         close(pipefd[0]);
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent ||
             setpgid(0, 0) != 0) _exit(127);
-        child_exec(path, argv, null_fd, pipefd[1], null_fd);
+        child_exec_env(path, argv, null_fd, pipefd[1], null_fd, env);
     }
+    free_platform_exec_env(&built);
+    if (pid < 0) { close(null_fd); close(pipefd[0]); close(pipefd[1]); return -1; }
     (void)setpgid(pid, pid);
     close(null_fd);
     close(pipefd[1]);

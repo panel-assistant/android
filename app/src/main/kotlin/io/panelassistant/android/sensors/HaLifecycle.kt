@@ -1,6 +1,7 @@
 package io.panelassistant.android.sensors
 
 import io.panelassistant.android.haLifecycleClock
+import org.json.JSONArray
 
 /** Panel Assistant is the only reporter of Home Assistant lifecycle intent. */
 internal enum class HaLifecyclePhase { SHUTTING_DOWN, STARTING, READY }
@@ -12,7 +13,23 @@ internal data class HaLifecycleNotice(
     val reason: HaLifecycleReason,
     val elapsedMs: Long?,
     val expectedMs: Long?,
+    val startingIntegrations: List<String> = emptyList(),
+    /** The connected panels' usual time for each step of this restart, from Panel Assistant; null when it sent none. */
+    val usualPhasesMs: List<Long>? = null,
 )
+
+/** One restart's stopping, starting and reloading time, or null unless all three are there and add up to a plausible one. */
+internal fun restartPhases(times: List<Long?>): List<Long>? =
+    times.filterNotNull().takeIf { times.size == 3 && it.size == 3 && it.all { t -> t in 0..3_600_000 } && it.sum() in 1..3_600_000 }
+
+/** The integrations a sender says are still starting: at most three, each fit to show. Null when it sent no list. */
+internal fun startingIntegrationNames(names: JSONArray?): List<String>? = names?.let {
+    (0 until minOf(3, it.length())).mapNotNull { index ->
+        (it.opt(index) as? String)?.trim()?.takeIf { name ->
+            name.isNotEmpty() && name.codePointCount(0, name.length) <= 64 && name.none(Char::isISOControl)
+        }
+    }
+}
 
 /** What the panel is currently entitled to claim about its Home Assistant server. */
 internal enum class HaLifecycleState(val wireValue: String) {
@@ -36,9 +53,7 @@ internal enum class HaLifecycleState(val wireValue: String) {
  * Bounded, deduplicating, process-local tracker for Home Assistant's lifecycle.
  *
  * Pure and time-injected — every observation carries its own `now`, so this owns no timer, thread or
- * connection and is unit-tested without Android in `HaLifecycleTest`. It holds a handful of scalar
- * fields and no collection: there is no history to grow and no cursor to persist, so it re-derives
- * from live state exactly as `SetupJourney` does.
+ * connection and is unit-tested without Android in `HaLifecycleTest`. Only the current notice is retained.
  *
  * The distinction it exists to protect: a deliberate Home Assistant shutdown and an ordinary LAN drop
  * look identical at the socket, and calling the second one a shutdown would be a lie the user acts on.
@@ -70,6 +85,8 @@ internal class HaLifecycle(
     private var lostSinceMs = 0L
     private var notice: HaLifecycleNotice? = null
     private var noticeReceivedMs = 0L
+    private var stoppingMs: Long? = null
+    private var expiredStartup = false
 
     /** When Panel Assistant's ready notice last ended a restart or outage, on this machine's clock, or null. */
     private var readyAtMs: Long? = null
@@ -100,6 +117,10 @@ internal class HaLifecycle(
          * Every hello also carries a ready notice; only one that ends an outage counts here.
          */
         val readyAgoMs: Long? = null,
+        val episode: Long = 0L,
+        val stoppingMs: Long? = null,
+        val startingIntegrations: List<String> = emptyList(),
+        val usualPhasesMs: List<Long>? = null,
     )
 
     fun snapshot(nowMs: Long): Snapshot = synchronized(lock) {
@@ -111,7 +132,11 @@ internal class HaLifecycle(
                 if (advance > Long.MAX_VALUE - elapsed) Long.MAX_VALUE else elapsed + advance
             },
             notice?.expectedMs,
-            readyAtMs?.let { (nowMs - it).coerceAtLeast(0L) })
+            readyAtMs?.let { (nowMs - it).coerceAtLeast(0L) },
+            episode,
+            if (notice != null) stoppingMs else null,
+            if (current == HaLifecycleState.STARTING) notice?.startingIntegrations.orEmpty() else emptyList(),
+            notice?.usualPhasesMs)
     }
 
     private fun remainingLocked(nowMs: Long): Long {
@@ -132,6 +157,7 @@ internal class HaLifecycle(
             // No READY may ever come (PA gone or never reloaded); give up the claim rather than hold it forever.
             val age = nowMs - noticeReceivedMs
             if (age >= NOTICE_LIMIT_MS || age < 0L) {
+                expiredStartup = current == HaLifecycleState.STARTING
                 current = HaLifecycleState.NORMAL
                 notice = null
                 revision++
@@ -173,6 +199,9 @@ internal class HaLifecycle(
     /** Panel Assistant reports Core readiness independently of socket authentication. */
     fun onNativeNotice(next: HaLifecycleNotice, nowMs: Long) = synchronized(lock) {
         val observed = stateLocked(nowMs)
+        // Bootstrap updates can continue beyond expiry. Require a new shutdown or READY before rearming.
+        if (expiredStartup && next.phase == HaLifecyclePhase.STARTING) return@synchronized
+        expiredStartup = false
         if (next.phase == HaLifecyclePhase.READY) {
             if (observed == HaLifecycleState.SHUTTING_DOWN || observed == HaLifecycleState.STARTING ||
                 (observed == HaLifecycleState.CONNECTION_LOST && nowMs - lostSinceMs >= OFFLINE_GRACE_MS)) {
@@ -184,16 +213,45 @@ internal class HaLifecycle(
             }
             return@synchronized
         }
-        notice = next
-        noticeReceivedMs = nowMs
-        if (observed == HaLifecycleState.NORMAL || observed == HaLifecycleState.BACK_ONLINE) bumpEpisodeLocked()
-        current = if (next.phase == HaLifecyclePhase.SHUTTING_DOWN) HaLifecycleState.SHUTTING_DOWN else HaLifecycleState.STARTING
+        val starting = next.phase == HaLifecyclePhase.STARTING
+        if (observed == HaLifecycleState.SHUTTING_DOWN || (starting && observed == HaLifecycleState.STARTING)) {
+            // Keep the original elapsed clock and expiry even if a subsequent hello resets elapsed_ms.
+            val age = nowMs - noticeReceivedMs
+            if (starting && observed == HaLifecycleState.SHUTTING_DOWN) stoppingMs = age
+            val elapsed = notice?.elapsedMs
+            val reported = next.elapsedMs?.let { (it - age).coerceAtLeast(0L) }
+            // Without a local shutdown, PA may correct our elapsed time forwards.
+            val baseline = when {
+                elapsed == null -> reported
+                stoppingMs == null && starting && reported != null -> maxOf(elapsed, reported)
+                else -> elapsed
+            }
+            // The first estimate stays: later notices know only the panels that are already back.
+            val estimate = notice?.takeIf { it.expectedMs != null || it.usualPhasesMs != null } ?: next
+            notice = next.copy(elapsedMs = baseline, expectedMs = estimate.expectedMs, usualPhasesMs = estimate.usualPhasesMs)
+        } else {
+            if (observed != HaLifecycleState.CONNECTION_LOST) bumpEpisodeLocked()
+            notice = next
+            noticeReceivedMs = nowMs
+            stoppingMs = null
+        }
+        current = if (starting) HaLifecycleState.STARTING else HaLifecycleState.SHUTTING_DOWN
         revision++
+    }
+
+    /** A fresh auth_ok proves Core is answering again, before Panel Assistant can accept a hello. */
+    fun onSocketAuthenticated(nowMs: Long) = synchronized(lock) {
+        if (stateLocked(nowMs) == HaLifecycleState.SHUTTING_DOWN) {
+            current = HaLifecycleState.STARTING
+            stoppingMs = nowMs - noticeReceivedMs
+            revision++
+        }
     }
 
     /** A replaced native endpoint retires its predecessor's outage. */
     fun onNativeRetired(nowMs: Long) = synchronized(lock) {
         if (stateLocked(nowMs) != HaLifecycleState.NORMAL) revision++
+        expiredStartup = false
         current = HaLifecycleState.NORMAL
         notice = null
     }
@@ -240,7 +298,7 @@ internal class HaLifecycle(
         const val DEFAULT_BACK_ONLINE_WINDOW_MS = 8_000L
 
         /**
-         * How long a Stopping/Starting claim outlives its last Panel Assistant notice: 1.5x the worst
+         * How long a Stopping/Starting claim outlives its first Panel Assistant notice: 1.5x the worst
          * measured production startup (395 s on 2026-10-09, usual 113 s). Measured from receipt, not
          * from a hello, because refused hellos are normal throughout a restart.
          */
@@ -273,14 +331,16 @@ internal object HaLifecycleMessage {
         val elapsed = snap.elapsedMs
         val overdue = expected != null && elapsed != null && elapsed > expected
         val headline = if (overdue) "Taking longer than usual"
-        else text(snap.state) ?: "Home Assistant has gone offline — controls may be temporarily unavailable."
+        else text(snap.state)
+            ?: ("This panel is not connected to Home Assistant, so controls may not work. It keeps trying by itself. " +
+                "If this lasts, check that Home Assistant is running and the network is up.")
         val reason = when (snap.reason) {
             HaLifecycleReason.RESTART -> "Home Assistant restart"
             HaLifecycleReason.HOST_REBOOT -> "Host reboot"
             HaLifecycleReason.CORE_UPDATE -> "Home Assistant Core update"
             HaLifecycleReason.UNKNOWN -> "Reason unknown"
         }
-        val forecast = if (expected == null || elapsed == null) "Time back has not been measured yet"
+        val forecast = if (expected == null || elapsed == null) "Your dashboard will come back by itself"
         else {
             val clock = haLifecycleClock(kotlin.math.abs(expected - elapsed))
             if (overdue) "$clock past the estimate" else "Expected back in $clock"

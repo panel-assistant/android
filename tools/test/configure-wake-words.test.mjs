@@ -85,7 +85,47 @@ browserTest('Configure offers the wake words as checkboxes and imports a trained
   ]);
   await page.locator('.voice-wake-word-import button').click();
   await assert.doesNotReject(page.locator('.voice-wake-word-import-status', { hasText: 'Imported Hey Panel.' }).waitFor());
+  await page.waitForFunction(() => document.getElementById('cfg-msg').textContent === 'Imported Hey Panel.');   // announced
   assert.deepEqual(imported, { name: 'hey_panel.tflite', manifest: '{"wake_word":"Hey Panel"}', model: 'AQID' });
+});
+
+browserTest('Require speech offers only the wake words its check works for and saves the ticked ones', async (t) => {
+  const saved = deferred();
+  const schema = [
+    { key: 'voice_enabled', label: 'Voice assistant', group: 'Voice', type: 'BOOL', available: true },
+    { key: 'voice_require_speech', label: 'Require speech to wake', group: 'Voice', type: 'STRING', picker: 'voice_require_speech', available: true },
+  ];
+  const harness = await startHarness(async (path, request) => {
+    if (path === '/api/v1/config/schema') return json(schema);
+    if (path === '/api/v1/config') {
+      if (request.method === 'POST') { saved.resolve(await requestBody(request)); return json({}); }
+      return json({ settings: { voice_enabled: 'true', voice_require_speech: '[]' }, ha_expose: {}, ha_auth: {} });
+    }
+    if (path === '/api/v1/voice/wake-words') {
+      return json({ wake_words: [
+        { id: 'alexa', wake_word: 'Alexa', imported: false, speech_check: false },
+        { id: 'hey_jarvis', wake_word: 'Hey Jarvis', imported: false, speech_check: true },
+        { id: 'okay_nabu', wake_word: 'Okay Nabu', imported: false, speech_check: true },
+        { id: 'porch', wake_word: 'Porch', imported: true, speech_check: false },
+      ] });
+    }
+    if (path === '/api/v1/apps') return json({ apps: [] });
+    if (path === '/api/v1/radio') return json({ present: false });
+    if (path === '/api/v1/proximity') return json({ present: false });
+    if (path === '/health') return { body: 'ok cfg=test' };
+  });
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(1_500);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
+
+  const rows = page.locator('#cfg-voice_require_speech .voice-wake-word-row');
+  await assert.doesNotReject(rows.nth(1).waitFor());
+  assert.deepEqual(await rows.allTextContents(), ['Hey Jarvis', 'Okay Nabu']);
+  assert.deepEqual(await rows.locator('input').evaluateAll((boxes) => boxes.map((b) => b.checked)), [false, false]);
+  await rows.nth(0).locator('input').check();
+  assert.equal(new URLSearchParams(await saved.promise).get('voice_require_speech'), '["hey_jarvis"]');
 });
 
 browserTest('An import made from the Panel Assistant sidebar says it goes to every panel; one on the panel itself does not', async (t) => {
@@ -149,6 +189,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
           const body = JSON.parse(await requestBody(request));
           posts.push(body);
           await reply;
+          if (posts.length === 1) return json({ error: 'the download did not complete', code: 'incomplete' }, 502);
           held.add(body.download);
           return json({ id: body.download, wake_word: words[body.download] });
         }
@@ -197,7 +238,11 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(await page.locator('.voice-wake-word-download button').isDisabled(), true);
     await page.locator('.voice-wake-word-download button').click({ force: true });
     slow.resolve();
+    await assert.doesNotReject(page.locator('.voice-wake-word-download-status', { hasText: 'The download of Nocturna did not finish' }).waitFor());
+    await page.locator('.voice-wake-word-download select').selectOption('nocturna');
+    await page.locator('.voice-wake-word-download button').click();
     await assert.doesNotReject(page.locator('.voice-wake-word-download-status', { hasText: 'Downloaded Nocturna.' }).waitFor());
+    assert.deepEqual(posts.splice(0, 1), [{ download: 'nocturna' }]);
     assert.deepEqual(posts, [{ download: 'nocturna' }]);
     assert.deepEqual(await page.locator('.voice-wake-word-download option').allTextContents(), ['Hey Donut']);
     await assert.doesNotReject(page.locator('.voice-wake-word-row', { hasText: 'Nocturna' }).waitFor());
@@ -213,7 +258,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
   browserTest(`Configure fetches the pipeline list again once Home Assistant is connected after it was unavailable in ${engine}`, async (t) => {
     // The pipeline list comes from Home Assistant. Opened before the panel was signed in, the page is told
     // the list is unavailable; signing in (here on the panel, delivered through the live config watch)
-    // must bring the picker, not leave "Pipeline list unavailable" until the page is reloaded.
+    // must bring the picker, not leave "Panel Assistant has not sent this panel the list" until the page is reloaded.
     let haReady = false;
     let pipelineReads = 0;
     const schema = [
@@ -250,7 +295,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
     await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
 
-    await assert.doesNotReject(page.locator('.voice-pipelines-picker small', { hasText: 'Pipeline list unavailable' }).waitFor());
+    await assert.doesNotReject(page.locator('.voice-pipelines-picker small', { hasText: 'Panel Assistant has not sent this panel the list' }).waitFor());
     // Repeat renders may send more than one read before the first refusal lands.
     const readsWhileUnavailable = pipelineReads;
     assert.ok(readsWhileUnavailable >= 1);
@@ -260,7 +305,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     const select = page.locator('.voice-pipeline-row select');
     await assert.doesNotReject(select.waitFor({ timeout: 5_000 }));
     assert.deepEqual(await select.locator('option').allTextContents(), ['Preferred pipeline', 'Kitchen']);
-    assert.equal(await page.locator('.voice-pipelines-picker small', { hasText: 'Pipeline list unavailable' }).count(), 0);
+    assert.equal(await page.locator('.voice-pipelines-picker small', { hasText: 'Panel Assistant has not sent this panel the list' }).count(), 0);
     assert.ok(pipelineReads > readsWhileUnavailable);
   });
 }

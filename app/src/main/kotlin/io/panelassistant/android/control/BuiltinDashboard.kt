@@ -3,6 +3,21 @@ package io.panelassistant.android.control
 import io.panelassistant.android.NetworkSettingsVisit
 
 /**
+ * Process-local access to the active service's single [RelayController] for the offline screen,
+ * keeping one owner of relay hardware I/O with no Home Assistant session dependency.
+ */
+internal interface OfflineRelayAccess {
+    /** Number of relays declared by the active profile (0 when the profile declares none). */
+    val declaredCount: Int
+
+    /** Read the live physical state of 1-based relay [n], or null when unreadable. */
+    fun read(n: Int): Boolean?
+
+    /** Switch 1-based relay [n] to [on]; returns whether the write ran. */
+    fun set(n: Int, on: Boolean): Boolean
+}
+
+/**
  * Process-local foreground state of the built-in [io.panelassistant.android.DashboardActivity].
  *
  * The built-in renderer runs inside ha-paneld's own process, so — unlike a foreign dashboard app —
@@ -33,6 +48,24 @@ object BuiltinDashboard {
         homeTaskActivities.decrementAndGet()
     }
 
+    @Volatile private var offlineRelays: OfflineRelayAccess? = null
+    private val offlineRelaysListeners = java.util.concurrent.CopyOnWriteArraySet<(OfflineRelayAccess?) -> Unit>()
+
+    internal fun setOfflineRelays(access: OfflineRelayAccess?) {
+        offlineRelays = access
+        offlineRelaysListeners.forEach { runCatching { it(access) } }
+    }
+
+    internal fun offlineRelays(): OfflineRelayAccess? = offlineRelays
+
+    internal fun addOfflineRelaysListener(listener: (OfflineRelayAccess?) -> Unit) {
+        offlineRelaysListeners += listener
+    }
+
+    internal fun removeOfflineRelaysListener(listener: (OfflineRelayAccess?) -> Unit) {
+        offlineRelaysListeners -= listener
+    }
+
     @Synchronized fun acquireActivityOwner(): Long {
         NetworkSettingsVisit.ended(activityOwner)
         val owner = ++nextActivityOwner
@@ -41,7 +74,10 @@ object BuiltinDashboard {
         pendingSettings = null
         backHandler = null
         snapshotCapture = null
+        pageRunner = null
         filterGrantListener = null
+        reconciler = null
+        shownRoute = null
         return owner
     }
 
@@ -54,6 +90,19 @@ object BuiltinDashboard {
     internal fun onEntityFilterGrantChanged() {
         val listener = synchronized(this) { filterGrantListener }
         listener?.invoke()
+    }
+
+    private var reconciler: (() -> Unit)? = null
+
+    @Synchronized internal fun setReconciler(owner: Long, reconcile: () -> Unit) {
+        if (ownsActivity(owner)) reconciler = reconcile
+    }
+
+    /** Have the running dashboard compare its page with the configuration now. Unlike a launch it does not pause the
+     *  activity, which ends a call. Does nothing while the renderer is crash-latched, as a launch would be refused. */
+    internal fun reconcile(now: Long) {
+        if (rendererLatched(now)) return
+        synchronized(this) { reconciler }?.invoke()
     }
 
     @Synchronized fun ownsActivity(owner: Long): Boolean = owner != 0L && activityOwner == owner
@@ -113,7 +162,29 @@ object BuiltinDashboard {
         foreground = false
         backHandler = null
         snapshotCapture = null
+        pageRunner = null
         filterGrantListener = null
+        reconciler = null
+        shownRoute = null
+    }
+
+    @Volatile private var shownListener: (() -> Unit)? = null
+
+    /** The state core re-reports what is on screen when this fires, on another page or on coming to or leaving the
+     *  front; it must not block. */
+    fun setShownListener(l: (() -> Unit)?) { shownListener = l }
+
+    /** The path of the Home Assistant page the dashboard shows ([io.panelassistant.android.util.DashboardPath.shareable]);
+     *  null when no dashboard runs, or what it shows is not one that may be reported. */
+    @Volatile var shownRoute: String? = null
+        private set(value) {
+            val changed = field != value
+            field = value
+            if (changed) shownListener?.invoke()
+        }
+
+    @Synchronized fun setShownRoute(owner: Long, route: String?) {
+        if (activityOwner == owner) shownRoute = route
     }
 
     // The owning dashboard's Back: true when it went to its previous page, false when it has none.
@@ -139,6 +210,18 @@ object BuiltinDashboard {
         return capture(timeoutMs)
     }
 
+    private var pageRunner: ((String) -> Boolean)? = null
+
+    @Synchronized fun setPageRunner(owner: Long, run: (String) -> Boolean) {
+        if (activityOwner == owner) pageRunner = run
+    }
+
+    /** Run [script] in the page the dashboard shows now; false when no dashboard is on the screen. */
+    fun runInPage(script: String): Boolean {
+        val run = synchronized(this) { if (foreground) pageRunner else null } ?: return false
+        return run(script)
+    }
+
     /** Run [block] through [post] and wait up to [timeoutMs]; null when it did not start in time, and then it never
      *  runs, so a stalled main thread cannot report failure and act later. */
     internal fun <T> callWithin(post: (Runnable) -> Unit, timeoutMs: Long, block: () -> T): T? {
@@ -157,24 +240,19 @@ object BuiltinDashboard {
     internal fun previousPageSteps(urls: List<String>, current: Int): Int? =
         (current - 1 downTo 0).firstOrNull { urls[it] != urls.getOrNull(current) }?.let { current - it }
 
-    // --- foreground state + change fan-out (navbar overlay-strip suppression) ---
+    // --- foreground state + change fan-out ---
     //
-    // While the built-in renderer is foreground, [NavbarController] must NOT arm its full-width bottom
-    // overlay strip (which consumes every touch in its 48dp band) — the renderer detects the
-    // swipe-reveal gesture in-activity instead (zero-latency taps, no root). The controller registers
-    // here to learn foreground changes; the fan-out fires on CHANGE only (all writers are main-thread
-    // lifecycle callbacks, so the read-modify-write is safe without extra locking).
-    @Volatile private var foregroundListener: ((Boolean) -> Unit)? = null
-
-    /** [NavbarController] registers its strip suppress/re-arm handler here. */
-    fun setForegroundListener(l: ((Boolean) -> Unit)?) { foregroundListener = l }
+    // [foreground] stays strictly about DashboardActivity (watchdog, kiosk return loop, pacer, snapshot,
+    // in-page Back). Changes fan out to [OwnScreenForeground] so [NavbarController] withdraws the overlay
+    // strip whenever any of this app's own screen activities is in front.
 
     /** True while DashboardActivity is resumed (foreground). Set from its onResume/onPause. */
     @Volatile var foreground = false
         private set(value) {
             val changed = field != value
             field = value
-            if (changed) foregroundListener?.invoke(value)
+            if (changed) OwnScreenForeground.setDashboardInFront(value)
+            if (changed) shownListener?.invoke()
             if (changed && value) foregroundGainedListener?.invoke()
         }
 
@@ -192,16 +270,17 @@ object BuiltinDashboard {
     // the renderer's edge detector arms only when a reveal can actually happen — never steals a scroll
     // gesture for a no-op. The renderer's `DashboardGestureFrame` reads [navbarSwipeEnabled] at each DOWN and
     // calls [requestNavbarReveal] on a qualifying edge-swipe.
-    @Volatile private var navbarReveal: (() -> Unit)? = null
+    @Volatile private var navbarReveal: ((accessible: Boolean) -> Unit)? = null
 
     /** [NavbarController.apply] publishes its reveal trigger here for "Swipe reveal" mode, null otherwise. */
-    fun setNavbarRevealHandler(h: (() -> Unit)?) { navbarReveal = h }
+    fun setNavbarRevealHandler(h: ((accessible: Boolean) -> Unit)?) { navbarReveal = h }
 
     /** True while a bottom-edge swipe should reveal the soft navbar (i.e. navbar mode is "Swipe reveal"). */
     val navbarSwipeEnabled: Boolean get() = navbarReveal != null
 
-    /** Fired by the renderer's `DashboardGestureFrame` when a bottom-edge swipe qualifies; no-op if unset. */
-    fun requestNavbarReveal() { navbarReveal?.invoke() }
+    /** Fired by the renderer's `DashboardGestureFrame` when a bottom-edge swipe qualifies; no-op if unset.
+     *  [accessible]: asked for by a switch or screen reader, so the bar stays longer. */
+    fun requestNavbarReveal(accessible: Boolean = false) { navbarReveal?.invoke(accessible) }
 
     /** The dashboard path the renderer should show — set by a `navigate` command, then the
      *  renderer is (re)launched and reads this on load. Null = fall back to the configured home

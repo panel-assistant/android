@@ -135,6 +135,7 @@ class CapabilitySnapshotTest {
                 networkAdb = true,
                 relays = 2,
                 buttonLeds = 4,
+                outputs = 2,
             ),
         )
         assertTrue(recovered.grew)
@@ -143,6 +144,7 @@ class CapabilitySnapshotTest {
                 "zigbee_router", "cpu_governor", "network_adb",
                 "relay1", "relay2",
                 "button_led1", "button_led2", "button_led3", "button_led4",
+                "output1", "output2",
             ),
             recovered.possible.keys(),
         )
@@ -156,11 +158,11 @@ class CapabilitySnapshotTest {
         assertEquals(recovered.live, transientFailure.previousLive)
         assertEquals(recovered.possible.keys(), transientFailure.changedKeys())
 
-        val partialRecovery = shape.observe(Capabilities(relays = 1, buttonLeds = 2))
+        val partialRecovery = shape.observe(Capabilities(relays = 1, buttonLeds = 2, outputs = 1))
         assertEquals(recovered.possible, partialRecovery.possible)
-        assertEquals(setOf("relay1", "button_led1", "button_led2"), partialRecovery.live.keys())
+        assertEquals(setOf("relay1", "button_led1", "button_led2", "output1"), partialRecovery.live.keys())
         assertEquals(
-            setOf("relay1", "button_led1", "button_led2"),
+            setOf("relay1", "button_led1", "button_led2", "output1"),
             partialRecovery.changedKeys(),
         )
     }

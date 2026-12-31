@@ -29,6 +29,7 @@ import org.mozilla.geckoview.GeckoSession.PermissionDelegate.MediaSource
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
 import java.net.URI
 import java.util.Locale
 import java.util.UUID
@@ -78,6 +79,11 @@ internal class GeckoDashboardSurface(
     private var url: String? = null
     private var historyList = SurfaceHistory(emptyList(), -1)
     private val questions = TopDocumentQuestions<WebExtension.Port>()
+    /**
+     * The document a started load is about to replace. The app gives the new page a session of its own when
+     * the load starts, while the old page still runs and speaks: what it says then is not the new page's.
+     */
+    private var leaving: WebExtension.Port? = null
     private var destroyed = false
 
 
@@ -119,7 +125,9 @@ internal class GeckoDashboardSurface(
 
     /** Run [action] with this surface's current set registered, registering it first when it changed. */
     private fun committed(action: () -> Unit) {
-        if (!destroyed) commits.run(load = action)
+        if (!destroyed) commits.run(load = {
+            BundledGeckoRuntime.whenAllowlistApplied { if (!destroyed) action() }
+        })
     }
 
     /** Register [set], built from the scripts and listeners as they are now, with the bridge extension. */
@@ -229,6 +237,7 @@ internal class GeckoDashboardSurface(
             }
             message.has("x") -> questions.answer(port, message.optInt("x"), message.optString("r"))
             message.has("n") -> {
+                if (port === leaving) return
                 val name = message.optString("n")
                 val entry = listeners[name] ?: return Unit.also { Log.d(TAG, "GeckoView message for unknown listener $name") }
                 if (origin !in entry.origins) return Unit.also { Log.d(TAG, "GeckoView message for $name from $origin refused") }
@@ -254,6 +263,9 @@ internal class GeckoDashboardSurface(
         val port = if (uri.port == -1) "" else ":${uri.port}"
         "${uri.scheme.lowercase()}://${uri.host.lowercase()}$port"
     }.getOrNull()
+
+    /** Whether [url] is a page of the origins this surface's listeners serve. */
+    private fun serves(url: String?) = originOf(url)?.let { origin -> listeners.values.any { origin in it.origins } } == true
 
     override fun evaluate(js: String, result: ((String?) -> Unit)?) = questions.ask(result) { port, id ->
         port.postMessage(JSONObject().put("reply", JSONObject().put("e", id).put("src", js).toString()))
@@ -311,6 +323,11 @@ internal class GeckoDashboardSurface(
             // The app's own loads were decided before they started; the system WebView asks only for others.
             if (request.isDirectNavigation) return GeckoResult.allow()
             if (!events.loadAllowed(this@GeckoDashboardSurface, request.uri, mainFrame = true)) return GeckoResult.deny()
+            // This surface has no other window: a link for a new one opens here, as in the system WebView.
+            if (request.target != GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
+                loadUrl(request.uri)
+                return GeckoResult.deny()
+            }
             // A load the page starts uses the registered set; register the current one first.
             if (commits.settled) return GeckoResult.allow()
             val decision = GeckoResult<AllowOrDeny>()
@@ -336,17 +353,30 @@ internal class GeckoDashboardSurface(
 
     private fun progress() = object : GeckoSession.ProgressDelegate {
         override fun onPageStart(session: GeckoSession, url: String) {
+            // A refused link is reported here before it is refused, and a new session first reports a blank
+            // page. Neither replaces the page.
+            if (!serves(url)) return
             this@GeckoDashboardSurface.url = url
+            leaving = questions.port
             events.pageStarted(this@GeckoDashboardSurface, url)
         }
 
-        override fun onPageStop(session: GeckoSession, success: Boolean) = events.pageFinished(this@GeckoDashboardSurface)
+        override fun onPageStop(session: GeckoSession, success: Boolean) {
+            // Still there when the load ends: a file or a stopped load replaced nothing.
+            leaving = null
+            if (url != "about:blank") events.pageFinished(this@GeckoDashboardSurface)
+        }
     }
 
     private fun content() = object : GeckoSession.ContentDelegate {
         /** The new document's first paint: the previous page is no longer drawn. */
         override fun onFirstContentfulPaint(session: GeckoSession) {
             url?.let { events.pageShown(this@GeckoDashboardSurface, it) }
+        }
+
+        override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+            runCatching { response.body?.close() }
+            events.fileArrived(this@GeckoDashboardSurface)
         }
 
         override fun onCrash(session: GeckoSession) = gone(crashed = true)
@@ -378,7 +408,7 @@ internal class GeckoDashboardSurface(
             session: GeckoSession,
             perm: GeckoSession.PermissionDelegate.ContentPermission,
         ): GeckoResult<Int> {
-            val dashboard = originOf(perm.uri)?.let { origin -> listeners.values.any { origin in it.origins } } == true
+            val dashboard = serves(perm.uri)
             val granted = dashboard && perm.permission in DASHBOARD_PERMISSIONS
             if (!granted) Log.i(TAG, "GeckoView permission ${perm.permission} refused for ${originOf(perm.uri)}")
             return GeckoResult.fromValue(
@@ -387,7 +417,10 @@ internal class GeckoDashboardSurface(
             )
         }
 
-        /** The page's microphone, decided as the system WebView's capture requests are. */
+        /**
+         * The page's microphone, decided as the system WebView's capture requests are. A request with video is
+         * refused here, before the panel's camera is reserved and lit for a picture this surface does not hand over.
+         */
         override fun onMediaPermissionRequest(
             session: GeckoSession,
             uri: String,
@@ -395,11 +428,14 @@ internal class GeckoDashboardSurface(
             audio: Array<out MediaSource>?,
             callback: GeckoSession.PermissionDelegate.MediaCallback,
         ) {
+            if (video != null) {
+                callback.reject()
+                return
+            }
             val microphone = audio?.firstOrNull { it.source == MediaSource.SOURCE_MICROPHONE } ?: audio?.firstOrNull()
             events.captureRequested(this@GeckoDashboardSurface, object : CaptureRequest {
                 override val origin = uri
                 override val resources = listOfNotNull(
-                    video?.let { PermissionRequest.RESOURCE_VIDEO_CAPTURE },
                     audio?.let { PermissionRequest.RESOURCE_AUDIO_CAPTURE },
                 ).toTypedArray()
                 override fun grant(resources: Array<String>) =
@@ -451,6 +487,13 @@ internal class GeckoDashboardSurface(
             }
             return result
         }
+
+        /** Never trap a touchless panel behind a "leave this page?" dialog. */
+        override fun onBeforeUnloadPrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt,
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+            GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
     }
 
     // Last, so every delegate it hands GeckoView is initialised: an installed extension runs the

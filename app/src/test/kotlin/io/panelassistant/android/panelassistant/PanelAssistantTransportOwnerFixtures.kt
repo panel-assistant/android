@@ -112,10 +112,10 @@ abstract class PanelAssistantTransportOwnerFixtures {
         }
     }
 
-    internal class Shadow(initial: List<String>) {
+    internal class Shadow(initial: List<String>, onDescribed: (Set<String>) -> Unit = {}) {
         val keys = initial.toMutableList()
         val unsupported = mutableListOf<String>()
-        val reporter = PanelAssistantStateReporter(log = {})
+        val reporter = PanelAssistantStateReporter(log = {}, onDescribed = onDescribed)
         private val bound = reporter.bindShape { PanelAssistantChannelShape(keys.toList(), unsupported.toList()) }
 
         fun sink(channel: String, payload: String) = bound(channel, io.panelassistant.android.state.StateConverger.Observation.Known(payload))
@@ -139,6 +139,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
         management: PanelAssistantManagement? = null,
         onConnected: () -> Unit = {},
         onLifecycleNotice: (io.panelassistant.android.sensors.HaLifecycleNotice) -> Unit = {},
+        onLifecycleSocketAuthenticated: () -> Unit = {},
         onLifecycleAuthenticated: () -> Unit = {},
         onLifecycleDisconnected: () -> Unit = {},
         onLifecycleRetired: () -> Unit = {},
@@ -148,7 +149,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
         addresses: () -> List<String> = { emptyList() },
         screenAccess: (Boolean) -> JSONObject? = { null },
         onConnection: (HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
-        checkPreferred: suspend () -> Boolean = { false },
+        checkPreferred: suspend () -> (() -> Boolean)? = { null },
         onTransportFailure: (HaConnectionRoute) -> Unit = {},
         isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
         logs: PanelAssistantLogs? = null,
@@ -158,6 +159,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
         retireNotificationAudio: (Any) -> Unit = {},
         filterReporter: PanelAssistantFilterReporter? = null,
         onEntryRemoved: (HaApiSession, String?) -> Unit = { _, _ -> },
+        restartTimes: () -> JSONObject? = { null },
     ): Harness {
         val connector = FakeConnector(this, script.toMutableList(), repeating, repeatingFailure)
         val forces = mutableListOf<Boolean>()
@@ -192,6 +194,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
             onEntryRemoved = onEntryRemoved,
             onConnected = onConnected,
             onLifecycleNotice = onLifecycleNotice,
+            onLifecycleSocketAuthenticated = onLifecycleSocketAuthenticated,
             onLifecycleAuthenticated = onLifecycleAuthenticated,
             onLifecycleDisconnected = onLifecycleDisconnected,
             onLifecycleRetired = onLifecycleRetired,
@@ -201,6 +204,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
             notificationConfig = notificationConfig,
             retireNotificationAudio = retireNotificationAudio,
             filterReporter = filterReporter,
+            restartTimes = restartTimes,
         )
         harness = Harness(owner, connector, forces)
         return harness

@@ -34,9 +34,9 @@ class PaneldServiceStartupTest {
         val attempts = AtomicInteger()
         val retried = CountDownLatch(2)
         val retryCompletion = LinkedBlockingQueue<(LiveSettingApplyResult) -> Unit>()
-        val schedule = PaneldService::class.java.getDeclaredMethod("scheduleLiveSettingRetries", Set::class.java)
-            .apply { isAccessible = true }
-        fun scheduleRetry() { schedule.invoke(service, setOf("navbar_mode")) }
+        val network = PaneldService::class.java.getDeclaredField("network").apply { isAccessible = true }
+            .get(service) as ServiceNetworkLane
+        fun scheduleRetry() = network.scheduleLiveSettingRetries(setOf("navbar_mode"))
         val authority = LiveSettingAuthority(setOf("navbar_mode"), onLatePending = { scheduleRetry() })
         val owner = ServiceRuntimeOwner(
             initial = Any(),
@@ -51,9 +51,8 @@ class PaneldServiceStartupTest {
                 scheduleRetry()
             }),
         )
-        listOf("liveSettingAuthority" to authority, "runtime" to owner).forEach { (name, value) ->
-            PaneldService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
-        }
+        network.liveSettingAuthority = authority
+        PaneldService::class.java.getDeclaredField("runtime").apply { isAccessible = true }.set(service, owner)
         try {
             assertTrue(owner.start {}.get(1, TimeUnit.SECONDS))
             assertEquals(
@@ -90,9 +89,9 @@ class PaneldServiceStartupTest {
         // The dispatcher's result wait is shortened from its one-second default; the actuations stay pending
         // until the test completes them, so each apply still returns PENDING and is deferred.
         val dispatcher = CommandQueue(threadName = "navbar-late-retry-test", resultWaitMs = 100)
-        val schedule = PaneldService::class.java.getDeclaredMethod("scheduleLiveSettingRetries", Set::class.java)
-            .apply { isAccessible = true }
-        fun scheduleRetry() { schedule.invoke(service, setOf("navbar_mode")) }
+        val network = PaneldService::class.java.getDeclaredField("network").apply { isAccessible = true }
+            .get(service) as ServiceNetworkLane
+        fun scheduleRetry() = network.scheduleLiveSettingRetries(setOf("navbar_mode"))
         val authority = LiveSettingAuthority(setOf("navbar_mode"), onLatePending = { scheduleRetry() })
         fun apply(value: String): LiveSettingApplication = liveSettingApplication(
             dispatcher.runLatestResult("http:navbar_mode") {
@@ -121,9 +120,8 @@ class PaneldServiceStartupTest {
                 scheduleRetry()
             }),
         )
-        listOf("liveSettingAuthority" to authority, "runtime" to owner).forEach { (name, value) ->
-            PaneldService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
-        }
+        network.liveSettingAuthority = authority
+        PaneldService::class.java.getDeclaredField("runtime").apply { isAccessible = true }.set(service, owner)
         try {
             assertTrue(owner.start {}.get(1, TimeUnit.SECONDS))
             assertEquals(
@@ -184,11 +182,6 @@ class PaneldServiceStartupTest {
             configOwnerRefreshPlan(setOf("keep_awake")),
         )
         assertTrue(configOwnerRefreshPlan(setOf("panel_id")).autoSleep)
-        // An Area-only import or restore: Auto sleep and Room lights follow the new room.
-        assertEquals(
-            ConfigOwnerRefreshPlan(false, true, false, false, false, false, false, false, false),
-            configOwnerRefreshPlan(setOf("ha_area")),
-        )
         assertTrue(configOwnerRefreshPlan(setOf("presence_mode")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("auto_sleep_touch_delay_seconds")).autoSleep)
         assertTrue(configOwnerRefreshPlan(setOf("room_lights_presence")).autoSleep)
@@ -599,5 +592,16 @@ class PaneldServiceStartupTest {
 
         pending.complete(true)
         assertTrue(proveScreenSafeForBoundary(pending))
+    }
+
+    @Test fun `the unlocked window after a start is over only once it opened and its time passed`() {
+        var now = 1_000L
+        val window = KioskEscapeWindow(60_000L) { now }
+        assertFalse("not opened yet", window.over())
+        window.open()
+        now += 59_999L
+        assertFalse(window.over())
+        now += 1L
+        assertTrue(window.over())
     }
 }

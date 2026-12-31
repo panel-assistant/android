@@ -1,6 +1,7 @@
 package io.panelassistant.android.panelassistant
 
 import io.panelassistant.android.HaConnectionRoute
+import io.panelassistant.android.bluetooth.PanelGattHub
 import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.util.InstallProgress
@@ -59,6 +60,9 @@ internal interface PanelAssistantManagement {
 
     val localAccount: PanelLocalAccountManagement? get() = null
 
+    /** Bluetooth connections through this panel; null on a panel without BLE hardware. */
+    val bluetoothConnections: PanelGattHub? get() = null
+
     /** The central renderer values may have changed: bring this panel to them (never blocks the caller). */
     fun rendererFleetChanged() {}
 
@@ -78,12 +82,14 @@ internal interface PanelAssistantManagement {
             reclaim: suspend (String, JSONObject, HaApiSession, BackupReclaimAdmission) -> PanelAssistantManageReply? = { _, _, _, _ -> null },
             localAccount: PanelLocalAccountManagement? = null,
             onRendererFleet: () -> Unit = {},
+            bluetoothConnections: PanelGattHub? = null,
             serve: suspend (String, JSONObject) -> PanelAssistantManageReply? = { _, _ -> null },
         ): PanelAssistantManagement = object : PanelAssistantManagement {
             override fun rendererFleetChanged() = onRendererFleet()
             override val localAdb = localAdb
             override val entityFilters = entityFilters
             override val localAccount = localAccount
+            override val bluetoothConnections = bluetoothConnections
             override suspend fun snapshot() = read()
 
             override suspend fun applySettings(settings: Map<String, String>, admit: () -> Boolean) = write(settings, admit)
@@ -119,9 +125,9 @@ internal data class PanelAssistantManageReply(val outcome: String, val code: Str
 internal object PanelAssistantManagedSettings {
     // voice_enabled: enabling the panel's Assist satellite entity in Home Assistant turns voice on.
     // friendly_name: renaming the panel's device in Home Assistant renames the panel.
-    // renderer_own_clear, system_own_clear: Reset on a panel that differs in Panel Assistant's Built-in renderer or
-    // System card names one central setting of that group, and the panel follows All panels for it again
-    // (CentralGroup).
+    // `<group>_own_clear` (renderer_own_clear, system_own_clear and so on): Reset on a panel that differs, on Panel
+    // Assistant's All panels page, names one central setting of that group, and the panel follows All panels for it
+    // again (CentralGroup).
     // ha_trusted_certificates: the certificate the bound Home Assistant serves, which Panel Assistant reads from
     // its own Core; the session is the one door that may always change it (HaTrustedCertificatesAdmission).
     // gesture_override_clear: Reset on a panel that differs in Panel Assistant's Gestures card names one trigger,
@@ -280,12 +286,19 @@ internal class PanelAssistantManagementRequests(
         wake.trySend(Unit)
     }
 
+    /** This session's Bluetooth connections. Its reports share the answers' queue, so neither overtakes the other. */
+    private val bluetoothConnections = management.bluetoothConnections?.takeIf { session.bluetoothConnections }?.open { connections ->
+        enqueue(Outgoing { id ->
+            connections.report().put("id", id).put("type", PanelBleWire.COMMAND_GATT).put("session", session.token).toString()
+        })
+    }
+
     private fun enqueue(answer: Answer) = enqueue(Outgoing(entityFilterApplied = answer.entityFilterApplied) { id ->
         PanelAssistantTransportProtocol.commandResult(id, session.token, answer.commandId, answer.outcome, answer.code, answer.result)
     })
 
     fun onRequest(event: PanelAssistantSessionEvent.Manage) {
-        if ((event.op.startsWith("adb.") || event.op.startsWith("local_account.") ||
+        if ((event.op.startsWith("adb.") || event.op.startsWith("local_account.") || event.op in PanelBleWire.GATT_OPERATIONS ||
                 event.op == PanelAssistantEntityFilterManagement.APPLY ||
                 event.op == PanelAssistantEntityFilterManagement.RELEASE) && event.origin != null) {
             if (event.session == session.token) enqueue(Answer(event.commandId, "refused", "not_commandable", null))
@@ -364,13 +377,18 @@ internal class PanelAssistantManagementRequests(
             ?: return enqueue(Answer(commandId, PanelAssistantTransportProtocol.OUTCOME_FAILED, PanelAssistantCommandProcessor.CODE_FAILED, null))
         val key = "$user\u0000$connection"
         var created = false
+        val finished = mutableListOf<Relay>()
         val relay = synchronized(lock) {
             if (closed) return
             relays.getOrPut(key) {
                 created = true
+                // Every sidebar page and every log read brings a connection of its own, and nothing says when it is
+                // over. One with nothing left to do ends here; its next request, if any, opens it again.
+                relays.values.removeAll { it.idle && finished.add(it) }
                 Relay(io.panelassistant.android.CommandOrigin.user(user).withConnection(connection), door)
             }
         }
+        finished.forEach(Relay::close)
         // The connection belongs to this dispatcher generation, as a stub socket does: when a runtime replacement
         // stops it, the connection ends and its next request opens one on the live dispatcher.
         if (created) relay.stopped = door.onStopped {
@@ -390,6 +408,14 @@ internal class PanelAssistantManagementRequests(
             },
         ) { frame, after -> leave(frame, after) }
         @Volatile var stopped: AutoCloseable? = null
+
+        /** Without blobs no carrier shows a request in flight, so only the session's end closes it. */
+        val idle: Boolean get() = management.blobs != null && carriers.isEmpty() && frames.idle
+
+        fun close() {
+            stopped?.close()
+            frames.close()
+        }
 
         fun handle(request: JSONObject) {
             val args = request.optJSONObject("args")
@@ -478,6 +504,14 @@ internal class PanelAssistantManagementRequests(
                 !closed && monotonicMillis() - receivedAt <= deadline
             }
             return Answer(event.commandId, reply.outcome, reply.code, reply.result)
+        }
+        if (event.op in PanelBleWire.GATT_OPERATIONS) {
+            if (event.argsMalformed) return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            val connections = bluetoothConnections ?: return refused(PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE)
+            // A device that refuses or leaves is an ordinary answer, with its own `error`.
+            val result = connections.request(event.op, event.args ?: JSONObject())
+                ?: return refused(PanelAssistantCommandProcessor.CODE_INVALID_VALUE)
+            return Answer(event.commandId, PanelAssistantTransportProtocol.OUTCOME_APPLIED, null, result)
         }
         if (event.op == "profiles.managed_apply" || event.op == "profiles.managed_status") {
             val reply = management.managedProfileRequest(event.op, event.args ?: JSONObject()) {
@@ -570,10 +604,8 @@ internal class PanelAssistantManagementRequests(
             }
         }
         // Every relayed connection ends with the session: its subscriptions stop and its commands fail.
-        ending.forEach { relay ->
-            relay.stopped?.close()
-            relay.frames.close()
-        }
+        ending.forEach(Relay::close)
+        bluetoothConnections?.close()
         job.cancel()
     }
 

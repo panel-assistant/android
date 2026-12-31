@@ -79,7 +79,7 @@ class HttpPortReturnTest {
         }
 
     private fun prepare(server: PaneldServer, config: Config) {
-        server.field("haArea", HaAreaRuntime(config, server.readField("scope") as kotlinx.coroutines.CoroutineScope, Any()) { false })
+        server.field("haArea", HaAreaRuntime(config, server.readField("scope") as kotlinx.coroutines.CoroutineScope) { false })
     }
 
     private fun <T> holdingDefault(config: Config, block: (Int) -> T): T =

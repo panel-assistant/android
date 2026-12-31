@@ -14,6 +14,12 @@ import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.OwnOverlayPermissionTest
+import io.ktor.client.request.accept
+import io.ktor.client.request.forms.submitForm
+import io.ktor.http.ContentType
+import io.ktor.http.Parameters
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -27,6 +33,32 @@ import kotlin.test.assertTrue
 
 /** Complete HTTP import, production kiosk admission and durable Config readback. */
 internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupport.PanelRuntimeRig() {
+    @Test fun configureReportsTheLockRefusalWithoutSavingIt() = withRealConfigFixture { config, fixture ->
+        val kiosk = OwnOverlayPermissionTest().kiosk(FakeRootShell(available = false), config)
+        val runtime = rig(sharedConfig = config, kioskApply = kiosk::apply)
+        try {
+            field(fixture.server, "applySetting", { key: String, value: String ->
+                check(key == "kiosk_lock")
+                requestKioskSetting(config, { runtime.commands }, value) { false }
+            })
+            capabilities(fixture, Capabilities(appCanSu = false, networkAdb = true))
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.submitForm("/api/v1/config", Parameters.build {
+                    append("kiosk_lock", "true")
+                }) { accept(ContentType.Application.Json) }
+                val receipt = JSONObject(response.bodyAsText())
+                assertEquals(HttpStatusCode.InternalServerError, response.status)
+                assertEquals(listOf("kiosk_lock"), strings(receipt, "rejected"))
+                assertEquals("kiosk-root", receipt.getString("error"))
+                assertEquals("Locking the dashboard requires direct root access. Check Root (su) under Capabilities.", receipt.getString("message"))
+                assertFalse(config.kioskLock)
+            }
+        } finally {
+            runtime.close()
+        }
+    }
+
     @Test fun aLaterRefusalKeepsEarlierPendingWorkOutOfTheAppliedReceipt() = withRealConfigFixture { config, fixture ->
         capabilities(fixture, Capabilities(appCanSu = true, networkAdb = true))
         val called = mutableListOf<String>()
@@ -133,7 +165,7 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                         assertEquals("partial", result.getJSONObject("config").getString("status"))
                         assertEquals(1, result.getJSONObject("config").getInt("items"))
                         assertTrue(result.getJSONObject("config").optString("detail").contains("pending: kiosk_lock"))
-                        assertEquals("restore-partial", status.getJSONObject("presentation").getString("code"))
+                        assertEquals("restore-settings-pending", status.getJSONObject("presentation").getString("code"))
                     }
                 } finally {
                     runtime.sysfs.blockRelease.countDown()
@@ -276,14 +308,14 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
     }
 
     private fun backup(values: String) =
-        """{"kind":"ha-paneld-backup","schema":${SettingsRegistry.SCHEMA},"config":{$values}}"""
+        backupArchive("""{"kind":"ha-paneld-backup","schema":${SettingsRegistry.SCHEMA},"config":{$values}}""")
 
     @Test fun previewAndImportSkipUnsupportedKioskOnButRetainSupportedSettings() {
         for ((eligible, directSu) in listOf(false to false, true to false, false to true, true to true)) {
             withRealConfigFixture { config, fixture ->
                 config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
                 assertTrue(config.commitKioskLock(false))
-                val available = eligible && directSu
+                val available = directSu
                 var actuated = false
                 val coordinator = kioskSetting(
                     canEnable = { available }, actuate = { actuated = true; true }, persist = config::commitKioskLock,
@@ -343,15 +375,15 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
         for (deferred in listOf(false, true)) {
             withRealConfigFixture { config, fixture ->
                 config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
-                config.setRaw(requireNotNull(SettingsRegistry.spec("ha_area")), "Hall")
+                config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_idle_return_min")), "5")
                 assertTrue(config.commitKioskLock(false))
                 capabilities(fixture, Capabilities(appCanSu = true, networkAdb = true))
-                val authority = LiveSettingAuthority(setOf("ha_area"))
+                val authority = LiveSettingAuthority(setOf("dashboard_idle_return_min"))
                 val coordinator = kioskSetting(
                     canEnable = { false }, actuate = { error("root disappeared before actuation") }, persist = config::commitKioskLock,
                 )
                 field(fixture.server, "applySetting", { key: String, value: String ->
-                    if (key == "ha_area") {
+                    if (key == "dashboard_idle_return_min") {
                         authority.applyOrQueueOutcome(key, value, null) { appliedKey, appliedValue, _ ->
                             if (deferred) LiveSettingApplyResult.DEFERRED else {
                                 config.setRaw(requireNotNull(SettingsRegistry.spec(appliedKey)), appliedValue)
@@ -366,7 +398,7 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                 testApplication {
                     application { fixture.mount(this) }
                     val bundle = ConfigBundle.fromValues(linkedMapOf(
-                        "friendly_name" to "Imported", "ha_area" to "Kitchen", "kiosk_lock" to "true",
+                        "friendly_name" to "Imported", "dashboard_idle_return_min" to "7", "kiosk_lock" to "true",
                     )).serialize()
                     val response = client.post("/api/v1/config/import") { setBody(bundle) }
                     val text = response.bodyAsText()
@@ -375,14 +407,114 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                     val receipt = JSONObject(text)
                     assertTrue(receipt.has("applied"), text)
                     assertEquals("partial", receipt.getString("status"))
-                    assertEquals(if (deferred) listOf("friendly_name") else listOf("friendly_name", "ha_area"), strings(receipt, "applied"))
-                    assertEquals(if (deferred) "Hall" else "Kitchen", config.haArea)
-                    assertEquals(if (deferred) mapOf("ha_area" to "Kitchen") else emptyMap(), authority.pendingSnapshot())
+                    assertEquals(if (deferred) listOf("friendly_name") else listOf("friendly_name", "dashboard_idle_return_min"), strings(receipt, "applied"))
+                    assertEquals(if (deferred) "5" else "7", config.dashboardIdleReturnMin.toString())
+                    assertEquals(if (deferred) mapOf("dashboard_idle_return_min" to "7") else emptyMap(), authority.pendingSnapshot())
                     assertTrue(receipt.getJSONArray("errors").toString().contains("kiosk_lock"))
                     assertEquals("Imported", config.friendlyName)
                     assertFalse(config.kioskLock)
                 }
             }
+        }
+    }
+
+    @Test fun rootlessImportAndRevisionRestoreOmitUnavailableDefaultsWithoutPartial() = withRealConfigFixture { config, fixture ->
+        config.attachProfile(object : io.panelassistant.android.device.DeviceProfile by io.panelassistant.android.control.fakeProfile() {
+            override val settingDefaults = mapOf("silence_boot_chime" to "false")
+        })
+        val observations = readField(fixture.server, "managementObservations") as ManagementObservations
+        val initial = requireNotNull(observations.snapCache.peek())
+        fun resetCapabilities(caps: Capabilities) {
+            observations.snapCache.set(initial)
+            capabilities(fixture, caps)
+        }
+        resetCapabilities(Capabilities())
+        val called = mutableListOf<String>()
+        field(fixture.server, "applySetting", { key: String, _: String ->
+            called += key
+            LiveSettingRequestOutcome.REJECTED
+        })
+        val defaults = mapOf(
+            "friendly_name" to "Rootless import",
+            "network_adb" to "false",
+            "adb_keep_off" to "false",
+            "silence_boot_chime" to "false",
+        )
+        val bundle = ConfigBundle.fromValues(defaults).serialize()
+        val revisions = readField(fixture.server, "revisions") as RevisionStore
+        val revId = revisions.snapshot(ConfigBundle.fromValues(defaults + ("friendly_name" to "Rootless revision"), kind = ConfigBundle.KIND_REVISION))
+        testApplication {
+            application { fixture.mount(this) }
+            val imported = client.post("/api/v1/config/import") { setBody(bundle) }
+            assertEquals(HttpStatusCode.OK, imported.status)
+            val importReceipt = JSONObject(imported.bodyAsText())
+            assertEquals("applied", importReceipt.getString("status"))
+            assertEquals(emptyList<String>(), strings(importReceipt, "skipped"))
+            assertEquals(emptyList<String>(), strings(importReceipt, "warnings"))
+            assertEquals(listOf("friendly_name"), strings(importReceipt, "applied"))
+            assertEquals("Rootless import", config.friendlyName)
+
+            resetCapabilities(Capabilities())
+            val restored = client.post("/api/v1/config/revisions/$revId/restore")
+            assertEquals(HttpStatusCode.OK, restored.status)
+            val revReceipt = JSONObject(restored.bodyAsText())
+            assertEquals("restored", revReceipt.getString("status"))
+            assertEquals(emptyList<String>(), strings(revReceipt, "skipped"))
+            assertEquals(emptyList<String>(), strings(revReceipt, "warnings"))
+            assertEquals("Rootless revision", config.friendlyName)
+            assertEquals(emptyList<String>(), called)
+
+            resetCapabilities(Capabilities())
+            val withChoice = client.post("/api/v1/config/import") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Real choice", "silence_boot_chime" to "true")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, withChoice.status)
+            val choiceReceipt = JSONObject(withChoice.bodyAsText())
+            assertEquals("partial", choiceReceipt.getString("status"))
+            assertEquals(listOf("silence_boot_chime"), strings(choiceReceipt, "skipped"))
+            assertEquals(emptyList<String>(), called)
+
+            // Enabling network_adb while rooted then losing su makes restoring network_adb=false a real skip.
+            assertTrue(config.setNetworkAdbEnabled(true))
+            resetCapabilities(Capabilities())
+            val differingDryRun = client.post("/api/v1/config/import?dry_run=1") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Differing import", "network_adb" to "false")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, differingDryRun.status)
+            assertEquals(listOf("network_adb"), strings(JSONObject(differingDryRun.bodyAsText()), "skipped"))
+
+            resetCapabilities(Capabilities())
+            val differingImport = client.post("/api/v1/config/import") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Differing import", "network_adb" to "false")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, differingImport.status)
+            val differingReceipt = JSONObject(differingImport.bodyAsText())
+            assertEquals("partial", differingReceipt.getString("status"))
+            assertEquals(listOf("network_adb"), strings(differingReceipt, "skipped"))
+
+            val differingRevId = revisions.snapshot(ConfigBundle.fromValues(
+                mapOf("friendly_name" to "Differing revision", "network_adb" to "false"),
+                kind = ConfigBundle.KIND_REVISION,
+            ))
+            resetCapabilities(Capabilities())
+            val differingRevision = client.post("/api/v1/config/revisions/$differingRevId/restore")
+            assertEquals(HttpStatusCode.OK, differingRevision.status)
+            val differingRevReceipt = JSONObject(differingRevision.bodyAsText())
+            assertEquals("partial", differingRevReceipt.getString("status"))
+            assertEquals(listOf("network_adb"), strings(differingRevReceipt, "skipped"))
+
+            // Pending network_adb=true in LiveSettingAuthority also prevents silent omission of network_adb=false.
+            assertTrue(config.setNetworkAdbEnabled(false))
+            field(fixture.server, "pendingLiveSettings", { mapOf("network_adb" to "true") })
+            resetCapabilities(Capabilities())
+            val pendingImport = client.post("/api/v1/config/import") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Pending import", "network_adb" to "false")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, pendingImport.status)
+            val pendingReceipt = JSONObject(pendingImport.bodyAsText())
+            assertEquals("partial", pendingReceipt.getString("status"))
+            assertEquals(listOf("network_adb"), strings(pendingReceipt, "skipped"))
+            assertEquals(emptyList<String>(), called)
         }
     }
 

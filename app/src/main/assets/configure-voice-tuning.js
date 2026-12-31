@@ -28,11 +28,17 @@
     last_heard_nothing: "Assist heard nothing it could transcribe.",
     last_reply: "Replied: {text}",
     last_woke: "Woke at {score}.",
+    last_play: "Play what Assist heard",
+    last_play_stop: "Stop playing",
+    last_play_gone: "That recording is gone. The panel keeps only the last command, until the next one starts.",
     result_action_done: "Result: done.",
     result_query_answer: "Result: answered.",
     result_replied: "Result: replied.",
     result_no_reply: "Result: no reply.",
-    result_error: "Result: failed ({code}).",
+    result_error: "Result: the command could not be completed. Try again; if it keeps failing, check the Assist pipeline in Home Assistant. Code: {code}",
+    result_no_words: "Result: no words were recognised. Speak closer to the panel, or select Tune the microphone.",
+    result_not_connected: "Result: Panel Assistant was not connected, so the command was not sent. Check in Home Assistant that it is connected to this panel, then try again.",
+    result_not_played: "Result: the reply was stopped or could not be played on this panel. If you did not stop it, check the panel's volume and try again.",
     result_no_intent_match: "Result: not understood.",
     step_quiet: "Step 1 of 4: the room",
     step_quiet_text: "Stay quiet for a few seconds so the panel can hear the room.",
@@ -64,18 +70,27 @@
     cancel: "Cancel",
     saved: "Saved.",
     cancelled: "Cancelled. The settings are as they were.",
-    refused: "The panel did not accept that: {reason}"
+    refused: "The panel could not start that. Wait a few seconds, then try again. Details: {reason}",
+    refused_muted: "The microphone is muted, so it cannot be measured. Unmute it, then try again.",
+    refused_page_recording: "A dashboard page is using the microphone. Stop using it there, then try again.",
+    refused_other_session: "This panel's microphone is being tuned from another browser or tab. Finish or cancel it there, then try again.",
+    refused_not_listening: "The panel is not listening for a wake word, so there is nothing to test. Check that one is chosen under Wake words, then try again.",
+    unreachable: "No answer came from the panel. Check that it is on and connected, then try again.",
+    save_failed: "Not every suggested setting was saved. Select Save to try again, or Cancel to go back to the settings you had. Details: {reason}",
+    restore_failed: "Some settings could not be put back as they were. Select Cancel to try again. Details: {reason}"
   };
   function L(key, values) { return cfg.i18nText("configure.voice.tuning." + key, S[key], values); }
 
   // The settings the optional comparison step can try, one value at a time against where the wizard started:
   // the audio source and, where the panel offers them, the capture route's rate, channels and channel mix.
   var COMPARED = ["voice_audio_source", "voice_capture_rate", "voice_capture_channels", "voice_capture_downmix"];
-  var QUIET_MS = 3000, SPEAK_MS = 5000, HEARTBEAT_MS = 5000, SOURCE_SETTLE_MS = 1500;
+  var QUIET_MS = 3000, SPEAK_MS = 5000, HEARTBEAT_MS = 5000, SOURCE_SETTLE_MS = 1500, HELD_ASK_MS = 500, HELD_ANSWER_MS = 1000;
   // getRandomValues, unlike randomUUID, also works on the panel's plain-HTTP page.
   var session = "tab-" + Array.prototype.map.call(crypto.getRandomValues(new Uint32Array(2)), function (n) { return n.toString(36); }).join("") + Date.now().toString(36);
   var latest = null, watch = null, heartbeat = null;
   var metering = false, testing = false;
+  // The browser audio this tab plays the last command with, or null.
+  var playing = null;
   // The wizard: null when idle, else its step and what it has measured.
   var wizard = null;
 
@@ -91,7 +106,7 @@
   // The wizard is a basic Configure row; the level meter, the wake-word test and the last command are advanced.
   var root = el("div", { id: "voice-tuning", class: "voice-tuning" });
   var diagnosticsRoot = el("div", { id: "voice-diagnostics", class: "voice-tuning" });
-  var meter = el("meter", { id: "voice-level", min: "-70", max: "0", low: "-45", high: "-6", optimum: "-20", value: "-70", style: "width:100%" });
+  var meter = el("meter", { id: "voice-level", min: "-70", max: "0", low: "-45", high: "-6", optimum: "-20", value: "-70", style: "width:100%", "aria-label": L("title"), "aria-describedby": "voice-level-text" });
   var levelText = el("p", { id: "voice-level-text", class: "note", text: L("level_idle") });
   var levelToggle = button("voice-level-toggle", L("level_show"), function () { metering ? stopAll() : act("level"); });
   var wakeText = el("p", { id: "voice-wake-test-text", class: "note", text: L("wake_note") });
@@ -99,23 +114,26 @@
   var lastHeard = el("p", { id: "voice-last-heard", class: "note" });
   var lastReply = el("p", { id: "voice-last-reply", class: "note" });
   var lastResult = el("p", { id: "voice-last-result", class: "note" });
+  var playButton = button("voice-last-play", L("last_play"), function () { playing ? stopPlaying(playing) : playLast(); });
+  var playRow = el("div", { class: "prox-learning-actions" }, [playButton]);
   var startButton = button("voice-tuning-start", L("start"), function () { begin(); });
   var status = el("p", { id: "voice-tuning-status", class: "note", role: "status", "aria-live": "polite" });
 
   var wizardBox = el("div", { id: "voice-tuning-wizard", hidden: "" });
-  var stepTitle = el("p", { id: "voice-tuning-step", class: "prox-learning-state" });
+  var stepTitle = el("p", { id: "voice-tuning-step", class: "prox-learning-state", role: "heading", "aria-level": "3" });
   var stepText = el("p", { id: "voice-tuning-instruction", class: "note" });
   var stepProgress = el("p", { id: "voice-tuning-progress", class: "muted prox-learning-evidence" });
-  var sourcePick = el("select", { id: "voice-tuning-source" });
+  var sourcePick = el("select", { id: "voice-tuning-source", "aria-labelledby": "voice-tuning-step" });
   var sourceTry = button("voice-tuning-try", L("source_try"), function () { trySource(sourcePick.value); });
   var sourceRow = el("div", { class: "prox-learning-actions", hidden: "" }, [sourcePick, sourceTry]);
-  var sourceResults = el("div", { id: "voice-tuning-source-results" });
+  var sourceResults = el("div", { id: "voice-tuning-source-results", role: "status" });
   var nextButton = button("voice-tuning-next", L("next"), function () { advance(); });
   var skipButton = button("voice-tuning-skip", L("skip"), function () { review(); });
   var saveButton = button("voice-tuning-save", L("save"), function () { save(); });
   var cancelButton = button("voice-tuning-cancel", L("cancel"), function () { cancel(); });
   saveButton.className = "pbtn primary";
-  [stepTitle, stepText, stepProgress, sourceRow, sourceResults,
+  // The countdown in stepProgress changes every second, so it stays outside the announced part.
+  [el("div", { role: "status" }, [stepTitle, stepText]), stepProgress, sourceRow, sourceResults,
     el("div", { class: "prox-learning-actions" }, [nextButton, skipButton, saveButton, cancelButton])].forEach(function (n) { wizardBox.appendChild(n); });
 
   [el("div", { class: "frow frow-action voice-tuning-row" }, [
@@ -124,27 +142,33 @@
     wizardBox, status].forEach(function (n) { root.appendChild(n); });
   [el("div", { class: "prox-learning-actions" }, [levelToggle, wakeToggle]),
     meter, levelText, wakeText,
-    el("p", { class: "prox-learning-state", text: L("last_title") }),
-    lastHeard, lastReply, lastResult].forEach(function (n) { diagnosticsRoot.appendChild(n); });
+    el("p", { class: "prox-learning-state", role: "heading", "aria-level": "3", text: L("last_title") }),
+    lastHeard, lastReply, lastResult, playRow].forEach(function (n) { diagnosticsRoot.appendChild(n); });
 
   async function post(action, owner) {
+    var startedWith = wizard;
     // A read begun before this action must not undo the session state its reply establishes.
     var resume = action !== "heartbeat" && watch;
     if (resume) { watch.close(); watch = null; }
     var reply;
     try {
       reply = await window.PaneldTransport.request("voice.diagnostics.set", { action: action, sessionId: session });
+    } catch (_) {
+      throw new Error(L("unreachable"));
     } finally {
       if (resume && root.isConnected) watchVoice();
     }
     if (reply.outcome !== "applied") {
       var body = reply.result, reason = body && typeof body === "object" ? body.error : (typeof body === "string" ? body : "");
-      var error = new Error(L("refused", { reason: reason || reply.code || reply.outcome }));
-      error.reason = reason;
-      throw error;
+      // A lost or timed-out frame settles as failed with no body; a refusal without one is still an answer.
+      if (!body && reply.outcome !== "refused") throw new Error(L("unreachable"));
+      var known = "refused_" + (body && body.code);
+      throw new Error(S[known] ? L(known) : L("refused", { reason: reason || reply.code || reply.outcome }));
     }
     // The reply leaves the last command out (only the GET family carries it), so keep the one already shown.
     // A reply for a wizard that has closed is left to the next poll, so it adds nothing to another wizard's step.
+    // Stop also carries the last wake count. Never score it against a later wizard.
+    if (action === "stop" && wizard !== startedWith) return;
     if (reply.result && typeof reply.result === "object" && owns(owner)) show(Object.assign({}, latest, reply.result));
     return reply.result;
   }
@@ -175,6 +199,8 @@
     heartbeat = setTimeout(function () {
       heartbeat = null;
       if (!(metering || testing)) return;
+      // A search, the Basic view or voice turned off has taken away what shows and stops it.
+      if (!(wizard ? root : diagnosticsRoot).isConnected) { stopAll(); return; }
       post("heartbeat").then(keepAlive, function () { metering = testing = false; paint(); });
     }, HEARTBEAT_MS);
   }
@@ -189,13 +215,14 @@
   // ---- What the panel reports, every 500 ms while the card is shown.
   function show(d) {
     latest = d;
-    var mine = d.session === session;
+    var mine = d.session === session, wasTesting = testing;
     // The panel reports a level while it holds the meter for this session, silence included.
     if (metering && !(mine && d.level)) metering = false;
     if (testing && !(mine && d.wake_test && d.wake_test.state === "running")) testing = false;
     if (wizard && mine && d.level) wizard.samples.push(d.level);
     paint();
     if (wizard) progress();
+    else if (wasTesting && !testing) cfg.announce(wakeText.textContent);   // the outcome, not each score on the way
   }
 
   function paint() {
@@ -234,10 +261,70 @@
       lastReply.textContent = last.reply ? L("last_reply", { text: last.reply }) : "";
       lastResult.textContent = resultText(last);
     }
+    playRow.style.display = playing || (last && last.audio) ? "" : "none";
+    playButton.textContent = L(playing ? "last_play_stop" : "last_play");
+  }
+
+  // Plays the last command's audio, fetched from the panel in parts and held only while it plays.
+  async function playLast() {
+    var mine = playing = { context: new AudioContext() }, at = latest.last_command.at;
+    status.textContent = "";
+    paint();
+    try {
+      var text = "", rate = 0;
+      for (var part = 0, parts = 1; part < parts; part++) {
+        var reply = await window.PaneldTransport.request("voice.diagnostics.audio", { part: part }).catch(function () { return null; });
+        if (playing !== mine) return;
+        if (!reply || reply.outcome === "failed") throw new Error(L("unreachable"));
+        if (reply.outcome !== "applied" || reply.result.at !== at) throw new Error(L("last_play_gone"));
+        text += atob(reply.result.pcm);
+        rate = reply.result.rate_hz;
+        parts = reply.result.parts;
+      }
+      var buffer = mine.context.createBuffer(1, text.length >> 1, rate), samples = buffer.getChannelData(0);
+      for (var i = 0; i < samples.length; i++) {
+        samples[i] = ((text.charCodeAt(2 * i) | text.charCodeAt(2 * i + 1) << 8) << 16 >> 16) / 32768;
+      }
+      var source = mine.context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(mine.context.destination);
+      source.onended = function () { stopPlaying(mine); };
+      // It sounds only on the panel's fresh word that it still holds the recording, and while Stop is on the page.
+      for (var started = false; ; started = true) {
+        await stillHeld(at);
+        if (playing !== mine || !playRow.isConnected) break;
+        if (!started) source.start();
+        await after(HELD_ASK_MS);
+      }
+    } catch (error) {
+      if (playing === mine) status.textContent = error.message;
+    }
+    stopPlaying(mine);
+  }
+
+  // The panel drops the recording as the next command starts. This asks it now, because what the card last read
+  // can be old: a hidden tab, a lost panel and a tuning action each pause that reading.
+  async function stillHeld(at) {
+    var reply = await Promise.race([
+      window.PaneldTransport.request("voice.diagnostics").catch(function () { return null; }), after(HELD_ANSWER_MS)]);
+    if (!reply || reply.outcome !== "applied") throw new Error(L("unreachable"));
+    var last = reply.result.last_command;
+    if (!last || !last.audio || last.at !== at) throw new Error(L("last_play_gone"));
+  }
+  function after(ms) { return new Promise(function (done) { setTimeout(done, ms); }); }
+
+  function stopPlaying(mine) {
+    if (playing !== mine) return;
+    playing = null;
+    mine.context.close();
+    paint();
   }
 
   function resultText(last) {
     if (last.code === "no_intent_match") return L("result_no_intent_match");
+    var causes = { "stt-no-text-recognized": "result_no_words", unavailable: "result_not_connected",
+      playback_failed: "result_not_played", playback_superseded: "result_not_played" };
+    if (last.outcome === "error" && causes[last.code]) return L(causes[last.code]);
     if (last.outcome === "error") return L("result_error", { code: last.code || "error" });
     var known = { action_done: 1, query_answer: 1, replied: 1, no_reply: 1 };
     return known[last.outcome] ? L("result_" + last.outcome) : L("result_replied");
@@ -274,7 +361,11 @@
     COMPARED.forEach(function (key) { if (field(key)) wizard.start[key] = setting(key); });
     var w = wizard;
     status.textContent = "";
+    // Until the panel answers and the first step begins, only Cancel applies: nothing an earlier run left counts.
+    stepTitle.textContent = stepText.textContent = stepProgress.textContent = "";
+    sourceRow.hidden = nextButton.hidden = skipButton.hidden = saveButton.hidden = true;
     wizardBox.hidden = false;
+    paint();
     // Cancel can come while either reply is outstanding. Its Stop is then already on its way, so a late reply
     // must start nothing more: no wake-word test after Stop, and no step for a wizard that has closed.
     if (!(await act("level", w))) { if (owns(w)) await abandon(); return; }
@@ -420,7 +511,11 @@
     if (w.stopped || w.writing) return;
     var run = applyTrial(w, value);
     w.writing = run;
-    try { await run; } finally { if (w.writing === run) w.writing = null; }
+    sourceTry.disabled = true;
+    try { await run; } finally {
+      if (w.writing === run) w.writing = null;
+      sourceTry.disabled = false;
+    }
   }
 
   // Stops the pending trial after the write in hand and waits for it, so cfg.values holds what the panel holds.
@@ -432,7 +527,6 @@
 
   async function applyTrial(w, value) {
     recordSource();
-    sourceTry.disabled = true;
     // The panel reopens its microphone on another route only once nothing holds the old one.
     await stopAll();
     if (w.stopped) return;
@@ -443,11 +537,10 @@
     for (var i = 0; i < order.length; i++) {
       var key = order[i];
       if (values[key] === "" || setting(key) === values[key]) continue;
-      var reply = await window.PaneldTransport.command(key, values[key]);
+      var reply = await cfg.requestSettings({ [key]: values[key] });
       if (reply && reply.outcome && reply.outcome !== "applied") {
         // Not applied: the panel keeps its value, so a later write of this key must not be skipped.
         refused = true;
-        if (!w.stopped) status.textContent = L("refused", { reason: reply.code || reply.outcome });
         continue;
       }
       // Recorded even once the trial is stopped, so a later save or rollback sees what the panel now holds.
@@ -459,7 +552,6 @@
     await new Promise(function (done) { setTimeout(done, SOURCE_SETTLE_MS); });
     if (wizard !== w || w.stopped) return;
     w.trying = value;
-    sourceTry.disabled = false;
     if (await act("level", w)) await act("wake_test", w);
     if (wizard !== w || w.stopped) return;
     nextButton.hidden = false;
@@ -482,18 +574,21 @@
     if (wizard.falseWakes > 0) return { value: "low", why: L("review_low") };
     if (wake.peak == null || wake.cutoff == null) return { value: current, why: null };
     if (wake.fired >= 3) return { value: current, why: L("review_ok") };
+    // Met its cutoff yet never fired: the panel held it because it heard no speech, which sensitivity does not change.
+    if (!wake.fired && wake.peak >= wake.cutoff) return { value: current, why: null };
     if (wake.peak >= wake.cutoff - 0.12) return { value: "high", why: L("review_high") };
     return { value: current, why: L("review_far") };
   }
 
   // A tried setting is suggested only when it heard better than the settings the wizard started with, whose
-  // wake-word test (step 3) is the baseline; a tie keeps the starting settings.
+  // wake-word test (step 3) is the baseline; a tie, at the two decimals shown, keeps the starting settings.
   function bestSource() {
+    function shown(peak) { return Number(fixed(peak, 2)); }
     var wake = wizard.wake || {};
     var best = wake.peak == null ? null : { source: null, fired: wake.fired || 0, peak: wake.peak };
     wizard.sources.forEach(function (s) {
       if (!s.usable) return;
-      if (!best || s.fired > best.fired || (s.fired === best.fired && s.peak > best.peak)) best = s;
+      if (!best || s.fired > best.fired || (s.fired === best.fired && shown(s.peak) > shown(best.peak))) best = s;
     });
     return best ? best.source : null;
   }
@@ -507,6 +602,7 @@
     if (wizard !== w) return;
     if (wizard.step === "source") recordSource();
     await stopAll();
+    if (wizard !== w) return;
     var gain = suggestGain(parseInt(wizard.start.voice_mic_gain_db, 10) || 0);
     var sensitivity = suggestSensitivity(wizard.start.voice_sensitivity);
     var best = bestSource();
@@ -517,13 +613,14 @@
       L("review_sensitivity", { value: optionLabel("voice_sensitivity", sensitivity.value) }), sensitivity.why,
       best ? L("review_source", { value: candidateLabel(best) }) : null
     ].forEach(function (line) { if (line) stepProgress.appendChild(el("span", { class: "voice-tuning-suggestion", text: line + " " })); });
+    cfg.announce(stepProgress.textContent);
   }
 
   async function write(values) {
     for (var key in values) {
       if (values[key] == null || values[key] === "" || setting(key) === values[key]) continue;
-      var reply = await window.PaneldTransport.command(key, values[key]);
-      if (reply && reply.outcome && reply.outcome !== "applied") throw new Error(L("refused", { reason: reply.code || reply.outcome }));
+      var reply = await cfg.requestSettings({ [key]: values[key] });
+      if (reply && reply.outcome && reply.outcome !== "applied") throw new Error(reply.code || reply.outcome);
       cfg.values[key] = values[key];
     }
   }
@@ -536,7 +633,7 @@
     try {
       await write(wizard.suggested);
       finish(L("saved"));
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { status.textContent = L("save_failed", { reason: error.message }); }
   }
 
   async function cancel() {
@@ -549,7 +646,7 @@
     try {
       await write(start);
       finish(L("cancelled"));
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { status.textContent = L("restore_failed", { reason: error.message }); }
   }
 
   async function abandon() {

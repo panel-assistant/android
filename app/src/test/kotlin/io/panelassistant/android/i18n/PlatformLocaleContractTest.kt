@@ -1,5 +1,6 @@
 package io.panelassistant.android.i18n
 
+import io.panelassistant.android.res.nativeStringsPendingTranslation
 import io.panelassistant.android.testsupport.TestSources
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -22,7 +23,7 @@ class PlatformLocaleContractTest {
         assertEquals(expectedDirectories.values.map { it.substringAfterLast('/') }.toSortedSet(), actualDirectories)
 
         val base = stringKeys("src/main/res/values/strings.xml")
-        val translatable = base.filterValues { it }.keys
+        val translatable = base.filterValues { it }.keys - nativeStringsPendingTranslation()
         expectedDirectories.filterKeys { it != AppLocale.ENGLISH }.forEach { (locale, directory) ->
             val target = stringKeys("$directory/strings.xml")
             assertEquals("$locale must translate every and only translatable base key", translatable, target.keys)

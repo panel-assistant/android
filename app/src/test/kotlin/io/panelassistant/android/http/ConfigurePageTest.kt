@@ -1,13 +1,11 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.i18n.CatalogueLoader
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogues
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConfigurePageTest {
-    // Source-text reason: loads the shipped i18n catalogues as input data.
-    private val strings = CatalogueLoader { path -> File("src/main/assets", path).readText() }.strings("en")
+    private val strings = packagedCatalogues().strings("en")
 
     @Test fun cameraHelpReceivesThePanelEndpointAsEscapedPageContext() {
         for ((endpoint, attribute) in listOf(

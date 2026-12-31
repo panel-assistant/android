@@ -6,11 +6,11 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatActivity
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.OfflineRelayAccess
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.LocalAdminEndpoint
 import io.panelassistant.android.util.localIpv4
@@ -50,6 +50,7 @@ internal class DashboardStatusScreens(
     private val scope: CoroutineScope,
     /** Shared with the activity, which resets it when admission succeeds or the dashboard owner changes. */
     private val admissionRetryPolicy: AdmissionRetryPolicy,
+    private val page: DashboardPage,
     private val host: Host,
     /** The panel's sign-in address for a phone at a path, or null when it has none a phone can reach. */
     private val signInAddress: (path: String) -> String? = { phoneSignInAddress(Config(activity), it) },
@@ -60,14 +61,12 @@ internal class DashboardStatusScreens(
     private val cancelWaiting: (Runnable) -> Unit = { main.removeCallbacks(it) },
     private val paintWaitingHero: (TextView, String) -> Unit = { view, text -> view.text = text },
     private val paintReloadCard: (AppCompatActivity, View?, String) -> View = ::showReloadCard,
+    private val offlineRelays: () -> OfflineRelayAccess? = { BuiltinDashboard.offlineRelays() },
+    /** Whether the outage or restart card is up: it already says what a reload notice would. */
+    private val outageCardUp: () -> Boolean = { false },
 ) {
     interface Host {
-        val activityOwner: Long
-        val destroyed: Boolean
-        val hasWeb: Boolean
         fun teardownWeb()
-        /** The view the activity last installed as its content. */
-        var root: FrameLayout?
         fun detachLifecycleBar()
         fun activeNetworkPresent(): Boolean
         /** The one admission retry sequence, shared by the Retry button ([resetBackoff] true, which also
@@ -103,6 +102,8 @@ internal class DashboardStatusScreens(
     // freezes the displayed figure and the pending callback together.
     private val admissionCountdown = AdmissionCountdownOwner { SystemClock.uptimeMillis() }
     private var admissionCountdownView: TextView? = null
+    /** The blocked verdict last read out. */
+    private var saidVerdict: String? = null
     // One automatic-recovery owner for EVERY blocked admission screen. A wall panel has nobody
     // standing at it, so a blocked screen without a timer stays blocked after its cause clears —
     // recoverable only by a physical tap or an app restart. The timer and the manual Retry button run
@@ -122,7 +123,7 @@ internal class DashboardStatusScreens(
     private var waitingStartedAt = 0L
     private val waitingTick = object : Runnable {
         override fun run() {
-            if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || waitingStatus == null || !screenAwake()) return
+            if (!page.held || waitingStatus == null || !screenAwake()) return
             val elapsed = now() - waitingStartedAt
             val expected = (waitingEstimateMs + 500L) / 1_000L
             waitingStatus?.text = if (waitingEstimateLearned) {
@@ -136,6 +137,7 @@ internal class DashboardStatusScreens(
             waitingTrack?.show(notice.step, notice.fills)
             statusSurface?.notice?.setPill(activity.getString(NETWORK_STEPS[notice.step]))
             waitingStage?.text = localizedStartupNetworkStage(snapshot)
+            statusSurface?.notice?.announce()
             postWaiting(this, 1_000L)
         }
     }
@@ -160,17 +162,23 @@ internal class DashboardStatusScreens(
     fun announceDeliberateRestart(
         reason: String,
         learning: Boolean = reason == BuiltinDashboard.LEARNING_RELOAD_REASON,
+        /** Whether a screen reader is told too; false where it has already heard this. */
+        spoken: Boolean = true,
     ) {
+        if (outageCardUp()) return
         if (!BuiltinDashboard.restartAnnouncements.shouldAnnounce(
                 learning = learning,
-                dashboardShown = host.hasWeb,
+                dashboardShown = page.surface != null,
                 nowMs = SystemClock.elapsedRealtime(),
             )
         ) {
-            Log.i(TAG, "learning restart not announced again (${if (!host.hasWeb) "no dashboard shown" else "learning window open"})")
+            Log.i(TAG, "learning restart not announced again (${if (page.surface == null) "no dashboard shown" else "learning window open"})")
             return
         }
-        reloadNotice = paintReloadCard(activity, reloadNotice, reloadNoticeReason(reason)?.let(activity::getString) ?: reason)
+        val line = reloadNoticeReason(reason)?.let(activity::getString) ?: reason
+        val card = paintReloadCard(activity, reloadNotice, line)
+        reloadNotice = card
+        if (spoken) card.announceForAccessibility("${activity.getString(R.string.reload_title)}, $line")
     }
 
     fun clearReloadNotice() { reloadNotice?.let { (it.parent as? ViewGroup)?.removeView(it) }; reloadNotice = null }
@@ -178,8 +186,9 @@ internal class DashboardStatusScreens(
     /** The panel's own sign-in setting at [path], when it answers there; see [SignInPageCheck]. */
     fun provenSignInUrl(path: String, redraw: () -> Unit): String? {
         val address = signInAddress(path)
-        watchSignInAddress(path, address, redraw)
-        return signInPageCheck.proven(address, redraw)
+        val offered = signInPageCheck.proven(address, redraw)
+        watchSignInAddress(path, address, offered != null, redraw)
+        return offered
     }
 
     private var signInAddressWatch: Job? = null
@@ -187,15 +196,17 @@ internal class DashboardStatusScreens(
     /**
      * While a surface showing the sign-in address is up, re-read the address every
      * [SIGN_IN_ADDRESS_CHECK_MS] off the main thread (as the standing screen does) and redraw the surface
-     * when it moved, so its code and fix line never keep naming an address the panel no longer has. The
+     * when it moved, so its code and fix line never keep naming an address the panel no longer has, or when
+     * a page that did not answer before ([offered] false) now does, so the code still comes after a slow start. The
      * redraw draws through [provenSignInUrl] again, which re-arms this for the new address.
      */
-    private fun watchSignInAddress(path: String, drawn: String?, redraw: () -> Unit) {
+    private fun watchSignInAddress(path: String, drawn: String?, offered: Boolean, redraw: () -> Unit) {
         signInAddressWatch?.cancel()
         signInAddressWatch = scope.launch {
-            do delay(SIGN_IN_ADDRESS_CHECK_MS) while (withContext(addressReader) { signInAddress(path) } == drawn)
+            do delay(SIGN_IN_ADDRESS_CHECK_MS)
+            while (withContext(addressReader) { signInAddress(path) } == drawn && (offered || signInPageCheck.proven(drawn) {} == null))
             signInAddressWatch = null
-            if (!host.destroyed) redraw()
+            if (!page.destroyed) redraw()
         }
     }
 
@@ -210,7 +221,7 @@ internal class DashboardStatusScreens(
         statusSurface = null
         val redraw = statusRerender
         if (redraw != null) {
-            host.root = null
+            page.root = null
             redraw()
             return
         }
@@ -253,7 +264,7 @@ internal class DashboardStatusScreens(
      * exists to hold still. This activity declares `orientation|screenSize|uiMode` in its
      * `configChanges`, so it also survives rotations that would otherwise have recreated it.
      */
-    fun showStatusSurface(surface: StatusSurface, rerender: () -> Unit) {
+    fun showStatusSurface(surface: StatusSurface, spoken: Boolean = true, rerender: () -> Unit) {
         // Every native status screen is installed here, so this is also the one place that has to
         // disarm the admission auto-retry: a screen that has been replaced must not keep a timer
         // running against the view tree it left behind. A caller that means to keep its pending retry
@@ -261,9 +272,12 @@ internal class DashboardStatusScreens(
         cancelAdmissionAutoRetry()
         clearReloadNotice() // a status screen replaced the dashboard the card was about
         statusRerender = rerender
-        if (statusSurfaceAlreadyInstalled(host.root, surface.root)) return
-        host.root = surface.root
-        activity.setContentView(surface.root)
+        val appeared = !statusSurfaceAlreadyInstalled(page.root, surface.root)
+        if (appeared) {
+            page.root = surface.root
+            activity.setSwipeContentView(surface.root)
+        }
+        if (spoken || appeared) surface.notice.announce(appeared)
     }
 
     /** One quiet startup state while Android brings networking up. This is native rather than cached
@@ -277,7 +291,8 @@ internal class DashboardStatusScreens(
         surface.setBrandCaption(activity.getString(R.string.service_running_caption))
         val notice = surface.notice
         val hero = notice.hero("")
-        val stage = notice.line(localizedStartupNetworkStage(startupNetworkSnapshot()))
+        val snapshot = startupNetworkSnapshot()
+        val stage = notice.line(localizedStartupNetworkStage(snapshot))
         val track = notice.track(NETWORK_STEPS.map(activity::getString), 1_000)
         // The way out when no network comes: a panel can have its navigation bar turned off, and then this
         // button is the only route to Android's network settings.
@@ -288,7 +303,10 @@ internal class DashboardStatusScreens(
             },
         )
         val status = notice.footer("")
-        surface.setBody(activity.getString(NETWORK_STEPS[0]), hero, stage, track.view, actions, status)
+        // The step it is at now: the first tick would otherwise correct what was just read out.
+        val step = networkWaitNotice(snapshot, 0L, waitingEstimateMs, waitingEstimateLearned).step
+        val relays = OfflineRelayControls.attach(activity, notice, scope, { Config(activity) }, offlineRelays)
+        surface.setBody(activity.getString(NETWORK_STEPS[step]), hero, stage, track.view, actions, relays, status)
         showStatusSurface(surface) { showWaitingForNetwork() }
         waitingStatus = status
         waitingStage = stage
@@ -306,15 +324,15 @@ internal class DashboardStatusScreens(
 
     /** Set when the waiting screen's button opened Android's network settings, until this activity is back
      *  in front: the network arriving meanwhile brings the dashboard back over the settings page. */
-    val networkSettingsOpen: Boolean get() = NetworkSettingsVisit.visiting(host.activityOwner)
+    val networkSettingsOpen: Boolean get() = NetworkSettingsVisit.visiting(page.owner)
 
-    fun networkSettingsClosed() = NetworkSettingsVisit.ended(host.activityOwner)
+    fun networkSettingsClosed() = NetworkSettingsVisit.ended(page.owner)
 
     private fun openNetworkSettings() {
         // Turning the radio on can block on root, so it runs off the main thread; the page opens at once
         // either way, and shows the radio's switch where no route here could turn it on.
         scope.launch(addressReader) { NetworkSettingsRoute.turnWifiOn(activity) }
-        val opened = NetworkSettingsRoute.open(activity, host.activityOwner)
+        val opened = NetworkSettingsRoute.open(activity, page.owner)
         Log.i(TAG, "network settings from the waiting screen: ${opened ?: "no settings page would start"}")
     }
 
@@ -410,7 +428,7 @@ internal class DashboardStatusScreens(
         line: String = title,
     ) {
         RendererAdmissionRuntime.record(
-            owner = host.activityOwner,
+            owner = page.owner,
             state = RendererAdmissionState.BLOCKED,
             nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
             outcome = outcome,
@@ -423,15 +441,27 @@ internal class DashboardStatusScreens(
      *  title is shown split, as a hero word and the line under it. */
     fun showAdmissionProgressScreen(@StringRes title: Int, @StringRes hero: Int, @StringRes line: Int, @StringRes detail: Int) {
         RendererAdmissionRuntime.record(
-            owner = host.activityOwner,
+            owner = page.owner,
             state = RendererAdmissionState.CHECKING,
             nowElapsedMs = android.os.SystemClock.elapsedRealtime(),
         )
-        if (host.root is DashboardLoadingScreen) return
+        if (page.root is DashboardLoadingScreen) return
         showV2CompatibilityScreen(activity.getString(title), activity.getString(detail), null, AdmissionRetryClass.MANUAL_ONLY, null, activity.getString(hero), activity.getString(line))
     }
 
-    fun showV2CompatibilityScreen(
+    /** No home dashboard to open yet: say so, unless a launch still has its loading screen up.
+     *
+     *  Not a renderer CHECKING: compatibility already admitted this renderer, and recording CHECKING here
+     *  outlived the dashboard it loaded (status `checking` while rendered, after every launch-cache miss). */
+    fun showFindingDashboard() {
+        if (page.root is DashboardLoadingScreen) return
+        showV2CompatibilityScreen(
+            activity.getString(R.string.selecting_ha_dashboard), activity.getString(R.string.selecting_ha_dashboard_detail), null,
+            AdmissionRetryClass.MANUAL_ONLY, null, activity.getString(R.string.notice_hero_finding_dashboards), activity.getString(R.string.notice_line_ha_dashboard),
+        )
+    }
+
+    private fun showV2CompatibilityScreen(
         title: String,
         detail: String,
         retryLabel: String?,
@@ -459,12 +489,12 @@ internal class DashboardStatusScreens(
         line: String,
         rearm: Boolean,
     ) {
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
+        if (!page.held) return
         // Read before the shared installer disarms, and read as an INSTANT: everything between here
         // and the re-arm below — building the views, laying them out, installing them — is time that a
         // carried duration would add to the deadline on every single repaint.
         val carriedDeadlineMs = if (rearm) null else admissionCountdown.deadlineAtMs
-        if (host.hasWeb) host.teardownWeb()
+        if (page.surface != null) host.teardownWeb()
         val surface = statusSurface()
         val notice = surface.notice
         // Credential failures can offer sign-in on a phone instead of opening the local browser.
@@ -476,6 +506,7 @@ internal class DashboardStatusScreens(
         val buttons = buildList {
             retryLabel?.let { label ->
                 add(notice.action(label, primary = true) {
+                    notice.announced = null // a person who asks again hears the answer, even the same one
                     host.retryAdmission(resetBackoff = true)
                 })
             }
@@ -496,18 +527,26 @@ internal class DashboardStatusScreens(
         // A sign-in keeps its pill whether or not the code can be offered: the page behind it may simply not
         // answer from the network.
         val pill = admissionNoticePill(progress = retryLabel == null, signIn = qrSlots != null, retries = countdown != null)
+        val relays = if (OfflineRelayControls.showOnAdmissionOutcome(outcome)) {
+            OfflineRelayControls.attach(activity, notice, scope, { Config(activity) }, offlineRelays)
+        } else null
         surface.setBody(
             activity.getString(pill),
             qr ?: countdown ?: heroWord?.let { notice.hero(it, word = true) },
             notice.line(if (qr != null && qrSlots != null) activity.getString(qrSlots.line) else line),
             if (buttons.isEmpty()) null else notice.actions(*buttons.toTypedArray()),
+            relays,
             // The address under a code is the route when the code cannot be scanned.
             notice.footer(if (qr != null) phoneUrl!! else detail),
         )
+        // A retry on the timer passes through its progress screens back to the same verdict, for as long as the
+        // fault lasts. Its progress stays unread, so that the verdict is not news either.
+        val retryingByItself = retryLabel == null && saidVerdict != null && notice.announced == saidVerdict
         // Preserve the outcome so a rotation or theme change keeps the same sign-in guidance.
-        showStatusSurface(surface) {
+        showStatusSurface(surface, spoken = !retryingByItself) {
             paintV2CompatibilityScreen(title, detail, retryLabel, autoRetry, outcome, heroWord, line, rearm = false)
         }
+        if (retryLabel != null) saidVerdict = notice.announced
         admissionCountdownView = countdown
         if (carriedDeadlineMs != null) resumeAdmissionAutoRetry(carriedDeadlineMs, title)
         else if (autoRetryDelayMs != null) armAdmissionAutoRetry(autoRetryDelayMs, title)
@@ -516,10 +555,16 @@ internal class DashboardStatusScreens(
 
     fun localizedHaUnavailableDetail(blocked: DashboardV2ProbeResult.Unavailable): String =
         activity.getString(
-            R.string.cannot_reach_ha_detail,
+            R.string.cannot_check_ha_detail,
             activity.localizedHaTransportFault(blocked.evidence.fault),
             blocked.detail,
         )
+
+    /** Retry behind a page that stays on screen, as a blocked screen for [outcome] would. */
+    fun retryQuietly(outcome: AdmissionOutcome, @StringRes title: Int) {
+        cancelAdmissionAutoRetry()
+        admissionRetryPolicy.nextDelayMs(admissionRetryClass(outcome))?.let { armAdmissionAutoRetry(it, activity.getString(title)) }
+    }
 
     /** Disarm the admission auto-retry and its countdown. Every function that replaces the activity's
      *  content view MUST call this first: the timer belongs to the blocked screen that armed it, and a
@@ -531,7 +576,7 @@ internal class DashboardStatusScreens(
         main.removeCallbacks(admissionCountdownTick)
     }
 
-    fun armAdmissionAutoRetry(delayMs: Long, title: String) {
+    private fun armAdmissionAutoRetry(delayMs: Long, title: String?) {
         main.postDelayed(admissionRetry, delayMs)
         applyAdmissionPaint(admissionCountdown.arm(delayMs))
         Log.i(TAG, "admission auto-retry armed in ${delayMs}ms ($title)")
@@ -562,7 +607,7 @@ internal class DashboardStatusScreens(
     }
 
     private fun onAdmissionCountdownTick() {
-        if (host.destroyed) return
+        if (page.destroyed) return
         applyAdmissionPaint(admissionCountdown.onTick())
     }
 

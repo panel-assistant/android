@@ -6,7 +6,6 @@ import io.panelassistant.android.platform.DaemonStreamResult
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -18,11 +17,16 @@ import java.io.File
 class HelperInstallTransactionTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    private fun helperUnreachable(component: String = "apk") = InstallOutcome.Retryable(
+        "install failed: daemon unreachable",
+        InstallPresentation("install-helper-unreachable", mapOf("component" to component)),
+    )
+
     @Test fun selfUpdateNeverSubmitsADowngradeAndReleasesItsSource() {
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Unsupported)
         val source = apk("self.apk", byteArrayOf(1))
 
-        val result = HelperInstallTransaction(daemon).install(source, temporary.newFolder(), replacingSelf = true)
+        val result = HelperInstallTransaction(daemon).install(source, replacingSelf = true)
 
         assertTrue(result is InstallOutcome.Retryable)
         assertEquals(listOf("INSTALLSTREAMUPGRADE2 1", "INSTALLSTREAMUPGRADE 1"), daemon.streamCalls.map { it.first })
@@ -33,7 +37,7 @@ class HelperInstallTransactionTest {
     @Test fun strictUpgradeUsesOnlyTheUpgradeStreamVerb() {
         val source = apk("upgrade.apk", byteArrayOf(1, 2, 3))
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Reply("OK"))
-        assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(daemon).install(source, temporary.newFolder(), strictUpgrade = true))
+        assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(daemon).install(source, strictUpgrade = true))
         assertEquals("INSTALLSTREAMUPGRADE2 3", daemon.streamCalls.single().first)
         assertTrue(daemon.calls.isEmpty())
     }
@@ -41,7 +45,7 @@ class HelperInstallTransactionTest {
     @Test fun strictUpgradeNeverFallsBackToDowngradeCapableLegacyHelper() {
         val source = apk("old-helper.apk", byteArrayOf(1, 2, 3))
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Unsupported)
-        assertTrue(HelperInstallTransaction(daemon).install(source, temporary.newFolder(), strictUpgrade = true) is InstallOutcome.Retryable)
+        assertTrue(HelperInstallTransaction(daemon).install(source, strictUpgrade = true) is InstallOutcome.Retryable)
         assertEquals(listOf("INSTALLSTREAMUPGRADE2 3", "INSTALLSTREAMUPGRADE 3"), daemon.streamCalls.map { it.first })
         assertTrue(daemon.calls.isEmpty())
         assertFalse(source.exists())
@@ -57,7 +61,7 @@ class HelperInstallTransactionTest {
                     "install-durable-rejection", mapOf("component" to "webview", "install_reason" to "signature_mismatch"),
                 ),
             ),
-            DaemonStreamResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
+            DaemonStreamResult.NotSubmitted to helperUnreachable("webview"),
             DaemonStreamResult.Indeterminate to InstallOutcome.Retryable(
                 "install outcome unknown: caller retains source",
                 InstallPresentation(
@@ -70,11 +74,10 @@ class HelperInstallTransactionTest {
             ),
         ).forEachIndexed { index, (reply, expected) ->
             val source = apk("retained-upgrade-$index.apk", bytes)
-            val staging = temporary.newFolder("retained-upgrade-$index")
             val daemon = LongDaemon(DaemonLongResult.Reply("OK"), reply)
 
             val outcome = HelperInstallTransaction(daemon).install(
-                source, staging, strictUpgrade = true, retainSource = true,
+                source, strictUpgrade = true, retainSource = true,
             )
 
             assertEquals(expected, outcome)
@@ -86,7 +89,6 @@ class HelperInstallTransactionTest {
             }
             assertEquals(commands, daemon.streamCalls.map { it.first })
             assertTrue(daemon.calls.isEmpty())
-            assertTrue(staging.listFiles().orEmpty().isEmpty())
         }
     }
 
@@ -124,10 +126,9 @@ class HelperInstallTransactionTest {
 
     @Test fun invalidLocalInputIsRejectedBeforeEitherDaemonProtocol() {
         val empty = apk("empty.apk", byteArrayOf())
-        val directory = temporary.newFolder("invalid-staging")
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"), streamResult = DaemonStreamResult.Reply("OK"))
 
-        assertEquals(InstallOutcome.Retryable("install failed: invalid APK input"), HelperInstallTransaction(daemon).install(empty, directory))
+        assertEquals(InstallOutcome.Retryable("install failed: invalid APK input"), HelperInstallTransaction(daemon).install(empty))
         assertFalse(empty.exists())
         assertTrue(daemon.streamCalls.isEmpty())
         assertTrue(daemon.calls.isEmpty())
@@ -135,15 +136,13 @@ class HelperInstallTransactionTest {
 
     @Test fun revokedAdmissionBeforeStreamDeletesInputWithoutSubmitting() {
         val source = apk("not-admitted.apk", byteArrayOf(1, 2))
-        val directory = temporary.newFolder("not-admitted-staging")
         val daemon = LongDaemon(DaemonLongResult.Reply("OK"))
         val refusal = InstallOutcome.Retryable("Panel Assistant must be online with update policy")
 
-        assertEquals(refusal, HelperInstallTransaction(daemon).install(source, directory) { refusal })
+        assertEquals(refusal, HelperInstallTransaction(daemon).install(source) { refusal })
         assertFalse(source.exists())
         assertTrue(daemon.streamCalls.isEmpty())
         assertTrue(daemon.calls.isEmpty())
-        assertTrue(directory.listFiles().orEmpty().isEmpty())
     }
 
     @Test fun revokedAdmissionDuringUnsupportedNegotiationRefusesFreshInstall() {
@@ -153,40 +152,30 @@ class HelperInstallTransactionTest {
         ).forEachIndexed { index, refusal ->
             var admitted = true
             val source = apk("negotiation-$index.apk", byteArrayOf(1, 2))
-            val directory = temporary.newFolder("negotiation-staging-$index")
             val daemon = LongDaemon(DaemonLongResult.Reply("OK"), onStream = { _, _, _ -> admitted = false })
 
-            assertEquals(refusal, HelperInstallTransaction(daemon).install(source, directory) {
+            assertEquals(refusal, HelperInstallTransaction(daemon).install(source) {
                 if (admitted) null else refusal
             })
             assertEquals(1, daemon.streamCalls.size)
             assertTrue(daemon.calls.isEmpty())
             assertFalse(source.exists())
-            assertTrue(directory.listFiles().orEmpty().isEmpty())
         }
     }
 
-    @Test fun revokedAdmissionDuringStagingDeletesOnlyTheClaimedInput() {
-        var admitted = true
-        val directory = temporary.newFolder("revoked-staging")
-        val unrelated = File(directory, "owner.apk").apply { writeBytes(byteArrayOf(9, 8)) }
-        val source = object : File(temporary.root, "revoke-on-claim.apk") {
-            override fun renameTo(destination: File): Boolean = super.renameTo(destination).also {
-                admitted = false
-            }
-        }.apply { writeBytes(byteArrayOf(1, 2)) }
-        val daemon = LongDaemon(DaemonLongResult.Reply("OK"))
-        val refusal = InstallOutcome.Retryable("Panel Assistant must be online with update policy")
-        val staging = HelperInstallStaging()
+    @Test fun unsupportedStreamInstallIsRefusedRetryablyWithoutPathnameFallback() {
+        val source = apk("unsupported-stream.apk", byteArrayOf(1, 2))
+        val daemon = LongDaemon(DaemonLongResult.Reply("OK"), streamResult = DaemonStreamResult.Unsupported)
 
-        assertEquals(refusal, HelperInstallTransaction(daemon, staging = staging).install(source, directory) {
-            if (admitted) null else refusal
-        })
+        val outcome = HelperInstallTransaction(daemon).install(source)
+
+        assertEquals(
+            InstallOutcome.Retryable("install refused: helper does not support streamed installation"),
+            outcome,
+        )
         assertEquals(listOf("INSTALLSTREAM2 2", "INSTALLSTREAM 2"), daemon.streamCalls.map { it.first })
         assertTrue(daemon.calls.isEmpty())
         assertFalse(source.exists())
-        assertEquals(listOf(unrelated), directory.listFiles().orEmpty().toList())
-        assertArrayEquals(byteArrayOf(9, 8), unrelated.readBytes())
     }
 
     @Test fun acceptedOrAmbiguousStreamIsNotReadmittedAfterRevocation() {
@@ -196,25 +185,22 @@ class HelperInstallTransactionTest {
         ).forEachIndexed { index, (streamResult, expected) ->
             var admitted = true
             val source = apk("accepted-$index.apk", byteArrayOf(1, 2))
-            val directory = temporary.newFolder("accepted-staging-$index")
             val daemon = LongDaemon(DaemonLongResult.Reply("OK"), streamResult, onStream = { _, _, _ ->
                 admitted = false
             })
 
-            assertEquals(expected, HelperInstallTransaction(daemon).install(source, directory) {
+            assertEquals(expected, HelperInstallTransaction(daemon).install(source) {
                 if (admitted) null else InstallOutcome.Retryable("PA disconnected")
             })
             assertFalse(admitted)
             assertFalse(source.exists())
             assertEquals(1, daemon.streamCalls.size)
             assertTrue(daemon.calls.isEmpty())
-            assertTrue(directory.listFiles().orEmpty().isEmpty())
         }
     }
 
     @Test fun streamSuccessUsesOriginalInputAndNeverCreatesLegacyStaging() {
         val source = apk("stream.apk", byteArrayOf(0x50, 0x4b, 3, 4))
-        val directory = temporary.newFolder("stream-staging")
         val daemon = LongDaemon(
             result = DaemonLongResult.Reply("ERR"),
             streamResult = DaemonStreamResult.Reply("OK"),
@@ -226,9 +212,8 @@ class HelperInstallTransactionTest {
             },
         )
 
-        assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(daemon).install(source, directory))
+        assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(daemon).install(source))
         assertFalse(source.exists())
-        assertTrue(directory.listFiles().orEmpty().isEmpty())
         assertTrue(daemon.calls.isEmpty())
     }
 
@@ -236,15 +221,13 @@ class HelperInstallTransactionTest {
         listOf<Pair<DaemonStreamResult, InstallOutcome>>(
             DaemonStreamResult.Reply("BUSY") to reportedFailure("daemon busy", "daemon_busy"),
             DaemonStreamResult.Reply("STREAMERR") to reportedFailure("daemon stream staging failed", "staging_failed"),
-            DaemonStreamResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
+            DaemonStreamResult.NotSubmitted to helperUnreachable(),
         ).forEachIndexed { index, (streamResult, expected) ->
             val source = apk("stream-failed-$index.apk", byteArrayOf(index.toByte(), 7))
-            val directory = temporary.newFolder("stream-failed-staging-$index")
             val daemon = LongDaemon(DaemonLongResult.Reply("OK"), streamResult = streamResult)
 
-            assertEquals(expected, HelperInstallTransaction(daemon).install(source, directory))
+            assertEquals(expected, HelperInstallTransaction(daemon).install(source))
             assertFalse(source.exists())
-            assertTrue(directory.listFiles().orEmpty().isEmpty())
             assertTrue(daemon.calls.isEmpty())
         }
     }
@@ -267,10 +250,9 @@ class HelperInstallTransactionTest {
         )
         cases.forEachIndexed { index, (reply, expected) ->
             val source = apk("terminal-$index.apk", byteArrayOf(1, 2, 3))
-            val directory = temporary.newFolder("terminal-staging-$index")
             val daemon = LongDaemon(DaemonLongResult.Reply("OK"), DaemonStreamResult.Reply(reply))
 
-            assertEquals(reply, expected, HelperInstallTransaction(daemon).install(source, directory))
+            assertEquals(reply, expected, HelperInstallTransaction(daemon).install(source))
             assertFalse(source.exists())
             assertEquals(1, daemon.streamCalls.size)
             assertTrue(daemon.calls.isEmpty())
@@ -291,7 +273,7 @@ class HelperInstallTransactionTest {
                         else DaemonStreamResult.Unsupported
                 })
                 val result = HelperInstallTransaction(daemon).install(
-                    source, temporary.root, strictUpgrade = "UPGRADE" in verb, component = "apk",
+                    source, strictUpgrade = "UPGRADE" in verb, component = "apk",
                 )
                 assertEquals("$verb: $reply", expected, result)
                 assertFalse(source.exists())
@@ -303,7 +285,6 @@ class HelperInstallTransactionTest {
 
     @Test fun legacyTerminalErrRetainsUncertaintyWithoutPathnameFallback() {
         val bytes = byteArrayOf(0x50, 0x4b, 3, 4)
-        val staging = temporary.newFolder("legacy-retry-staging")
         val sent = mutableListOf<ByteArray>()
         val responses = ArrayDeque(listOf("READY\nERR\n", "READY\nOK\n"))
         val daemon = object : Daemon by LongDaemon(DaemonLongResult.NotSubmitted) {
@@ -327,13 +308,12 @@ class HelperInstallTransactionTest {
         }
         val transaction = HelperInstallTransaction(daemon)
         val first = apk("legacy-first.apk", bytes)
-        val failure = transaction.install(first, staging)
+        val failure = transaction.install(first)
         assertEquals(reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true), failure)
         assertFalse(first.exists())
         val second = apk("legacy-second.apk", bytes)
-        assertEquals(InstallOutcome.Succeeded, transaction.install(second, staging))
+        assertEquals(InstallOutcome.Succeeded, transaction.install(second))
         assertFalse(second.exists())
-        assertTrue(staging.listFiles().orEmpty().isEmpty())
         assertEquals(4, sent.size)
         for (offset in listOf(0, 2)) {
             assertArrayEquals("INSTALLSTREAM2 4\n".toByteArray(), sent[offset])
@@ -364,7 +344,6 @@ class HelperInstallTransactionTest {
 
     @Test fun indeterminateStreamReleasesSourceBecauseSocketClosureEndsConsumption() {
         val source = apk("stream-indeterminate.apk", byteArrayOf(1, 2, 3))
-        val directory = temporary.newFolder("stream-indeterminate-staging")
         val daemon = LongDaemon(
             result = DaemonLongResult.Reply("OK"),
             streamResult = DaemonStreamResult.Indeterminate,
@@ -372,108 +351,45 @@ class HelperInstallTransactionTest {
 
         assertEquals(
             unknownFailure("install outcome unknown: streamed input released"),
-            HelperInstallTransaction(daemon).install(source, directory),
+            HelperInstallTransaction(daemon).install(source),
         )
         assertFalse(source.exists())
-        assertTrue(directory.listFiles().orEmpty().isEmpty())
         assertTrue(daemon.calls.isEmpty())
     }
 
-    @Test fun terminalSuccessKeepsClaimedInputUntilReplyThenDeletesIt() {
-        val source = apk("source.apk", byteArrayOf(1, 2, 3))
-        val staging = temporary.newFolder("staging")
-        val daemon = LongDaemon(DaemonLongResult.Reply("OK")) { cmd, timeout ->
-            val owned = File(cmd.substringAfter("INSTALL "))
-            assertFalse(source.exists())
-            assertEquals(staging.canonicalFile, owned.parentFile?.canonicalFile)
-            assertArrayEquals(byteArrayOf(1, 2, 3), owned.readBytes())
-            assertEquals(180_000L, timeout)
-        }
-
-        assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(daemon).install(source, staging))
-        assertTrue(staging.listFiles().orEmpty().isEmpty())
-    }
-
-    @Test fun terminalFailureAndDefiniteNonSubmissionReleaseStaging() {
-        listOf<Pair<DaemonLongResult, InstallOutcome>>(
-            DaemonLongResult.Reply("ERR") to reportedFailure("the root helper did not report why", "unknown_reply", mayHaveCommitted = true),
-            DaemonLongResult.NotSubmitted to InstallOutcome.Retryable("install failed: daemon unreachable"),
-        ).forEachIndexed { index, (daemonResult, expected) ->
-            val source = apk("failed-$index.apk", byteArrayOf(index.toByte(), 7))
-            val staging = temporary.newFolder("failed-staging-$index")
-            val daemon = LongDaemon(daemonResult)
-
-            assertEquals(expected, HelperInstallTransaction(daemon).install(source, staging))
-            assertFalse(source.exists())
-            assertTrue(staging.listFiles().orEmpty().isEmpty())
-        }
-    }
-
-    @Test fun indeterminateSubmissionRetainsUniqueImmutableInput() {
-        val staging = temporary.newFolder("retained-staging")
-        val firstSource = apk("first.apk", byteArrayOf(1, 1, 1))
-        val daemon = LongDaemon(DaemonLongResult.Indeterminate)
-        val transaction = HelperInstallTransaction(daemon)
-
-        assertEquals(
-            unknownFailure("install outcome unknown: helper staging retained for safety"),
-            transaction.install(firstSource, staging),
-        )
-        val retained = staging.listFiles().orEmpty().single()
-        val retainedBytes = retained.readBytes()
-
-        daemon.result = DaemonLongResult.NotSubmitted
-        val secondSource = apk("second.apk", byteArrayOf(2, 2, 2))
-        assertEquals(InstallOutcome.Retryable("install failed: daemon unreachable"), transaction.install(secondSource, staging))
-        val secondPath = daemon.calls.last().first.substringAfter("INSTALL ")
-
-        assertNotEquals(retained.absolutePath, secondPath)
-        assertTrue(retained.exists())
-        assertArrayEquals(retainedBytes, retained.readBytes())
-        assertEquals(listOf(retained), staging.listFiles().orEmpty().toList())
-    }
-
-    @Test fun customTimeoutIsPassedToLongCall() {
+    @Test fun customTimeoutIsPassedToStreamCall() {
         val source = apk("timeout.apk", byteArrayOf(9))
-        val staging = temporary.newFolder("timeout-staging")
-        val daemon = LongDaemon(DaemonLongResult.NotSubmitted)
+        val daemon = LongDaemon(DaemonLongResult.NotSubmitted, streamResult = DaemonStreamResult.Reply("OK"))
 
-        HelperInstallTransaction(daemon, timeoutMs = 42_000L).install(source, staging)
+        assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(daemon, timeoutMs = 42_000L).install(source))
 
-        assertEquals(42_000L, daemon.calls.single().second)
-    }
-
-    @Test fun stagingFailureDeletesUnclaimedInputWithoutSubmitting() {
-        val source = apk("unstageable.apk", byteArrayOf(4, 5))
-        val notDirectory = temporary.newFile("not-a-directory")
-        val daemon = LongDaemon(DaemonLongResult.Reply("OK"))
-
-        assertEquals(
-            InstallOutcome.Retryable("install failed: could not claim helper staging"),
-            HelperInstallTransaction(daemon).install(source, notDirectory),
-        )
-        assertFalse(source.exists())
-        assertTrue(daemon.calls.isEmpty())
+        assertEquals(42_000L, daemon.streamCalls.single().third)
     }
 
     @Test fun reconciliationCannotSelectAnInputOwnedByThisProcess() {
         val source = apk("active.apk", byteArrayOf(1, 2, 3))
         val directory = temporary.newFolder("active-staging")
         val staging = HelperInstallStaging()
-        lateinit var daemon: LongDaemon
-        daemon = LongDaemon(DaemonLongResult.Reply("OK"), onCall = { _, _ ->
+        val daemon = LongDaemon(DaemonLongResult.Reply("OK"))
+        val owned = requireNotNull(staging.claim(source, directory))
+        try {
             val result = HelperInstallReconciler(daemon, staging).reconcile(directory)
             assertTrue(result.complete)
             assertTrue(daemon.shortCalls.isEmpty())
-        })
-
-        assertEquals(InstallOutcome.Succeeded, HelperInstallTransaction(daemon, staging = staging).install(source, directory))
+            assertTrue(owned.exists())
+        } finally {
+            staging.release(owned, delete = true)
+        }
     }
 
-    @Test fun indeterminateInputIsRemovedOnlyAfterHelperAuthorisesLockedCleanup() {
+    @Test fun retainedStagingInputIsRemovedOnlyAfterHelperAuthorisesLockedCleanup() {
         val source = apk("indeterminate.apk", byteArrayOf(4, 5, 6))
         val directory = temporary.newFolder("reconcile-staging")
         val staging = HelperInstallStaging()
+        val retained = requireNotNull(staging.claim(source, directory))
+        staging.release(retained, delete = false)
+        assertEquals(1, directory.listFiles().orEmpty().size)
+
         val daemon = LongDaemon(
             result = DaemonLongResult.Indeterminate,
             onSend = { cmd ->
@@ -482,13 +398,6 @@ class HelperInstallTransactionTest {
                 "OK"
             },
         )
-
-        assertEquals(
-            unknownFailure("install outcome unknown: helper staging retained for safety"),
-            HelperInstallTransaction(daemon, staging = staging).install(source, directory),
-        )
-        assertEquals(1, directory.listFiles().orEmpty().size)
-
         val result = HelperInstallReconciler(daemon, staging).reconcile(directory)
 
         assertEquals(1, result.removed)
@@ -502,8 +411,9 @@ class HelperInstallTransactionTest {
             val source = apk("retained-$index.apk", byteArrayOf(index.toByte(), 9))
             val directory = temporary.newFolder("retained-reconcile-$index")
             val staging = HelperInstallStaging()
+            val retained = requireNotNull(staging.claim(source, directory))
+            staging.release(retained, delete = false)
             val daemon = LongDaemon(DaemonLongResult.Indeterminate, onSend = { reply })
-            HelperInstallTransaction(daemon, staging = staging).install(source, directory)
 
             val result = HelperInstallReconciler(daemon, staging).reconcile(directory)
 

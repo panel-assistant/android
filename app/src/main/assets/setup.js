@@ -54,6 +54,9 @@
     return /^[?#]/.test(relative) || relative === "" ? "./" + relative : relative;
   }
 
+  // The step is a live region, and rewriting it with the same words can announce them again.
+  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+
   function el(tag, attrs, kids) {
     var n = document.createElement(tag);
     Object.keys(attrs || {}).forEach(function (k) {
@@ -86,15 +89,39 @@
     });
   }
 
+  function unreachableText() {
+    return i18nText("setup.error.panel_unreachable", "Couldn’t reach the panel — check the connection and try again.");
+  }
+
+  function managedText() {
+    return i18nText("setup.error.managed", "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen.");
+  }
+
+  /* What a step that was not applied says, from the panel's own code where it sent one. */
+  function refusalText(name, fields, r) {
+    // The sidebar answers a lost connection with a bare "failed"; a refusal by the panel carries its status.
+    if (r.outcome === "failed" && !r.status) return unreachableText();
+    var body = r.result && typeof r.result === "object" ? r.result : {};
+    if (body.error === "rest_api_off" || body.error === "ha-binding-owner-required") return managedText();
+    if (body.status === "operation-busy") return i18nText("setup.error.busy", "The panel is busy with another job, so it could not finish saving this step. Wait for that job to finish, then try again.");
+    if (body.status === "configuration-stale") return i18nText("setup.error.changed", "The panel’s settings changed while this step was being saved. Try again.");
+    var detail = (typeof r.result === "string" ? r.result.trim() : body.message || body.error) ||
+      (r.status ? "HTTP " + r.status : r.code || r.outcome);
+    if (r.status >= 500) return i18nText("setup.error.not_finished", "The panel could not finish this step. Try again; if it fails again, reload this page to see which step still needs doing. Details: {detail}", { detail: detail });
+    if (r.status === 400 && name === "settings" && fields.dashboard_entity_learning === undefined) {
+      return i18nText("setup.error.invalid_value", "The panel can’t use this entry, so it was not saved. Correct it and try again. Details: {detail}", { detail: detail });
+    }
+    return i18nText("setup.error.http_refused", "The panel did not accept this step. Reload this page and try again. Details: {status}", { status: detail });
+  }
+
   function postForm(name, fields) {
     return postFormAttempt(name, fields, 2);
   }
 
   function postFormAttempt(name, fields, retriesLeft) {
     return transport.request(name, fields).then(function (r) {
-      var body = r.result && typeof r.result === "object" ? r.result : {};
-      if (r.outcome !== "applied") throw { message: body.error || body.message || i18nText("setup.error.http_refused", "The panel refused this (HTTP {status}).", { status: r.status || r.code || r.outcome }) };
-      return body;
+      if (r.outcome !== "applied") throw { message: refusalText(name, fields, r) };
+      return r.result && typeof r.result === "object" ? r.result : {};
     }, function (networkError) {
       // A network-level failure rejects the fetch itself with a TypeError whose text is browser-specific
       // (Safari and Chrome word it differently) — never show that raw. It means the request never
@@ -106,7 +133,7 @@
         return new Promise(function (resolve) { setTimeout(resolve, delay); })
           .then(function () { return postFormAttempt(name, fields, retriesLeft - 1); });
       }
-      throw { message: i18nText("setup.error.panel_unreachable", "Couldn’t reach the panel — check the connection and try again.") };
+      throw { message: unreachableText() };
     });
   }
 
@@ -126,10 +153,11 @@
     entity_filter: 4, render_proof: 4,
   };
 
+  var dotsDrawn = null;
   function renderDots() {
     // Repair mode: a numbered journey implies starting over, which is exactly the wrong message on a
     // panel that already worked. One thing broke; the step card names it. No strip.
-    if (journey.repair) { dotsHost.textContent = ""; dotsHost.hidden = true; return; }
+    if (journey.repair) { dotsHost.textContent = ""; dotsHost.hidden = true; dotsDrawn = null; return; }
     dotsHost.hidden = false;
     // Dot 1 covers the renderer choice AND the HA server address; dot 3 is which HA dashboard shows.
     var labels = [
@@ -141,6 +169,10 @@
     var anyInFlight = (journey.steps || []).some(function (s) {
       return s.status === "in_flight" && DOT_OF_STAGE[s.stage] === currentIdx;
     });
+    // Polled every two seconds: only a changed strip is drawn, so a link in it keeps its focus.
+    var drawn = [currentIdx, anyInFlight, step("ha_credentials").status, step("home_dashboard").status, step("entity_filter").status].join();
+    if (drawn === dotsDrawn) return;
+    dotsDrawn = drawn;
     dotsHost.textContent = "";
     labels.forEach(function (label, i) {
       if (i === 2 && step("ha_credentials").status === "skipped") return; // foreign renderer signs itself in
@@ -157,7 +189,7 @@
       if (done && HASH_OF_DOT[i]) {
         dotsHost.appendChild(el("li", { class: cls }, [el("a", { href: "#" + HASH_OF_DOT[i], text: label, onclick: hashLink })]));
       } else {
-        dotsHost.appendChild(el("li", { class: cls, text: label }));
+        dotsHost.appendChild(el("li", i === currentIdx ? { class: cls, text: label, "aria-current": "step" } : { class: cls, text: label }));
       }
     });
   }
@@ -172,9 +204,9 @@
   /* Back-navigation: a hash naming a COMPLETED step forces that card; anything else — future steps,
    * unknown names, repair mode — is ignored in favour of the journey's real next. */
   var HASH_OF_DOT = { 0: "name", 1: "server", 2: "signin", 3: "dash", 4: "optimize" };
-  var KEY_OF_HASH = { name: "identity", server: "renderer", signin: "signin",
+  var KEY_OF_HASH = { name: "identity", server: "ha_url", signin: "signin",
     dash: "home_dashboard", optimize: "entity_filter" };
-  var DOT_OF_KEY = { identity: 0, renderer: 1, signin: 2, home_dashboard: 3, entity_filter: 4 };
+  var DOT_OF_KEY = { identity: 0, ha_url: 1, signin: 2, home_dashboard: 3, entity_filter: 4 };
   var lastRealNext; // clears a revisit automatically once a re-save moves the real journey
 
   function forcedRevisitKey() {
@@ -187,6 +219,15 @@
 
   function clearRevisit() {
     try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
+  }
+
+  /* Continue the known journey just like the revisit link, even when its next step is unchanged or the
+   * follow-up read fails. Ordinary polls still preserve the card. */
+  function finishRevisit(key) {
+    if (forcedRevisitKey() !== key) return;
+    clearRevisit();
+    renderedKey = "";
+    render();
   }
 
   /* ---------- shared step scaffolding ---------- */
@@ -206,7 +247,6 @@
           }
         }
         typed[key] = e.target.value;
-        if (attrs && attrs.oninputExtra) attrs.oninputExtra(e);
       },
     }, attrs && attrs.input || {}));
     if (typed[key] !== undefined) input.value = typed[key];
@@ -243,11 +283,12 @@
   function show(kids, key) {
     renderedKey = key;
     stepHost.textContent = "";
+    // A healthy panel passes through "proof" after every restart, so that card carries no such notice.
     // The single most important anti-factory-reset signal: a returning user seeing a step card must be
     // told their settings survived BEFORE they see an empty-looking password field and conclude a wipe.
-    if (journey && journey.repair && key !== "done") {
+    if (journey && journey.repair && key !== "done" && key !== "proof") {
       stepHost.appendChild(window.HaNotice.row("note",
-        i18nText("setup.repair.title", "This panel has stopped working fully."),
+        i18nText("setup.repair.title", "This panel has a setup step to finish."),
         i18nText("setup.repair.explanation", "Its settings are still here — nothing has been reset. One thing needs attention below.")));
     }
     if (journey.webview) {
@@ -259,8 +300,8 @@
         { found: String(wv.found), needed: String(wv.needed) }));
       if (wv.play) lines.push(i18nText("setup.webview.play", "This panel updates its engine through Google Play: on the panel, open the Play Store and update Android System WebView."));
       // The note promises the page moves on to the Home Assistant address, true only up to that step.
-      if (key === "identity" || key === "renderer" || key === "ha_url") {
-        lines.push(i18nText("setup.webview.after_update", "After the update the panel restarts its app. Keep this page open: it carries on to the Home Assistant address by itself."));
+      if (key === "identity" || key === "ha_url") {
+        lines.push(i18nText("setup.webview.after_update", "After the update the panel restarts its app. Keep this page open and carry on here."));
       }
       var updateLink = wv.steps ? el("a", { href: wv.steps, target: "_blank", rel: "noopener",
         text: wv.model ? i18nText("setup.webview.update_steps", "Update steps for {model}", { model: wv.model }) : i18nText("setup.webview.update_steps_any", "WebView update steps") }) : null;
@@ -276,20 +317,6 @@
 
   function identityCard() {
     var id = typed.panel_id !== undefined ? typed.panel_id : (journey.panel && journey.panel.id || "");
-    var preview = el("div", { class: "wiz-preview", "aria-hidden": "true" });
-    function paint(v) {
-      var s = slug(v) || "panel";
-      preview.textContent = "";
-      preview.appendChild(document.createTextNode(i18nText("setup.identity.preview_intro",
-        "Example entity IDs using this panel ID:")));
-      ["sensor." + s + "_temperature", "light." + s + "_screen", "button." + s + "_restart"]
-        .forEach(function (entityId) {
-          preview.appendChild(el("br"));
-          preview.appendChild(document.createTextNode("\u00a0\u00a0"));
-          preview.appendChild(el("b", { text: entityId }));
-        });
-    }
-    paint(id);
     var body = card(i18nText("setup.identity.title", "Name this panel"),
       i18nText("setup.identity.lead", "Choose a name for this panel. Use Save and continue before leaving this page. Unsaved changes may be lost."), [
       el("fieldset", { id: "wiz-fs", style: "border:0;padding:0;margin:0" }, [
@@ -300,11 +327,9 @@
             // rather than silently rewritten on save: what the field shows is what gets stored.
             value: id,
             sanitize: function (v) { return String(v).toLowerCase().replace(/[^a-z0-9_]/g, "_"); },
-            oninputExtra: function (e) { paint(e.target.value); },
           }),
-        preview,
         el("p", { class: "wiz-consequence", text: i18nText("setup.identity.panel_id.consequence", "You can change the panel ID later. Check the actual entity IDs in Home Assistant before using them in automations, dashboards or scripts.") }),
-        field("friendly_name", i18nText("setup.identity.friendly_name.label", "Friendly name"), i18nText("setup.identity.friendly_name.help", "Just the label in Home Assistant. Safe to change any time."),
+        field("friendly_name", i18nText("setup.identity.friendly_name.label", "Friendly name"), i18nText("setup.identity.friendly_name.help", "The name Home Assistant shows, and uses when it creates this panel’s entity IDs."),
           { value: typed.friendly_name !== undefined ? typed.friendly_name : (journey.panel && journey.panel.name || "") }),
         primary(i18nText("setup.action.save_continue", "Save and continue"), saveIdentity),
       ]),
@@ -316,14 +341,14 @@
   function saveIdentity() {
     var fields = {};
     var id = typed.panel_id !== undefined ? typed.panel_id : (journey.panel && journey.panel.id || "");
-    if (slug(id) === "") { stepErr(i18nText("setup.identity.error.name_required", "The panel needs a name — letters and digits.")); return; }
+    if (slug(id) === "") { stepErr(i18nText("setup.identity.error.name_required", "Enter a Panel ID with at least one letter or digit.")); return; }
     if (typed.panel_id !== undefined) fields.panel_id = typed.panel_id;
     if (typed.friendly_name !== undefined) fields.friendly_name = typed.friendly_name;
     var startKey = renderedKey;
     lockStep(true);
     (Object.keys(fields).length ? postForm("settings", fields) : Promise.resolve({}))
       .then(function () { return postForm("setup.identity", {}); })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("identity"); refresh(); })
       // A save can resolve after the poll has already advanced the step (server committed, response lost);
       // don't paint this step's stale error onto the next one.
       .catch(function (e) { lockStep(false); if (renderedKey === startKey) stepErr(e.message); });
@@ -337,35 +362,12 @@
       return window.HaNotice.row("note", "", i18nText("setup.discovery.found", "Found on your network: {value}. Change it if that’s not right.", { value: discovery[forField] }));
     }
     if (d.outcome === "unavailable") {
-      var reasons = {
-        mdns_not_running: ["setup.discovery.unavailable.mdns_not_running", "We couldn’t find this automatically — this panel’s network discovery service is not running. That’s normal on some networks — type it below; it works exactly the same."],
-        no_multicast_lock: ["setup.discovery.unavailable.no_multicast_lock", "We couldn’t find this automatically — this panel cannot receive network discovery traffic. That’s normal on some networks — type it below; it works exactly the same."],
-        no_responses_at_all: ["setup.discovery.unavailable.no_responses_at_all", "We couldn’t find this automatically — nothing answered this panel’s discovery request, so Home Assistant may be on another network segment or discovery traffic may be blocked. That’s normal on some networks — type it below; it works exactly the same."],
-        error: ["setup.discovery.unavailable.error", "We couldn’t find this automatically — this panel’s network discovery attempt failed. That’s normal on some networks — type it below; it works exactly the same."]
-      };
-      var reasonCopy = reasons[d.reason];
-      return window.HaNotice.row("note", "", reasonCopy
-        ? i18nText(reasonCopy[0], reasonCopy[1])
-        : i18nText("setup.discovery.unavailable.generic", "We couldn’t find this automatically. That’s normal on some networks — type it below; it works exactly the same."));
+      return window.HaNotice.row("note", "", i18nText("setup.discovery.unavailable.generic", "This panel couldn’t search your network for Home Assistant just now. Type its address below; setup works the same either way."));
     }
     return null;
   }
 
-  /* ---------- step 3: renderer (only when genuinely blocked — Auto resolves this for almost everyone) */
-
-  function rendererCard() {
-    var r = step("renderer");
-    show([card(i18nText("setup.renderer.title", "Choose what shows on this screen"), null, [
-      failBanner(i18nText("setup.renderer.failure.title", "The selected dashboard app isn’t available."), [
-        r.detail ? i18nText("setup.renderer.failure.package_missing", "“{package}” is set as the dashboard app but isn’t installed on this panel.", { package: r.detail }) :
-          i18nText("setup.renderer.failure.unresolved", "No dashboard app could be resolved for this panel."),
-        i18nText("setup.renderer.failure.explanation", "Pick Panel Assistant’s built-in renderer (or another installed app) in the Dashboard card of All settings, then return here."),
-      ]),
-      el("p", {}, [el("a", { class: "pbtn", href: internalHref("configure#cfg-dashboard_package"), text: i18nText("setup.renderer.action.open_dashboard_setting", "Open the Dashboard setting") })]),
-    ])], "renderer");
-  }
-
-  /* ---------- step 3½: Home Assistant URL ---------- */
+  /* ---------- step 3: Home Assistant URL ---------- */
 
   /* Why the handed-over address the panel already tried outranks the mDNS suggestion here: reaching this
    * card at all means it did NOT answer, so the user is correcting a specific wrong address rather than
@@ -379,10 +381,9 @@
   function handoverReasonText(reason) {
     switch (reason) {
       case "unresolvable": return i18nText("setup.ha_url.handover.unresolvable", "This panel could not look up that address on its network.");
-      case "unreachable": return i18nText("setup.ha_url.handover.unreachable", "Nothing answered at that address from this panel’s network.");
       case "timeout": return i18nText("setup.ha_url.handover.timeout", "That address did not answer in time.");
-      case "tls": return i18nText("setup.ha_url.handover.tls", "That address uses HTTPS with a certificate this panel cannot verify.");
-      case "not_home_assistant": return i18nText("setup.ha_url.handover.not_home_assistant", "Something answered at that address, but it was not Home Assistant.");
+      case "tls": return i18nText("setup.ha_url.handover.tls", "This panel could not make a secure connection to that address.");
+      case "not_home_assistant": return i18nText("setup.ha_url.handover.not_home_assistant", "Something answered at that address, but not the way Home Assistant does.");
       default: return i18nText("setup.ha_url.handover.generic", "This panel could not reach Home Assistant at that address.");
     }
   }
@@ -396,9 +397,9 @@
         [
           i18nText("setup.ha_url.handover.attempted", "Home Assistant said it is at {url}.", { url: failed.url }),
           handoverReasonText(failed.reason),
-          i18nText("setup.ha_url.handover.explanation", "That is usually the address Home Assistant knows for itself rather than one this panel can reach. Enter the address you open Home Assistant at from this network."),
+          i18nText("setup.ha_url.handover.explanation", "Change it below to an address of Home Assistant that works on this panel's network. If that address is right but did not answer, check that no firewall blocks this panel."),
         ]));
-    } else {
+    } else if (!savedHaUrl()) {
       kids.push(discoveryNote("ha_url"));
     }
     kids.push(el("fieldset", { id: "wiz-fs", style: "border:0;padding:0;margin:0" }, [
@@ -415,24 +416,29 @@
   function haUrlSuggestion() {
     var failed = handoverFailure();
     if (failed) return failed.url;
-    return discovery && discovery.ha_url || "";
+    return savedHaUrl() || discovery && discovery.ha_url || "";
+  }
+
+  /* The address in use, which a return to this step shows rather than whatever discovery found. */
+  function savedHaUrl() {
+    var saved = step("ha_url");
+    return saved.status === "satisfied" ? saved.detail : "";
   }
 
   function saveHaUrl() {
-    var url = (typed.ha_url !== undefined ? typed.ha_url : haUrlSuggestion()).trim();
+    var url = document.getElementById("wiz-ha_url").value.trim();
     if (!/^https?:\/\//i.test(url)) { stepErr(i18nText("setup.ha_url.error.scheme", "The URL needs to start with http:// or https://.")); focusField("ha_url"); return; }
     var startKey = renderedKey;
     lockStep(true);
     setLive(i18nText("setup.state.saving", "Saving…"));
     postForm("settings", { ha_url: url })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("ha_url"); refresh(); })
       .catch(function (e) { lockStep(false); if (renderedKey === startKey) { setLive(""); stepErr(e.message); } });
   }
 
   /* ---------- step 4: sign in ---------- */
 
   function signinCard(inFlight) {
-    var haUrl = step("ha_url").detail;
     // Browser sign-in is recommended: in practice it shows the Home Assistant login and lets you sign in
     // as whichever account you want (confirmed in Safari), so it is both the easiest to type on and gives
     // you control over the panel's account. The "connects as you" case is softened to "may", because it
@@ -449,11 +455,16 @@
       el("p", { class: "muted", text: i18nText("setup.sign_in.browser.account_note", "If this browser is already signed in to Home Assistant, the panel may connect as you. To keep the panel on its own account, sign in as that account when the login appears.") }),
       el("button", { class: "wiz-primary", type: "button", text: i18nText("setup.sign_in.browser.action", "Sign in from this browser"), onclick: function (e) {
         e.target.disabled = true;
-        postForm("ha.oauth.start", {
-          ha_url: haUrl,
-          ui_locale: requestedLocale(),
-          return_surface: "setup",
-          preserve_explicit_english: new URLSearchParams(location.search).has("lang") && requestedLocale() === "en" ? "1" : "0",
+        // The card does not show the address, and this page can have missed a change to it, so ask for it now.
+        // postForm for its retry and its wording: a panel that restarts briefly answers a moment later.
+        postForm("setup", { presence: "active" }).then(function (j) {
+          journey = j;
+          return postForm("ha.oauth.start", {
+            ha_url: step("ha_url").detail,
+            ui_locale: requestedLocale(),
+            return_surface: "setup",
+            preserve_explicit_english: new URLSearchParams(location.search).has("lang") && requestedLocale() === "en" ? "1" : "0",
+          });
         })
           .then(function (body) { location.assign(body.authorization_url); })
           .catch(function (err) { e.target.disabled = false; stepErr(err.message); });
@@ -503,7 +514,7 @@
     if (l.scanned >= 0 && expected) {
       rows.splice(1, 0, el("progress", { max: "1", value: String(Math.min(0.99, Math.max(0, l.scanned / expected))), "aria-label": steps[0] }));
     }
-    return el("div", { class: "wiz-milestones" }, rows);
+    return el("div", { class: "wiz-milestones", "aria-live": "off" }, rows);
   }
 
   function proofCard() {
@@ -561,6 +572,9 @@
   }
 
   function homeDashboardCard() {
+    // Painting the list records its preselection as the answer, so each visit starts from the panel's own.
+    delete typed.home_dashboard;
+    hdCustom = false;
     var body = [
       el("p", { class: "wiz-lead", text: i18nText("setup.dashboard.lead", "The dashboard this panel keeps returning to — after a reload, after idle, on boot.") }),
       el("div", { id: "hd-host" }, [statusLine(i18nText("setup.dashboard.state.fetching", "Fetching your dashboards from Home Assistant…"))]),
@@ -573,6 +587,7 @@
   }
 
   function loadHomeDashboardCatalog() {
+    stepHost.querySelector("button.wiz-primary").disabled = true;   // until the list shows what it would save
     // Read-only list endpoints — allowed. Neither is the redacted config endpoint, and nothing from them
     // is ever posted back except the values the user explicitly selects.
     transport.request("config.home_dashboards")
@@ -588,44 +603,19 @@
   /* The panel's AREA, confirmed on the same page: HA increasingly builds dynamic dashboards from areas,
    * so a wall panel should sit in the right one. A pop-up list of HA's real areas, never free text —
    * nobody knows what to type — and no creation here: picking from what exists is the job, creating
-   * areas belongs in Home Assistant. Editing is offered only where it can act (an admin account, or a
-   * device with no area yet, whose request seeds first registration). The read endpoint has already
-   * reconciled adopted values; a deliberate local override can still differ from HA's assignment. */
+   * areas belongs in Home Assistant. Choosing one moves the panel's device there, or waits for the panel
+   * to be added when it has none yet. */
   function paintHomeDashboardArea() {
     var host = document.getElementById("hd-area");
     if (!host || renderedKey !== "home_dashboard") return;
     host.textContent = "";
     if (!hdArea || !hdArea.queried) return; // could not ask HA — the area is a bonus, never a blocker
-    var current = hdArea.device && hdArea.device.found ? (hdArea.device.area_name || "") : "";
-    // requested is the effective local value AFTER the endpoint's ownership/reconciliation rule.
-    var savedArea = hdArea.requested || current;
-    var chosenArea = typed.ha_area !== undefined ? typed.ha_area : savedArea;
-    function overrideNote(area) {
-      return area && current && area.toLowerCase() !== current.toLowerCase()
-        ? i18nText("configure.area.local_override_ha", "Local override only — Home Assistant has “{area}”", { area: current }) : "";
-    }
-    var localOverrideNote = overrideNote(chosenArea);
-    var editable = hdArea.admin || !current;
-    host.appendChild(el("b", { class: "hd-area-label", text: i18nText("setup.area.label", "Set the Home Assistant Area that your panel is in") }));
-    if (!editable) {
-      // A DISABLED select, not bare text: it must read as "a control you don't have permission for",
-      // not as missing UI (hardware-review note). Same control either way; only the permission differs.
-      var locked = el("select", {});
-      locked.appendChild(el("option", { value: savedArea, text: savedArea }));
-      locked.disabled = true;
-      host.appendChild(locked);
-      host.appendChild(el("small", { class: "hd-area-note", text: overrideNote(savedArea) || i18nText("setup.area.locked_note", "This panel is already registered in Home Assistant, so its area can only be changed there by a Home Assistant admin user — this panel will follow whatever is set.") }));
-      return;
-    }
-    var areaNote = el("small", { class: "hd-area-note", text: localOverrideNote });
-    areaNote.hidden = !localOverrideNote;
-    var sel = el("select", { id: "wiz-ha_area",
-      onchange: function (e) {
-        typed.ha_area = e.target.value;
-        areaNote.textContent = overrideNote(typed.ha_area);
-        areaNote.hidden = !areaNote.textContent;
-      } });
-    sel.appendChild(el("option", { value: "", text: current ? i18nText("setup.area.none", "No area") : i18nText("setup.area.none_yet", "No area yet — pick one") }));
+    var savedArea = hdArea.requested || "";
+    var chosenArea = hdArea.editable && typed.ha_area !== undefined ? typed.ha_area : savedArea;
+    host.appendChild(el("b", { class: "hd-area-label", id: "hd-area-label", text: i18nText("setup.area.label", "Set the Home Assistant Area that your panel is in") }));
+    var sel = el("select", { id: "wiz-ha_area", "aria-labelledby": "hd-area-label",
+      onchange: function (e) { typed.ha_area = e.target.value; } });
+    sel.appendChild(el("option", { value: "", text: savedArea ? i18nText("setup.area.none", "No area") : i18nText("setup.area.none_yet", "No area yet — pick one") }));
     // Preserve a saved or typed choice even if HA no longer lists that area.
     if (chosenArea && !(hdArea.areas || []).some(function (a) { return a && a.name === chosenArea; })) {
       sel.appendChild(el("option", { value: chosenArea, text: chosenArea, selected: "selected" }));
@@ -636,13 +626,11 @@
       if (a.name === chosenArea) o.selected = true;
       sel.appendChild(o);
     });
+    sel.disabled = !hdArea.editable;
     host.appendChild(sel);
-    host.appendChild(areaNote);
-    host.appendChild(el("small", { class: "hd-area-note", text: hdArea.admin
+    host.appendChild(el("small", { class: "hd-area-note", text: hdArea.editable
       ? i18nText("setup.area.admin_help", "Where this panel lives. Home Assistant uses areas to build dashboards automatically.")
-      // Non-admin with an unregistered/area-less device: the choice is recorded and applied by the
-      // first registration (suggested_area) or by the reconcile pass when an admin next signs in.
-      : i18nText("setup.area.non_admin_help", "Where this panel lives. Your choice is saved and applies when the panel registers, or when a Home Assistant admin next signs in.") }));
+      : i18nText("configure.area.unavailable", "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.") }));
   }
 
   // Built-in dashboard names come from the one shared map (HaDashboardTitles, i18n.js).
@@ -658,7 +646,7 @@
       host.appendChild(window.HaNotice.row("note",
         i18nText("setup.dashboard.fetch_failed.title", "Couldn’t fetch the dashboard list from Home Assistant yet."),
         i18nText("setup.dashboard.fetch_failed.explanation", "That can happen right after signing in.") + " " +
-          i18nText("setup.dashboard.fetch_failed.continue", "Continue with the account’s default below."),
+          i18nText("setup.dashboard.fetch_failed.continue", "To carry on without the list, choose “Follow the account’s default” below."),
         el("a", { href: "#", text: i18nText("setup.dashboard.fetch_failed.retry", "Try again"), onclick: function (ev) {
           ev.preventDefault();
           host.textContent = "";
@@ -668,20 +656,21 @@
     } else if (!items.length) {
       host.appendChild(window.HaNotice.row("action_needed",
         i18nText("setup.dashboard.none_accessible.title", "This account cannot access any Home Assistant dashboards."),
-        i18nText("setup.dashboard.none_accessible.explanation", "Create a dashboard or grant this account access, then try again.")));
+        i18nText("setup.dashboard.none_accessible.explanation", "In Home Assistant, create a dashboard or give this account access to one, then reload this page.")));
     }
     var current = typed.home_dashboard !== undefined ? typed.home_dashboard
       : (journey.home_dashboard && journey.home_dashboard.value || "");
-    // Preselection: an already-configured value wins; else the account default's CONCRETE row; else
-    // Overview; else a placeholder that keeps the primary button waiting for a real choice.
+    // Preselection: an already-configured value wins; else an answered "follow"; else the account default's
+    // CONCRETE row; else Overview; else a placeholder that keeps the primary button waiting for a real choice.
     var overview = items.filter(function (d) { return panelTitle(d) && d.path.slice(1) === "home"; })[0];
     // A blank value is "follow the account's default" once chosen here or answered; before that it is unset.
     var answeredFollow = typed.home_dashboard === "" ||
       (typed.home_dashboard === undefined && !current && !!(journey.home_dashboard && journey.home_dashboard.answered));
-    var preselect = current || (def.explicit ? def.path : answeredFollow ? "" : (overview ? overview.path : null));
+    var preselect = current || (answeredFollow ? "" : def.explicit ? def.path : (overview ? overview.path : null));
     // One change handler, attached below once the custom-path controls exist: selecting Custom must
     // never leave the sentinel sitting in the answer, even transiently.
-    var sel = el("select", { id: "wiz-home_dashboard" });
+    var sel = el("select", { id: "wiz-home_dashboard",
+      "aria-label": i18nText("setup.dashboard.title", "Select the Home Assistant dashboard for this panel") });
     if (preselect === null) {
       var ph = el("option", { value: "", text: i18nText("setup.dashboard.option.choose", "Choose a dashboard…") });
       ph.disabled = true; ph.selected = true;
@@ -712,7 +701,7 @@
     sel.appendChild(el("option", { value: CUSTOM_DASHBOARD, text: i18nText("setup.dashboard.option.custom", "Custom — enter a dashboard path…") }));
     if (customActive) { hdCustom = true; typed.home_dashboard = preselect; }
     if (hdCustom) sel.value = CUSTOM_DASHBOARD;
-    if (preselect === null) {
+    if (preselect === null && items.length) {
       host.appendChild(el("p", { class: "wiz-consequence", text: i18nText("setup.dashboard.no_default", "This account has no default dashboard set — pick the dashboard this panel should show.") }));
     }
     host.appendChild(sel);
@@ -724,16 +713,24 @@
     var customNote = el("small", { class: "hd-area-note hd-custom-note",
       id: "wiz-home_dashboard_custom_note", role: "status", "aria-live": "polite" });
     var customWrap = el("div", { class: "hd-custom" }, [customInput, customNote]);
+    var shownNote = null;
     // The renderer resolves an explicit path against this account's dashboards and quietly falls back
     // to its default when the ROOT is not one of them. Once a path can be typed, that silence is the
     // likeliest way to end up on the wrong dashboard, so name it here. A warning, never a block: the
     // list may have failed to load, and the dashboard may not have been created yet.
     function refreshCustomNote() {
-      var root = dashboardRootOf(typed.home_dashboard);
-      var unknown = root && hdCatalog && hdCatalog.queried && items.length && !seen[root];
+      var path = typed.home_dashboard;
+      // A lone "/" is how every path starts, so it is not called wrong yet.
+      var malformed = !!path && path !== "/" && !wellFormedDashboardPath(path);
+      if (malformed) customInput.setAttribute("aria-invalid", "true"); else customInput.removeAttribute("aria-invalid");
+      var root = dashboardRootOf(path);
+      var unknown = !malformed && root && hdCatalog && hdCatalog.queried && items.length && !seen[root];
       var noteText = unknown
-        ? i18nText("setup.dashboard.path.unknown", "{root} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.", { root: root })
+        ? i18nText("setup.dashboard.path.unknown", "{root} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.", { root: root })
+        : malformed ? i18nText("setup.dashboard.error.path_required", "Enter a dashboard path, for example /dashboard-name/tab-name.")
         : i18nText("setup.dashboard.path.help", "A path on this Home Assistant, starting with a dashboard from the list.");
+      if (noteText === shownNote) return;   // the note is announced, so typing on must not repeat it
+      shownNote = noteText;
       if (unknown) {
         window.HaNotice.fill(customNote, "warning", "", noteText);
         customNote.classList.add("notice-inline", "hd-area-note", "hd-custom-note");
@@ -754,7 +751,7 @@
       hdCustom = sel.value === CUSTOM_DASHBOARD;
       customWrap.hidden = !hdCustom;
       typed.home_dashboard = hdCustom ? customInput.value.trim() : sel.value;
-      if (hdCustom) { refreshCustomNote(); customInput.focus(); }
+      if (hdCustom) refreshCustomNote();
       paintHomeDashboardChoice();
     });
     if (hdCustom) refreshCustomNote();
@@ -774,7 +771,7 @@
     // and silently following the account default is the opposite of what Custom was chosen for.
     var customIncomplete = hdCustom && !(chosen && wellFormedDashboardPath(chosen));
     b.disabled = chosen === undefined || customIncomplete || (noDashboards && !hdCustom);
-    b.textContent = chosen === "" && !hdCustom ? i18nText("setup.dashboard.action.follow_default", "Follow the account’s default") : i18nText("setup.dashboard.action.use", "Use this dashboard");
+    setText(b, chosen === "" && !hdCustom ? i18nText("setup.dashboard.action.follow_default", "Follow the account’s default") : i18nText("setup.dashboard.action.use", "Use this dashboard"));
   }
 
   /* Save the SETTING first and record the ANSWER second — same load-bearing order as the entity filter:
@@ -797,8 +794,8 @@
     button.disabled = true;
     button.textContent = i18nText("setup.state.saving", "Saving…");
     var fields = { home_dashboard: chosen };
-    // The area rides in the same save when the user touched it; HA remains canonical afterwards.
-    if (typed.ha_area !== undefined) fields.ha_area = typed.ha_area;
+    // The area rides in the same save when the user touched it.
+    if (hdArea && hdArea.editable && typed.ha_area !== undefined) fields.ha_area = typed.ha_area;
     postForm("settings", fields)
       .then(function () { return postForm("setup.home_dashboard", {}); })
       .then(function () {
@@ -811,13 +808,7 @@
       })
       .then(function () {
         typed = {};
-        if (forcedRevisitKey() === "home_dashboard") {
-          // Continue the known journey just like the revisit link, even when its next step
-          // is unchanged or the follow-up read fails. Ordinary polls still preserve the card.
-          clearRevisit();
-          renderedKey = "";
-          render();
-        }
+        finishRevisit("home_dashboard");
         refresh();
       })
       .catch(function (e) {
@@ -898,14 +889,14 @@
     var severity = level === "red" ? "action_needed" : level === "amber" ? "warning" : "note";
     var pill = document.getElementById("ef-severity");
     pill.parentNode.setAttribute("data-severity", severity);
-    pill.textContent = i18nText("shell.notice.severity." + severity,
-      severity === "action_needed" ? "Action needed" : severity === "warning" ? "Warning" : "Note");
+    setText(pill, i18nText("shell.notice.severity." + severity,
+      severity === "action_needed" ? "Action needed" : severity === "warning" ? "Warning" : "Note"));
     if (counting) {
-      head.textContent = level === "red" ? i18nText("setup.filter.counting.red", "Heading past what this panel can keep up with")
+      setText(head, level === "red" ? i18nText("setup.filter.counting.red", "Heading past what this panel can keep up with")
         : level === "amber" ? i18nText("setup.filter.counting.amber", "Filtering is looking worthwhile")
-        : i18nText("setup.filter.counting.green", "Counting what Home Assistant would send…");
+        : i18nText("setup.filter.counting.green", "Counting what Home Assistant would send…"));
     } else {
-      head.textContent = (EF_COPY[level] || EF_COPY.green).head;
+      setText(head, (EF_COPY[level] || EF_COPY.green).head);
     }
     return level;
   }
@@ -922,7 +913,7 @@
           el("p", { class: "fact" }, [
             el("span", { text: i18nText("setup.filter.fact.entities", "Entities in Home Assistant") }),
             el("b", {}, [
-              el("span", { id: "ef-count", text: "0" }),
+              el("span", { id: "ef-count", "aria-live": "off", text: "0" }),
               el("span", { class: "ef-counting", id: "ef-counting", text: i18nText("setup.filter.state.still_counting", "still counting") }),
             ]),
           ]),
@@ -962,7 +953,7 @@
     if (!v) return;
     var counting = !!ef.counting;
 
-    document.getElementById("ef-panel").textContent = ef.tier_label || TIER_WORDS[ef.tier] || i18nText("setup.filter.tier.unknown", "This panel");
+    setText(document.getElementById("ef-panel"), ef.tier_label || TIER_WORDS[ef.tier] || i18nText("setup.filter.tier.unknown", "This panel"));
     document.getElementById("ef-counting").hidden = !counting;
 
     efTarget = ef.count || 0;
@@ -987,14 +978,14 @@
       // A verdict that moves while counting must read as measurement in progress, never as the panel
       // changing its mind — so it stays provisional and says so until the scan finishes.
       basis.className = "ef-basis counting";
-      tag.textContent = i18nText("setup.filter.confidence.counting", "Counting");
-      text.textContent = i18nText("setup.filter.confidence.counting_explanation", "Reading your entity list. The recommendation will settle when the count finishes.");
+      setText(tag, i18nText("setup.filter.confidence.counting", "Counting"));
+      setText(text, i18nText("setup.filter.confidence.counting_explanation", "Reading your entity list. The recommendation may change until the count finishes; you can choose without waiting."));
     } else {
       basis.className = "ef-basis " + (ef.confidence === "measured" ? "measured" : "estimated");
-      tag.textContent = ef.confidence === "measured" ? i18nText("setup.filter.confidence.measured", "Measured") : i18nText("setup.filter.confidence.estimated", "Estimated");
-      text.textContent = ef.confidence === "measured" ? copy.measured : copy.estimated;
+      setText(tag, ef.confidence === "measured" ? i18nText("setup.filter.confidence.measured", "Measured") : i18nText("setup.filter.confidence.estimated", "Estimated"));
+      setText(text, ef.confidence === "measured" ? copy.measured : copy.estimated);
     }
-    document.getElementById("ef-consequence").textContent = copy.consequence;
+    setText(document.getElementById("ef-consequence"), copy.consequence);
   }
 
   var TIER_WORDS = {
@@ -1015,7 +1006,7 @@
     button.textContent = enable ? i18nText("setup.filter.action.enabling", "Turning on filtering…") : i18nText("setup.filter.action.loading", "Loading the dashboard…");
     postForm("settings", { dashboard_entity_learning: enable ? "true" : "false" })
       .then(function () { return postForm("setup.entity_filter", {}); })
-      .then(function () { typed = {}; refresh(); })
+      .then(function () { typed = {}; finishRevisit("entity_filter"); refresh(); })
       .catch(function (e) {
         lockStep(false);
         button.disabled = false;
@@ -1042,6 +1033,9 @@
       top.push(el("p", { class: "muted", text: i18nText("setup.done.filter_note", "Entity filter is on — it’s learning which entities to show; review the list any time on the Entities tab. The panel’s dashboard may reload a few times in the first minutes while that settles — nothing is wrong.") }));
     }
     top.push(el("p", { class: "wiz-lead", text: i18nText("setup.done.configure_note", "Everything else — brightness, sleep, sounds, behaviour — is on the Configure tab, and the defaults are sensible, so there’s nothing you have to change.") }));
+    if (journey.voice_on) {
+      top.push(el("p", { class: "wiz-lead", text: i18nText("setup.done.voice_note", "Voice control is on: this panel listens for its wake word and sends what you say next to Home Assistant. To turn it off, open Configure → Voice and switch off Voice assistant.") }));
+    }
     // The two things a new owner actually wants next, as prominent buttons rather than quiet links: keep
     // configuring, or look at the panel overview. Labels match the nav tabs so they’re recognisable.
     top.push(el("p", { class: "wiz-cta" }, [
@@ -1051,11 +1045,13 @@
     // The entity filter is NOT offered here any more. It is its own step, asked before the first render,
     // because on a weak panel an unfiltered first load is slow and laggy and that is the first thing a new
     // owner sees — so by the time this screen appears the question has already been answered.
-    var cards = [card(i18nText("setup.done.title", "✓ This panel is set up"), null, top)];
+    // Without the proof this page cannot say that setup is finished, nor that it is not: a restart also drops the proof.
+    var title = unproven ? i18nText("setup.done.action.configure", "Configure the panel") : i18nText("setup.done.title", "✓ This panel is set up");
+    var cards = [card(title, null, top)];
     // A tip, not a step, and explicitly optional.
     cards.push(el("p", { class: "wiz-lead" }, [
       document.createTextNode(i18nText("setup.done.taming_intro", "Optional: panels often ship with vendor apps that pop up over the dashboard. Panel Assistant can quieten them.") + " "),
-      el("a", { href: internalHref("install"), text: i18nText("setup.done.taming_link", "Package taming is on the Install tab.") }),
+      el("a", { href: internalHref("install"), text: i18nText("setup.done.taming_link", "See Vendor packages on the Install tab.") }),
     ]));
     show(cards, "done");
     var escape = document.querySelector(".wiz-escape");
@@ -1104,7 +1100,6 @@
     if (journey.complete) return "done";
     switch (journey.next) {
       case "identity": return "identity";
-      case "renderer": return "renderer";
       case "ha_url": return "ha_url";
       case "ha_credentials": return "signin";
       case "home_dashboard": return "home_dashboard";
@@ -1121,7 +1116,6 @@
     switch (key) {
       case "identity": return identityCard();
       case "entity_filter": return entityFilterCard();
-      case "renderer": return rendererCard();
       case "ha_url": return haUrlCard();
       case "signin": return signinCard(step("ha_credentials").status === "in_flight");
       case "home_dashboard": return homeDashboardCard();
@@ -1165,7 +1159,11 @@
     }
   }
 
-  window.addEventListener("hashchange", function () { renderedKey = ""; render(); });
+  window.addEventListener("hashchange", function () {
+    renderedKey = "";
+    // A completed journey is no longer followed, so read it again before an earlier step opens on old values.
+    if (journeyFeed) render(); else refresh().then(render);
+  });
 
   /* ---------- the journey: one read on demand, then the setup family until the journey completes ---------- */
 
@@ -1174,7 +1172,12 @@
       journey = j;
       render();
       follow();
-    }).catch(follow);
+    }).catch(function (e) {
+      // The first read failed, so there is no card yet: say why. A later read that succeeds replaces this.
+      if (!journey) stepHost.textContent = e && e.result && e.result.error === "rest_api_off" ? managedText()
+        : i18nText("setup.error.load_unreachable", "This page can’t load setup from the panel yet. It keeps trying; if nothing changes after a minute, check that the panel is on and connected to your network.");
+      follow();
+    });
   }
 
   function follow() {

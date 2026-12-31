@@ -14,6 +14,7 @@
 
 #include "decorrelation.h"
 
+#include "flac_format.h"
 #include "wrapping_arithmetic.h"
 
 #include <cstddef>
@@ -37,7 +38,6 @@ void apply_channel_decorrelation(int32_t* block_samples, const SideT* side_chann
             block_samples[block_size + i + 2] = wsub32(block_samples[i + 2], side_channel[i + 2]);
             block_samples[block_size + i + 3] = wsub32(block_samples[i + 3], side_channel[i + 3]);
         }
-        // Handle remaining samples
         for (; i < block_size; i++) {
             block_samples[block_size + i] = wsub32(block_samples[i], side_channel[i]);
         }
@@ -51,12 +51,12 @@ void apply_channel_decorrelation(int32_t* block_samples, const SideT* side_chann
             block_samples[i + 2] = wadd32(side_channel[i + 2], block_samples[block_size + i + 2]);
             block_samples[i + 3] = wadd32(side_channel[i + 3], block_samples[block_size + i + 3]);
         }
-        // Handle remaining samples
         for (; i < block_size; i++) {
             block_samples[i] = wadd32(side_channel[i], block_samples[block_size + i]);
         }
-    } else if (channel_assignment == CHANNEL_MID_SIDE) {
-        // MID_SIDE: Left = Mid + Side/2, Right = Mid - Side/2
+    } else {
+        // MID_SIDE (caller guarantees channel_assignment is 8, 9, or 10).
+        // Left = Mid + Side/2, Right = Mid - Side/2
         // Arithmetic right shift for side>>1 is required by the FLAC spec.
         // With SideT=int64_t, the shift operates on the full 33-bit value.
         // Process 4 samples at a time
@@ -82,7 +82,6 @@ void apply_channel_decorrelation(int32_t* block_samples, const SideT* side_chann
             block_samples[block_size + i + 3] = static_cast<int32_t>(right3);
             block_samples[i + 3] = static_cast<int32_t>(right3 + u32(side3));
         }
-        // Handle remaining samples
         for (; i < block_size; i++) {
             SideT side = side_channel[i];
             uint32_t right = u32(block_samples[i]) - u32(side >> 1);

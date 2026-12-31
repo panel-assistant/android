@@ -67,6 +67,16 @@ const look = (p) => p.evaluate(() => {
 });
 
 for (const engine of Object.keys(engines)) {
+  test(`${engine}: the panel's own words reach a card although they were loaded after the page started`, async (t) => {
+    const browser = await launch(engine); t.after(() => browser.close());
+    const p = await page(browser, { dark: false });
+    await p.evaluate(() => { window.__panelNotificationStrings = { critical: 'Kritisch', dismiss: 'Verwerfen' }; });
+    await arrive(p, 'leak', { prominence: 'critical' });
+    const v = await look(p);
+    assert.equal(v.pill, 'Kritisch');
+    assert.deepEqual(v.buttons.map((b) => b.text), ['Verwerfen']);
+  });
+
   for (const dark of [false, true]) {
     const card = dark ? LIGHT_CARD : DARK_CARD, edge = dark ? DARK_CARD.accent : LIGHT_CARD.accent;
     test(`${engine} ${dark ? 'dark' : 'light'} dashboard: a held card is the Notice, inverted, its first action filled`, async (t) => {
@@ -98,7 +108,7 @@ for (const engine of Object.keys(engines)) {
       v = await look(p);
       assert.equal(v.pillShown, true); assert.equal(v.pill, 'Notification');
       assert.equal(hex(v.background), card.surface);
-      assert.deepEqual(v.buttons.map((b) => [b.text, b.box.height >= 48]), [['Close', true], ['Dismiss', true]], 'Close and Dismiss, full size');
+      assert.deepEqual(v.buttons.map((b) => [b.text, b.box.height >= 48]), [['Dismiss', true]], 'only Dismiss, full size');
       assert.ok(v.card.top < 20, 'at the top, as prominent as any other card');
     });
   }

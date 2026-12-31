@@ -44,7 +44,7 @@ class NoticeRowsHttpTest {
                 val rows = rows(banners)
                 assertEquals(
                     listOf(
-                        "action_needed" to "Storage pressure: critical",
+                        "action_needed" to "Storage is almost full",
                         "action_needed" to "Zigbee gateway is runaway",
                         "warning" to esc(formattedString(englishCatalogue, "dashboard.banner.zoom.title", "zoom" to "125")),
                     ),
@@ -63,6 +63,7 @@ class NoticeRowsHttpTest {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.enableWarmDashboard()
+            fixture.setProximitySensor(true)
             fixture.config.setWakeOnWave(true)
             val owner = io.panelassistant.android.control.BuiltinDashboard.acquireActivityOwner()
             io.panelassistant.android.control.BuiltinDashboard.setActivityAuthLatched(owner, true)
@@ -73,11 +74,11 @@ class NoticeRowsHttpTest {
                 val first = rows(builtin.render(fixture.snapshot("disabled", densityBase = 160), webViewOld, englishCatalogue))
                 assertEquals(
                     listOf(
-                        "action_needed" to "Storage pressure: critical",
+                        "action_needed" to "Storage is almost full",
                         POWER,
                         "action_needed" to "Zigbee gateway is runaway",
                         AUTH,
-                        "action_needed" to esc(englishCatalogue.get("runtime.renderer_recovery.builtin")),
+                        "action_needed" to "The built-in dashboard could not stay open",
                         "warning" to esc(formattedString(englishCatalogue, "dashboard.banner.zoom.title", "zoom" to "125")),
                         WEBVIEW,
                         TERMUX,
@@ -96,11 +97,11 @@ class NoticeRowsHttpTest {
                 val second = rows(external.render(fixture.snapshot("connecting", densityBase = 160), webViewOld, englishCatalogue))
                 assertEquals(
                     listOf(
-                        "action_needed" to "Storage pressure: critical",
+                        "action_needed" to "Storage is almost full",
                         POWER,
                         "action_needed" to "Zigbee gateway is runaway",
                         AUTH,
-                        "action_needed" to "Dashboard app is crash-looping",
+                        "action_needed" to "The dashboard app does not stay open",
                         "action_needed" to esc(englishCatalogue.get("dashboard.banner.companion_url.title")),
                         WEBVIEW,
                         TERMUX,
@@ -153,7 +154,7 @@ class NoticeRowsHttpTest {
                 val severities = json.getJSONArray("warning_severities")
                 assertEquals(warnings.length(), severities.length())
                 val pairs = (0 until warnings.length()).associate { warnings.getString(it) to severities.getString(it) }
-                assertEquals("action_needed", pairs.entries.single { it.key.startsWith("Storage pressure: critical — ") }.value)
+                assertEquals("action_needed", pairs.entries.single { it.key.startsWith("Storage is almost full — ") }.value)
                 assertEquals("warning", pairs.entries.single { it.key.startsWith("Zigbee router is enabled but not joined — ") }.value)
                 pairs.keys.forEach { warning -> retiredGlyphs.forEach { assertFalse(warning, warning.startsWith(it)) } }
             }
@@ -211,7 +212,7 @@ class NoticeRowsHttpTest {
             managementStatusJson(
                 fixture.config, fixture.snapshot("disabled", densityBase = 160), io.panelassistant.android.control.CompanionDb.ServerObservation.EMPTY, power,
                 null, HealthAudit.storage(StorageHealthSnapshot.UNCHECKED),
-                StatusHealth(emptyList(), findings, { io.panelassistant.android.PanelStatus.DashboardRecoveryState.NONE }, { null to null }, { null }),
+                StatusHealth(findings, { io.panelassistant.android.PanelStatus.DashboardRecoveryState.NONE }, { null to null }),
                 renderer = { io.panelassistant.android.RendererAdmissionPresentation.of(io.panelassistant.android.RendererMode.NONE, "", "auto", null, 0, 0, null, 0) },
                 camera = { io.panelassistant.android.camera.CameraPresentation.absent() },
                 databaseObservationNonce = null,

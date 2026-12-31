@@ -25,7 +25,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <string_view>
 
 namespace sendspin {
@@ -46,10 +45,9 @@ static constexpr std::string_view PSK_ID_LABEL{"sendspin-psk-id-v1"};
 /// Expected hex: 1b5e24dbc1aed95fc2a5a338a90c05df44bd10f5ec1f4cd66cbf86272767b9d3
 extern const std::array<uint8_t, NOISE_PSK_SIZE> SENTINEL_PSK;
 
-/// @brief The psk_id for the Sentinel PSK: base64url(SHA-256(PSK_ID_LABEL || SENTINEL_PSK)).
-/// Expected value: "GFsV9tLaSQm9HcFWpKsgYQOr7wFTvNUtkmFwuVz3zoo"
-/// Computed once at startup by constants.cpp.
-extern const std::string SENTINEL_PSK_ID;
+/// @brief The psk_id for the Sentinel PSK: base64url(SHA-256(PSK_ID_LABEL || SENTINEL_PSK)), the
+/// value connection.md "Pre-Shared Key" publishes.
+static constexpr std::string_view SENTINEL_PSK_ID = "GFsV9tLaSQm9HcFWpKsgYQOr7wFTvNUtkmFwuVz3zoo";
 
 // ============================================================================
 // Cipher suite name (passed to noise_protocol_name_to_id)
@@ -59,7 +57,7 @@ extern const std::string SENTINEL_PSK_ID;
 /// every target, no AES hardware dependency). The Sendspin client builds its Noise session from
 /// its own client/init proposal and never reads server/init's suite field back, so a single
 /// suite is sufficient; there is nothing to negotiate.
-static constexpr std::string_view NOISE_SUITE_CHACHAPOLY{"Noise_KKpsk2_25519_ChaChaPoly_SHA256"};
+static constexpr const char* NOISE_SUITE_CHACHAPOLY = "Noise_KKpsk2_25519_ChaChaPoly_SHA256";
 
 // ============================================================================
 // Transport framing constants
@@ -72,14 +70,26 @@ static constexpr int PROTOCOL_VERSION = 1;
 /// Plaintext includes the leading type byte, so usable payload is one byte less.
 static constexpr size_t MAX_TRANSPORT_PLAINTEXT = 65535 - 16;  // = 65519
 
-/// @brief Buffer size for a single Noise handshake control message (msg1 decrypted payload,
-/// msg2 ciphertext): the spec sets no bound, but the payload it defines is small (psk_id JSON,
-/// ~60 bytes). 512 leaves room for future fields without paying for a buffer sized like
-/// transport-mode traffic. noise-c bounds-checks against this capacity and returns an error
-/// rather than overflowing it if a peer's message does not fit (verified against
-/// noise_handshakestate_read_message()'s payload->max_size check), so a legitimate handshake
-/// message exceeding this size fails the handshake rather than corrupting memory.
+/// @brief Largest Noise message 1 payload the client decrypts: the spec sets no bound, but the
+/// payload it defines is small (psk_id JSON, ~60 bytes). 512 leaves room for future fields
+/// without paying for a buffer sized like transport-mode traffic. MAX_HANDSHAKE_MSG1_BYTES refuses
+/// a message 1 that could carry a longer payload, and noise-c also bounds-checks against this
+/// capacity (noise_handshakestate_read_message()'s payload->max_size check), so a longer payload
+/// fails the handshake rather than corrupting memory. MAX_SERVER_INIT_BYTES bounds the
+/// handshake's other peer input.
 static constexpr size_t MAX_HANDSHAKE_MESSAGE_BYTES = 512;
+
+/// @brief Largest Noise message 1 the client decodes: KKpsk2's "e, es, ss" sends the 32-byte
+/// ephemeral key, then a payload of up to MAX_HANDSHAKE_MESSAGE_BYTES and its 16-byte AEAD tag.
+/// A longer one could not be read, so it is refused before its buffer is allocated.
+static constexpr size_t MAX_HANDSHAKE_MSG1_BYTES = 32 + MAX_HANDSHAKE_MESSAGE_BYTES + 16;
+
+/// @brief Largest server/init the handshake keeps for its prologue: about five times the minimal
+/// frame, a version and a PEER_ID_SIZE server_id in about 104 bytes (messaging.md "server/init").
+/// It bounds the prologue buffer each handshake holds; the cost is that a later revision's
+/// optional fields, which messaging.md "Forward compatibility" has the client ignore, must keep
+/// the frame under it. MAX_HANDSHAKE_MSG1_BYTES bounds the handshake's other peer input.
+static constexpr size_t MAX_SERVER_INIT_BYTES = 512;
 
 /// @brief Per-connection reassembly buffer cap: 1 MiB.
 /// Artwork is never fragmented: roles/artwork/v1.md "Artwork (Binary)" caps a message at

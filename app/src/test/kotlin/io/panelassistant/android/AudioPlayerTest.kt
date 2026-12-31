@@ -6,6 +6,7 @@ import io.panelassistant.android.media.AudioPlaybackRunFactory
 import io.panelassistant.android.util.ByteLimitExceeded
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -184,6 +185,23 @@ class AudioPlayerTest {
         assertTrue(temporary.root.listFiles()!!.isEmpty())
     }
 
+    /** An announcement replaced while its file is being made must not leave that file behind. */
+    @Test fun aRunStoppedAsItsFileIsMadeStillDeletesIt() = runTest {
+        lateinit var job: Job
+        val run = DownloadedAudioRun(
+            "http://example/audio",
+            {
+                File.createTempFile(AudioPlayer.TEMP_PREFIX, AudioPlayer.TEMP_SUFFIX, temporary.root)
+                    .also { job.cancel() }
+            },
+            FakeTransfer(), FakeClip(), StandardTestDispatcher(testScheduler),
+        )
+        job = launch { run.execute() }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(temporary.root.listFiles()!!.isEmpty())
+    }
+
     @Test fun runDeletesItsTemporaryFileAfterSuccessAndFailure() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var successFile: File? = null
@@ -295,6 +313,30 @@ class AudioPlayerTest {
             assertEquals(4L, error.limit)
         }
         assertTrue(undeclared.disconnected)
+    }
+
+    /** A radio station never ends: its body must not be read while looking for a short sound. */
+    @Test fun aTransferThatNeedsALengthRefusesAnEndlessSourceWithoutReadingIt() {
+        val radio = FakeConnection(byteArrayOf(1, 2, 3), -1L, object : InputStream() {
+            override fun read(): Int = throw AssertionError("an endless body was read")
+        })
+        val destination = temporary.newFile("radio")
+        try {
+            HttpAudioTransfer(4L, openConnection = { radio }, requireLength = true).download("http://example/audio", destination)
+            fail("a source without a length is not a short sound")
+        } catch (_: IOException) {
+        }
+        assertTrue(destination.readBytes().isEmpty())
+        assertTrue(radio.disconnected)
+        val known = FakeConnection(byteArrayOf(1, 2, 3), 3L)
+        HttpAudioTransfer(4L, openConnection = { known }, requireLength = true).download("http://example/audio", destination)
+        assertArrayEquals(byteArrayOf(1, 2, 3), destination.readBytes())
+    }
+
+    @Test fun onlyHomeAssistantsOwnSpeechIsKnownToEndWithoutALength() {
+        assertTrue(AudioPlayer.isGeneratedSpeech("https://ha.example:8123/api/tts_proxy/abc.mp3?authSig=secret"))
+        assertFalse(AudioPlayer.isGeneratedSpeech("http://radio.example/live.mp3?next=/api/tts_proxy/"))
+        assertFalse(AudioPlayer.isGeneratedSpeech("not a url"))
     }
 
     @Test fun transferCanRejectARedirectBeforeWritingItsResponseBody() {

@@ -14,7 +14,7 @@ import org.junit.Test
  * no longer wanted, and only the current scan records results.
  */
 class PanelBleScanLoopTest {
-    private class Rig(var switchOn: Boolean = true, var granted: Boolean = true) {
+    internal class Rig(var switchOn: Boolean = true, var granted: Boolean = true) {
         val queue = ArrayDeque<Runnable>()
         val delayed = mutableListOf<Pair<Runnable, Long>>()
         val running = mutableSetOf<PanelBleScan>()
@@ -26,6 +26,8 @@ class PanelBleScanLoopTest {
         var startError: String? = null
         var closedOnWorker = false
         var discards = 0
+        /** The switch and Bluetooth as last passed on to the connections. */
+        var passedOn: Pair<Boolean, Boolean>? = null
         var clock = 0L
 
         val loop = PanelBleScanLoop<String>(
@@ -51,6 +53,7 @@ class PanelBleScanLoopTest {
             record = { recorded += it },
             discard = { discards++ },
             publish = {},
+            checked = { passedOn = switchOn to bluetoothOn },
             log = {},
             onClosed = { closedOnWorker = true },
         )
@@ -241,6 +244,27 @@ class PanelBleScanLoopTest {
         assertEquals(PanelBleStatus.OFF, rig.loop.status())
         rig.advance(30_000L)
         assertEquals(5, rig.started.size)
+    }
+
+    @Test fun `the switch or Bluetooth going off is passed on though the scan's status stays the same`() {
+        val held = Rig()
+        repeat(5) {
+            held.loop.refresh(); held.drain()
+            held.switchOn = false; held.loop.refresh(); held.drain()
+            held.switchOn = true
+        }
+        held.loop.refresh(); held.drain()
+        assertEquals("the start is held back", PanelBleStatus.OFF, held.loop.status())
+        assertEquals(true to true, held.passedOn)
+        held.switchOn = false; held.loop.refresh(); held.drain()
+        assertEquals(PanelBleStatus.OFF, held.loop.status())
+        assertEquals(false to true, held.passedOn)
+
+        val unlocated = Rig().apply { locationOn = false }
+        unlocated.loop.refresh(); unlocated.drain()
+        unlocated.bluetoothOn = false; unlocated.loop.retry(); unlocated.drain()
+        assertEquals(PanelBleStatus.LOCATION_OFF, unlocated.loop.status())
+        assertEquals(true to false, unlocated.passedOn)
     }
 
     @Test fun `a scan that fails while running is released and a Bluetooth change retries it`() {

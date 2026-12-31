@@ -2,10 +2,15 @@ package io.panelassistant.android.camera
 
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
 import java.io.InputStream
+import java.io.OutputStream
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -25,10 +30,10 @@ class CameraRtspServerTest {
 
     private val sps = byteArrayOf(0x67, 0x42, 0xC0.toByte(), 0x1F, 0xDA.toByte(), 0x01, 0x40)
     private val pps = byteArrayOf(0x68, 0xCE.toByte(), 0x06, 0xE2.toByte())
-    private val sets = ParameterSets(sps, pps)
+    internal val sets = ParameterSets(sps, pps)
     private val idr = byteArrayOf(0x65) + ByteArray(40) { it.toByte() }
 
-    private inner class FakeSource(private var refusal: CameraRefusal? = null) : CameraStreamSource {
+    internal inner class FakeSource(@Volatile var refusal: CameraRefusal? = null, private val kbps: Int = 1_000) : CameraStreamSource {
         val acquired = AtomicInteger()
         val released = AtomicInteger()
         val keyFrames = AtomicInteger()
@@ -56,7 +61,7 @@ class CameraRtspServerTest {
                     released.incrementAndGet()
                 }
             }
-            return StreamAdmission.Granted(lease, StreamParams(640, 480, 15, 1_000, "fake.encoder", sets), session)
+            return StreamAdmission.Granted(lease, StreamParams(640, 480, 15, kbps, "fake.encoder", sets), session)
         }
 
         override fun requestKeyFrame() {
@@ -76,11 +81,14 @@ class CameraRtspServerTest {
         maxBodyBytes: Int = 16 * 1024,
         afterAdoption: () -> Unit = {},
         audio: CameraAudioSource? = null,
+        openSocket: () -> ServerSocket = ::ServerSocket,
+        log: (String) -> Unit = {},
     ): CameraRtspServer {
         val s = CameraRtspServer(
             port = 0, source = { source }, maxClients = maxClients, queuePackets = queuePackets,
             readTimeoutMs = readTimeoutMs, maxConnections = maxConnections, maxBodyBytes = maxBodyBytes,
-            afterAdoption = afterAdoption, audio = audio,
+            afterAdoption = afterAdoption, audio = audio, openSocket = openSocket,
+            log = log,
         )
         servers += s
         s.setListening(true)
@@ -95,8 +103,26 @@ class CameraRtspServerTest {
         servers.forEach { it.stop() }
     }
 
-    private class Client(port: Int) : AutoCloseable {
-        val socket = Socket("127.0.0.1", port).apply { soTimeout = 5_000 }
+    /** Running out of open files fails an accept while the listening socket stays good. */
+    @Test fun `a viewer is served after accepting connections failed for a moment`() {
+        val failures = AtomicInteger()
+        val s = server(FakeSource(), openSocket = {
+            object : ServerSocket() {
+                override fun accept(): Socket =
+                    if (failures.incrementAndGet() <= 2) throw SocketException("Too many open files") else super.accept()
+            }
+        })
+        val port = s.boundPort!!
+
+        Client(port).use { assertEquals(200, it.request("OPTIONS", "rtsp://127.0.0.1:$port/").status) }
+
+        assertTrue("accept failed twice first", failures.get() > 2)
+        s.stop()
+        assertNull("a stopped server is not listening", s.facts().port)
+    }
+
+    internal class Client(port: Int, from: String = "127.0.0.1") : AutoCloseable {
+        val socket = Socket("127.0.0.1", port, java.net.InetAddress.getByName(from), 0).apply { soTimeout = 5_000 }
         val input: InputStream = BufferedInputStream(socket.getInputStream())
         private var cseq = 0
 
@@ -210,7 +236,36 @@ class CameraRtspServerTest {
         }
     }
 
-    private data class Response(val status: Int, val headers: Map<String, String>, val body: String)
+    internal data class Response(val status: Int, val headers: Map<String, String>, val body: String)
+
+    /** Not [server]: these start while the port is taken. */
+    private fun serverOn(port: Int) = CameraRtspServer(port = port, source = { FakeSource() }).also { servers += it }
+
+    @Test fun `the stream comes up once another app frees its port`() {
+        val taken = ServerSocket(0)
+        val port = taken.localPort
+        val s = serverOn(port)
+        s.setListening(true)
+        assertNull("another app holds the port", s.boundPort)
+        s.onParameterSets(sets, attempt = 1L)
+
+        taken.close()
+
+        await("the stream to listen on the freed port", timeoutMs = 10_000) { s.facts().port == port }
+        Client(port).use { it.play("rtsp://127.0.0.1:$port/live") }
+    }
+
+    @Test fun `a camera switched off while its port is taken stops trying`() {
+        ServerSocket(0).use { taken ->
+            val s = serverOn(taken.localPort)
+            s.setListening(true)
+            assertNull(s.boundPort)
+            s.setListening(false)
+            await("the retry to end", timeoutMs = 900) {
+                Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "camera-rtsp-accept" }
+            }
+        }
+    }
 
     private fun await(what: String, timeoutMs: Long = 5_000, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -423,6 +478,7 @@ class CameraRtspServerTest {
                     await("first audio encode") { audio.starts.get() == 1 }
                     audio.outputs[0](byteArrayOf(1), 0L)
                     assertEquals(listOf<Byte>(1), first.readAudio())
+                    assertEquals("audio sender report precedes the TEARDOWN response", 3, first.readFrame().first)
                     assertEquals(200, first.request("TEARDOWN", url, "Session: $session").status)
                     await("the last viewer closed it") { audio.closes.get() == 1 }
                 }
@@ -463,7 +519,7 @@ class CameraRtspServerTest {
         }
     }
 
-    private fun Client.playBoth(url: String): String {
+    internal fun Client.playBoth(url: String): String {
         val describe = request("DESCRIBE", url)
         assertEquals(200, describe.status)
         assertTrue(describe.body.contains("m=audio 0 RTP/AVP 97"))
@@ -698,6 +754,28 @@ class CameraRtspServerTest {
         }
     }
 
+    @Test fun aViewerJustAdmittedTakesOnePlaceNotTwo() {
+        val adopted = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val admissions = AtomicInteger()
+        val server = server(FakeSource(), maxClients = 2, afterAdoption = {
+            if (admissions.getAndIncrement() == 0) {
+                adopted.countDown()
+                check(resume.await(5, TimeUnit.SECONDS)) { "the test never resumed the DESCRIBE" }
+            }
+        })
+        val url = "rtsp://127.0.0.1:${server.boundPort}/live"
+        Client(server.boundPort!!).use { first ->
+            Client(server.boundPort!!).use { second ->
+                first.send("DESCRIBE", url)
+                assertTrue("the first grant has been adopted", adopted.await(5, TimeUnit.SECONDS))
+                assertEquals("there is room for the second", 200, second.request("DESCRIBE", url).status)
+                resume.countDown()
+                assertEquals(200, first.readResponse().status)
+            }
+        }
+    }
+
     @Test fun theSessionEndingDropsEveryClientAndReleasesEachLeaseExactlyOnce() {
         val source = FakeSource()
         val server = server(source)
@@ -737,6 +815,61 @@ class CameraRtspServerTest {
             }
             assertTrue("the encoder's thread never waited on the socket (slowest call ${slowestCallMs}ms)", slowestCallMs < 500)
             await("lease released") { source.released.get() == 1 }
+        }
+    }
+
+    /** Connections that take nothing more once [stuck], so what the sockets would hold plays no part. */
+    private fun stickingSocket(stuck: AtomicBoolean) = object : ServerSocket() {
+        override fun accept(): Socket = object : Socket() {
+            private val released = CountDownLatch(1)
+            override fun getOutputStream(): OutputStream = object : FilterOutputStream(super.getOutputStream()) {
+                override fun write(bytes: ByteArray) {
+                    if (stuck.get()) released.await()
+                    out.write(bytes)
+                }
+            }
+            override fun close() {
+                released.countDown()
+                super.close()
+            }
+        }.also { implAccept(it) }
+    }
+
+    @Test fun aViewerDroppedOverASoundPacketIsLoggedOnce() {
+        val audio = FakeAudio()
+        val stuck = AtomicBoolean()
+        val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val queuePackets = 8
+        val server = server(FakeSource(kbps = 0), queuePackets = queuePackets, audio = audio, openSocket = { stickingSocket(stuck) }, log = { logged += it })
+        Client(server.boundPort!!).use { client ->
+            client.playBoth("rtsp://127.0.0.1:${server.boundPort}/live")
+            await("audio encode") { audio.starts.get() == 1 }
+            stuck.set(true)
+            // The writer may hold one packet and the first unit adds a sender report; one unit more finds the queue full.
+            repeat(queuePackets + 2) { audio.outputs.single()(byteArrayOf(1), it * 64_000L) }
+            assertEquals("the viewer is dropped", 0, server.facts().clients)
+            assertEquals(listOf("rtsp client dropped: it cannot keep up with the stream"), logged.toList())
+        }
+    }
+
+    /** Measured on a 1080p stream at 8,000 kbps: it opened with two pictures of about 550 packets within 0.2 s. */
+    @Test fun aClientKeepsTheTwoLargePicturesAStreamOpensWithAndIsDroppedWhenItStaysBehind() {
+        val source = FakeSource(kbps = 8_000)
+        val stuck = AtomicBoolean()
+        val server = server(source, openSocket = { stickingSocket(stuck) })
+        val picture = byteArrayOf(0x65) + ByteArray(770_000)
+        fun picture(number: Int) = server.onAccessUnit(listOf(picture), keyFrame = true, ptsUs = number * 125_000L, attempt = 1L)
+        Client(server.boundPort!!).use { client ->
+            client.play("rtsp://127.0.0.1:${server.boundPort}/live")
+            // Pictures reach a client only once it is playing; the sync-frame request follows that.
+            await("PLAY asks for a sync frame") { source.keyFrames.get() == 1 }
+            stuck.set(true)
+            picture(0)
+            picture(1)
+            assertEquals("the opening pictures alone never drop a client", 1, server.facts().clients)
+            picture(2)
+            assertEquals("a client two seconds behind is dropped", 0, server.facts().clients)
+            assertEquals("and gives its lease back", 1, source.released.get())
         }
     }
 

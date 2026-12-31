@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 // The page shell's download script, as the panel serves it: over the stub's socket or the sidebar relay a link
 // naming an operation (data-op) is fetched through the page transport. A failed answer is reported in an alert,
-// which names the panel's message when the answer carries one and otherwise the transport's code.
+// which says so and adds the panel's message when the answer carries one.
 // Run: node page-shell-download-failure-test.mjs <file holding the served script's text>.
 const script = fs.readFileSync(process.argv[2], 'utf8');
 
@@ -34,11 +34,12 @@ async function click(answer) {
   return alerts.slice();
 }
 
+const failed = 'The file could not be downloaded. Try again.';
 const message = 'Entity learning failed: IllegalStateException: entity-learning manager is closed';
-assert.deepEqual(await click({ outcome: 'failed', code: 'failed', status: 500, result: { error: 'entity_learning_failed', message } }), [message]);
-// An answer without a message keeps naming the transport's code, as before.
-assert.deepEqual(await click({ outcome: 'failed', code: 'failed', result: null }), ['failed']);
-assert.deepEqual(await click({ outcome: 'refused', code: 'invalid_value', result: 'bad request\n' }), ['invalid_value']);
-assert.deepEqual(await click({ outcome: 'failed', code: 'failed', result: {} }), ['failed']);
+assert.deepEqual(await click({ outcome: 'failed', code: 'failed', status: 500, result: { error: 'entity_learning_failed', message } }), [`${failed}\n\n${message}`]);
+// An answer without a message says only that the download failed, never a bare code.
+assert.deepEqual(await click({ outcome: 'failed', code: 'failed', result: null }), [failed]);
+assert.deepEqual(await click({ outcome: 'refused', code: 'invalid_value', result: 'bad request\n' }), [failed]);
+assert.deepEqual(await click({ outcome: 'failed', code: 'failed', result: {} }), [failed]);
 console.log('page shell download failure cases passed');
 process.exit(0);

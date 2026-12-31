@@ -62,6 +62,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <!-- Home Assistant connecting to a Bluetooth device through the proxy; part of the same owner opt-in. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Android 12+ refuses a fine-location request whose app does not also declare coarse. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -96,19 +98,10 @@
         <meta-data
             android:name="io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL"
             android:value="${panelAssistantProtocol}" />
-        <!-- The same two values under their pre-0.9.11 names, read by the installer of the build this
-             one replaces (0.9.10 and earlier look only for these). Frozen on purpose: do not remove
-             them in 1.0 or later, because an older installer cannot admit this build without them.
-             DatabaseCompatibilityApkContractTest pins both names to the current values. -->
-        <meta-data
-            android:name="io.github.maxlyth.hapaneld.DATABASE_COMPATIBILITY"
-            android:value="${databaseCompatibility}" />
-        <meta-data
-            android:name="io.github.maxlyth.hapaneld.PANEL_ASSISTANT_PROTOCOL"
-            android:value="${panelAssistantProtocol}" />
 
         <activity
             android:name="io.panelassistant.android.MainActivity"
+            android:theme="@style/HomeScreen"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -149,6 +142,11 @@
             android:exported="false"
             android:label="@string/guard_db_activity_label" />
 
+        <activity
+            android:name="io.panelassistant.android.SettingsBeforeVersion1Activity"
+            android:exported="false"
+            android:label="@string/app_name" />
+
         <!-- Built-in dashboard renderer. exported so the privileged am start path can
              open it; singleTask so a repeat launch reaches the running instance (onNewIntent = reload)
              instead of stacking a second WebView. Declares CATEGORY_HOME (like AdminLauncherActivity) so
@@ -157,6 +155,7 @@
              makes the app's front door resolve to the chooser); MainActivity stays the sole launcher icon. -->
         <activity
             android:name="io.panelassistant.android.DashboardActivity"
+            android:theme="@style/DashboardLaunch"
             android:exported="true"
             android:label="@string/dashboard_activity_label"
             android:launchMode="singleTask"
@@ -189,7 +188,7 @@
             android:label="@string/admin_launcher_activity_label"
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.launcher"
-            android:theme="@style/Theme.AppCompat.DayNight">
+            android:theme="@style/HomeScreen">
             <!-- Selectable / last-resort HOME. Companion remains the default home app. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

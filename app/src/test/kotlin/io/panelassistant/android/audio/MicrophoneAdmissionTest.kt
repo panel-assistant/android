@@ -97,7 +97,7 @@ class MicrophoneAdmissionTest {
     @Test
     fun resetForgetsTheListeningThatYields() {
         var resumed = 0
-        MicrophoneAdmission.yieldToPagesWith(object : PageMicrophoneYield {
+        MicrophoneAdmission.yieldToPagesWith(object : PageCaptureYield {
             override fun yieldToPage() = false
             override fun resumeAfterPage() { resumed += 1 }
         })

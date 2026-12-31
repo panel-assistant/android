@@ -87,7 +87,7 @@ internal class RendererCentralWritersTest : PanelRuntimeRig() {
             fixtureSetField(it, "rendererReconcile", kotlinx.coroutines.sync.Mutex())
             fixtureSetField(it, "rendererRetryLock", Any())
             fixtureSetField(it, "scope", scope)
-            fixtureSetField(it, "republishState", { channel: String -> rig.core.reconcile(channel); republished(channel) })
+            fixtureSetField(it, "storedOutsideCommand", { channel: String -> rig.core.reconcile(channel); republished(channel) })
         }
     }
 
@@ -104,11 +104,23 @@ internal class RendererCentralWritersTest : PanelRuntimeRig() {
     private fun own(rig: Rig) = RendererCentral.own(rig.config.prefs)
     private fun value(rig: Rig, key: String) = rig.config.getRaw(requireNotNull(SettingsRegistry.spec(key)))
 
+    @Test fun aNewPanelAppliesTheFirstHouseholdRecord() = runBlocking {
+        val rig = started()
+        assertTrue(rig.config.migrateLiveStore())
+        assertTrue(RendererCentral.KEYS.none(rig.config.prefs::contains))
+        val server = server(rig)
+        fleet(rig, 1, theme = "Dark", idle = 5, kiosk = true)
+        assertEquals(listOf(RendererCentral.THEME, RendererCentral.IDLE_RETURN, RendererCentral.NATIVE_KIOSK), server.reconcileRendererFleet())
+        assertEquals("Dark", rig.config.dashboardTheme)
+        assertEquals(5, rig.config.dashboardIdleReturnMin)
+        assertTrue(rig.config.dashboardNativeKiosk)
+        assertEquals(emptySet<String>(), own(rig))
+    }
+
     @Test fun fleetValuesReachAFollowingPanelAtStartAndAgainOnlyWhenTheyChange() = runBlocking {
         val rig = started()
         val server = server(rig)
         fleet(rig, 1)
-        // The first record: every value already differing (none here) is own; nothing differs to reconcile.
         assertEquals(emptySet<String>(), own(rig))
         assertEquals(emptyList<String>(), server.reconcileRendererFleet())
         fleet(rig, 2, theme = "Light", idle = 5, kiosk = true)

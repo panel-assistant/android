@@ -292,6 +292,7 @@ org.checkerframework:checker-qual:3.43.0=androidLintTool,unified-test-platform-a
 org.codehaus.groovy:groovy:3.0.22=androidLintTool
 org.codehaus.mojo:animal-sniffer-annotations:1.23=unified-test-platform-core
 org.codehaus.mojo:animal-sniffer-annotations:1.24=unified-test-platform-android-test-plugin-host-emulator-control
+org.conscrypt:conscrypt-android:2.10.0=debugAndroidTestCompileClasspath,debugAndroidTestLintChecksClasspath,debugCompileClasspath,debugLintChecksClasspath,debugRuntimeClasspath,debugUnitTestCompileClasspath,debugUnitTestLintChecksClasspath,debugUnitTestRuntimeClasspath,releaseCompileClasspath,releaseLintChecksClasspath,releaseRuntimeClasspath,releaseUnitTestCompileClasspath,releaseUnitTestLintChecksClasspath,releaseUnitTestRuntimeClasspath
 org.fusesource.jansi:jansi:2.4.3=debugUnitTestLintChecksClasspath,debugUnitTestRuntimeClasspath,releaseUnitTestLintChecksClasspath,releaseUnitTestRuntimeClasspath
 org.glassfish.jaxb:jaxb-runtime:2.3.2=androidLintTool,unified-test-platform-android-test-plugin-result-listener-gradle
 org.glassfish.jaxb:txw2:2.3.2=androidLintTool,unified-test-platform-android-test-plugin-result-listener-gradle

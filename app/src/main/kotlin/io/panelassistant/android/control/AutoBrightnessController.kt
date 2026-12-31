@@ -89,6 +89,8 @@ internal class AutoBrightnessController(
     private var lastWallMs = Long.MIN_VALUE
     private var lastAutomaticTarget = -1
     private var lastAppliedTarget = -1
+    // Baseline preserved across ignored sub-deadband external steps so small steps add up.
+    private var pendingAnchor = -1
     private var lastResult: AdaptiveBrightnessResult? = null
     private var lastEvaluatedLux = Double.NaN
     private var location: SolarLocation? = null
@@ -211,33 +213,53 @@ internal class AutoBrightnessController(
         // The Android observer delivers after a root read, so a change can arrive after close.
         if (closed || !config.autoBrightness) return false
         val floor = brightness.minVisibleLevel
-        val automatic = lastAutomaticTarget.takeIf { it >= floor }
-            ?: brightness.getCommanded().takeIf { it >= floor }
-            ?: level.coerceIn(floor, 255)
-        val applied = priorAppliedBrightness(
+        val actualLevel = if (origin == BrightnessPreferenceOrigin.ANDROID_SYSTEM) {
+            level.coerceIn(0, 255)
+        } else {
+            level.coerceIn(floor, 255)
+        }
+        val commanded = brightness.getCommanded().takeIf { it >= 0 }
+        val knownAutomatic = lastAutomaticTarget.takeIf { it >= floor }
+            ?: commanded?.takeIf { it >= floor }
+        val automatic = knownAutomatic ?: level.coerceIn(floor, 255)
+        val sourceId = activeSourceId()
+        val livePrior = priorAppliedBrightness(
             origin = origin,
-            commandedLevel = brightness.getCommanded().takeIf { it >= floor },
-            lastAutomaticApplied = priorAppliedLevel?.takeIf { it >= floor }
-                ?: lastAppliedTarget.takeIf { it >= floor },
-            automaticTarget = automatic,
+            commandedLevel = commanded,
+            lastAutomaticApplied = priorAppliedLevel?.takeIf { it >= 0 },
+            automaticTarget = knownAutomatic ?: 0,
         )
-        val captured = preference.capture(
+        val anchor = pendingAnchor.takeIf { it >= 0 } ?: lastAppliedTarget.takeIf { it >= 0 } ?: livePrior
+        val firstFromDark = origin != BrightnessPreferenceOrigin.ANDROID_SYSTEM &&
+            livePrior < floor && lastAppliedTarget < 0 && pendingAnchor < 0
+        val applied = if (abs(actualLevel - livePrior) >= ManualBrightnessAuthority.COMMAND_DEADBAND) {
+            livePrior
+        } else {
+            anchor
+        }
+        val outcome = preference.captureOutcome(
             requestedLevel = level,
             automaticTarget = automatic,
             currentApplied = applied,
             origin = origin,
             modelContextKey = locationContext,
-            ambientSourceKey = activeSourceId(),
+            ambientSourceKey = sourceId,
             persist = false,
+            ignoreDeadband = firstFromDark,
         )
-        if (captured) {
-            evaluationGeneration.incrementAndGet()
-            persistenceFuture?.cancel(false)
-            persistenceFuture = scheduler.schedule(preference::persistCurrent, COMMAND_SETTLE_MS, TimeUnit.MILLISECONDS)
-            lastAppliedTarget = level.coerceIn(floor, 255)
+        if (outcome == ManualBrightnessCaptureOutcome.IGNORED) {
+            if (pendingAnchor < 0) pendingAnchor = applied
+            return false
+        }
+        evaluationGeneration.incrementAndGet()
+        persistenceFuture?.cancel(false)
+        persistenceFuture = scheduler.schedule(preference::persistCurrent, COMMAND_SETTLE_MS, TimeUnit.MILLISECONDS)
+        lastAppliedTarget = actualLevel
+        pendingAnchor = -1
+        if (outcome == ManualBrightnessCaptureOutcome.CAPTURED) {
             Log.i(TAG, "temporary brightness preference started (${origin.name.lowercase()})")
         }
-        return captured
+        return true
     }
 
     @Synchronized fun resumeFullAuto() {
@@ -563,6 +585,7 @@ internal class AutoBrightnessController(
                 return
             }
             lastAppliedTarget = applied
+            pendingAnchor = -1
         }
         requestEvaluationLocked(write.nextDelayMs)
     }
@@ -587,7 +610,11 @@ internal class AutoBrightnessController(
         lastEvaluatedLux = Double.NaN
         chartLookup = null
         chartRowsIdentity = null
-        if (clearPreference) preference.clear()
+        if (clearPreference) {
+            preference.clear()
+            lastAppliedTarget = -1
+            pendingAnchor = -1
+        }
     }
 
     private fun configureHistorySource() = history.configure(locationContext, activeSourceId())

@@ -4,6 +4,7 @@ import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.GuardDbMaintenanceClient
 import io.panelassistant.android.util.GuardDbMaintenanceProtocol
@@ -35,6 +36,8 @@ import io.ktor.server.testing.testApplication
 import java.io.File
 import java.io.FileOutputStream
 import java.security.SecureRandom
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,10 +68,6 @@ class GuardDbTerminalRetirementRoutesTest {
             assertTrue(accepted.bodyAsText().contains("\"state\":\"empty\""))
             assertEquals(listOf(fixture.retireCommand), fixture.transport.longCommands)
             assertFalse(InstallProgress.running)
-            assertEquals(
-                "guard-db-retirement-settled",
-                JSONObject(InstallProgress.json()).getJSONObject("presentation").getString("code"),
-            )
             assertEquals(
                 GuardDbTerminalRetirementState.COMPLETE,
                 (fixture.store.load() as GuardDbTerminalRetirementLoad.Valid).retirement.state,
@@ -177,6 +176,35 @@ class GuardDbTerminalRetirementRoutesTest {
             assertEquals(HttpStatusCode.OK, postRetirement(fixture.body, DIRECT_PEER).status)
             assertEquals(1, fixture.transport.longCommands.size)
         }
+
+    @Test fun `terminal evidence is retired only after the panel itself is asked and approves`() {
+        val panel = LocalApprovalBroker.instance
+        var approvalId: String? = null
+        PaneldServerHttpFixture().use { server ->
+            val fixture = fixture()
+            val production = guardDbBootstrapDependencies(
+                server.context, server.config, CoroutineScope(SupervisorJob()), server.pending, fixture.staging,
+                remoteDebugOff = { error("Unexpected debug read") },
+            )
+            try {
+                testApplication {
+                    install(fixture, fixture.dependencies().copy(authorize = production.terminalRetirement!!.authorize))
+
+                    val challenged = postRetirement(fixture.body, DIRECT_PEER)
+                    assertEquals(HttpStatusCode.Accepted, challenged.status)
+                    approvalId = JSONObject(challenged.bodyAsText()).getString("approval_id")
+                    assertEquals(DIRECT_PEER, panel.pending().singleOrNull { it.id == approvalId }?.peer)
+                    assertTrue(fixture.transport.longCommands.isEmpty())
+
+                    assertTrue(panel.approve(approvalId!!))
+                    assertEquals(HttpStatusCode.OK, postRetirement(fixture.body, DIRECT_PEER).status)
+                    assertEquals(listOf(fixture.retireCommand), fixture.transport.longCommands)
+                }
+            } finally {
+                approvalId?.let(panel::deny)
+            }
+        }
+    }
 
     @Test fun `physical approval is bound to the same direct LAN peer and is one use`() =
         testApplication {
@@ -603,7 +631,10 @@ class GuardDbTerminalRetirementRoutesTest {
         )
     }
 
-    private fun ApplicationTestBuilder.install(fixture: Fixture) {
+    private fun ApplicationTestBuilder.install(
+        fixture: Fixture,
+        dependencies: GuardDbTerminalRetirementRouteDependencies = fixture.dependencies(),
+    ) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
                 context.mutableOriginConnectionPoint.remoteAddress =
@@ -611,7 +642,7 @@ class GuardDbTerminalRetirementRoutesTest {
             }
             routing {
                 route("/api/v1/guard-db") {
-                    guardDbTerminalRetirementRoute(fixture.dependencies(), fixture.staging)
+                    guardDbTerminalRetirementRoute(dependencies, fixture.staging)
                 }
             }
         }

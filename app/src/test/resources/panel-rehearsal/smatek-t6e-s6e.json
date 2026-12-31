@@ -1,0 +1,81 @@
+{
+  "id": "smatek-t6e-s6e",
+  "evidence": "spec",
+  "source": "Firmware analysis (Smatek T6E/S6E SY-PX30-T6E-V1.0 Android 8.1)",
+  "facts": {
+    "model": "px30_evb",
+    "device": "px30_evb",
+    "productVersion": "",
+    "buildDisplay": "px30_evb-userdebug 8.1.0",
+    "px30EvbVariant": "smatek-t6e",
+    "board": "rk30sdk",
+    "product": "px30_evb",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": true,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 115.0,
+    "proximity": {
+      "kind": "hal_scalar",
+      "clearRaw": 5.0,
+      "nearRaw": 0.0
+    },
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempCenti": 2120,
+      "helperHumidityCenti": 5300
+    }
+  },
+  "expect": {
+    "screenOffRoute": "su-blpower",
+    "screenOffMechanism": "helper_blpower",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 145,
+    "brightnessSettingWritten": 145,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 115,
+    "proximity": {
+      "present": true,
+      "kind": "hal_scalar"
+    },
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempReported": "21.2",
+      "helperHumidityReported": "53"
+    }
+  }
+}

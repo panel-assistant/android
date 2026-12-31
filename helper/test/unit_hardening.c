@@ -319,6 +319,8 @@ static void test_screen_and_blset_bounds(void) {
     rmdir(dev); rmdir(root);
 }
 
+static void test_led_class_verbs(void);
+
 static void test_part4_overflow_and_bounds(void) {
     // perf.c: 64-bit unsigned jiffies handle sums above INT64_MAX cleanly and reject u64 wrap.
     uint64_t j = 0, rss = 0;
@@ -347,4 +349,154 @@ static void test_part4_overflow_and_bounds(void) {
     CHECK(cht8305_test_resolve_direct(1, LONG_MAX, 1, LONG_MIN, &t, &h) &&
           t == want_max && h == want_min,
           "cht8305 milli_to_centi handles LONG_MAX and LONG_MIN without signed overflow\n");
+
+    test_led_class_verbs();
+}
+
+static void test_led_class_verbs(void) {
+    char root[] = "/tmp/hapaneld-led-class-XXXXXX";
+    CHECK(mkdtemp(root) != NULL, "LED class test root created\n");
+    char outside[] = "/tmp/hapaneld-led-out-XXXXXX";
+    CHECK(mkdtemp(outside) != NULL, "LED outside test dir created\n");
+
+    char led_r_dir[256], led_r_file[256], hazard_dir[256], hazard_file[256];
+    char sym_dir[256], sym_file[256], escape_dir[256], out_file[256], dir_attr[256], missing_dir[256], missing_file[256];
+    snprintf(led_r_dir, sizeof led_r_dir, "%s/led_r", root);
+    snprintf(led_r_file, sizeof led_r_file, "%s/brightness", led_r_dir);
+    snprintf(hazard_dir, sizeof hazard_dir, "%s/avs-pwm-led", root);
+    snprintf(hazard_file, sizeof hazard_file, "%s/avsux_select", hazard_dir);
+    snprintf(sym_dir, sizeof sym_dir, "%s/sym_led", root);
+    snprintf(sym_file, sizeof sym_file, "%s/brightness", sym_dir);
+    snprintf(escape_dir, sizeof escape_dir, "%s/escape_dev", root);
+    snprintf(out_file, sizeof out_file, "%s/brightness", outside);
+    snprintf(dir_attr, sizeof dir_attr, "%s/dir_attr", root);
+    snprintf(missing_dir, sizeof missing_dir, "%s/missing_dev", root);
+    snprintf(missing_file, sizeof missing_file, "%s/brightness", missing_dir);
+
+    CHECK(mkdir(led_r_dir, 0700) == 0 && mkdir(hazard_dir, 0700) == 0 &&
+          mkdir(sym_dir, 0700) == 0 && mkdir(dir_attr, 0700) == 0 &&
+          mkdir(missing_dir, 0700) == 0, "LED test subdirectories created\n");
+    char dir_attr_sub[300];
+    snprintf(dir_attr_sub, sizeof dir_attr_sub, "%s/brightness", dir_attr);
+    CHECK(mkdir(dir_attr_sub, 0700) == 0, "LED dir attribute fixture created\n");
+
+    int fd = open(led_r_file, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    CHECK(fd >= 0 && write(fd, "0\n", 2) == 2, "LED brightness fixture seeded\n");
+    if (fd >= 0) close(fd);
+    fd = open(hazard_file, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    CHECK(fd >= 0 && write(fd, "keep\n", 5) == 5, "LED hazard fixture seeded\n");
+    if (fd >= 0) close(fd);
+    fd = open(out_file, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    CHECK(fd >= 0 && write(fd, "keep\n", 5) == 5, "LED outside fixture seeded\n");
+    if (fd >= 0) close(fd);
+    CHECK(symlink(out_file, sym_file) == 0, "LED leaf symlink fixture created\n");
+    CHECK(symlink(outside, escape_dir) == 0, "LED escaping device symlink fixture created\n");
+
+    led_set_class_root_for_test(root);
+    char out[64], buf[64];
+
+    // Valid LEDCHECK and LED write (numeric and token payloads).
+    dispatch_reply("LEDCHECK /sys/class/leds/led_r/brightness", out, sizeof out);
+    CHECK(strcmp(out, "OK\n") == 0, "LEDCHECK accepts regular LED-class attribute (got '%s')\n", out);
+    dispatch_reply("LED /sys/class/leds/led_r/brightness 128", out, sizeof out);
+    read_text_file(led_r_file, buf, sizeof buf);
+    CHECK(strcmp(out, "OK\n") == 0 && strcmp(buf, "128\n") == 0,
+          "LED writes numeric payload to LED-class node (reply='%s' content='%s')\n", out, buf);
+    dispatch_reply("LED /sys/class/leds/led_r/brightness o", out, sizeof out);
+    read_text_file(led_r_file, buf, sizeof buf);
+    CHECK(strcmp(out, "OK\n") == 0 && strcmp(buf, "o\n") == 0,
+          "LED writes token payload to LED-class node (reply='%s' content='%s')\n", out, buf);
+
+    // Every non-LED-class path, traversal, malformed segment, and forbidden attribute is refused.
+    static const char *const bad_paths[] = {
+        "/sys/class/adw/adwdev/adwred",
+        "/sys/class/gpio/led_r/brightness",
+        "/sys/class/leds_ctrl/leds",
+        "/sys/devices/platform/leds/red_enable",
+        "/sys/class/backlight/backlight/brightness",
+        "/sys/class/relay/relay1/value",
+        "/sys/class/gpio/export",
+        "/dev/ledjni",
+        "/proc/vendor/led_ctrl",
+        "leds/led_r/brightness",
+        "/sys/class/leds",
+        "/sys/class/leds/",
+        "/sys/class/leds/led_r",
+        "/sys/class/leds/led_r/power/control",
+        "/sys/class/leds/../backlight/brightness",
+        "/sys/class/leds/led_r/../../gpio/export",
+        "/sys/class/leds/./led_r/brightness",
+        "/sys/class/leds//led_r/brightness",
+        "/sys/class/leds/led_r//brightness",
+        "/sys/class/leds/led_r/brightness/",
+        "/sys/class/leds/led_r\\brightness",
+        "/sys/class/leds/.hidden/brightness",
+        "/sys/class/leds/-dash/brightness",
+        "/sys/class/leds/led_r/uevent",
+        "/sys/class/leds/led_r/trigger",
+        "/sys/class/leds/led_r/max_brightness",
+        "/sys/class/leds/led_r/subsystem",
+        "/sys/class/leds/led_r/device",
+        "/sys/class/leds/led_r/power",
+        "/sys/class/leds/avs-pwm-led/avsux_select",
+        "/sys/class/leds/avs-pwm-led/AVSUX_SELECT",
+        "/sys/class/leds/avs-pwm-led/custom_animation",
+    };
+    for (size_t i = 0; i < sizeof bad_paths / sizeof bad_paths[0]; i++) {
+        char cmd[256];
+        snprintf(cmd, sizeof cmd, "LED %s 1", bad_paths[i]);
+        dispatch_reply(cmd, out, sizeof out);
+        CHECK(strcmp(out, "ERR\n") == 0, "LED refuses %s (got '%s')\n", bad_paths[i], out);
+        snprintf(cmd, sizeof cmd, "LEDCHECK %s", bad_paths[i]);
+        dispatch_reply(cmd, out, sizeof out);
+        CHECK(strcmp(out, "ERR\n") == 0, "LEDCHECK refuses %s (got '%s')\n", bad_paths[i], out);
+    }
+    read_text_file(hazard_file, buf, sizeof buf);
+    CHECK(strcmp(buf, "keep\n") == 0, "LED never writes forbidden avsux_select node (content='%s')\n", buf);
+
+    // Leaf symlink, escaping device symlink, directory target, and missing file are refused.
+    dispatch_reply("LED /sys/class/leds/sym_led/brightness 1", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "LED refuses leaf symlink via O_NOFOLLOW (got '%s')\n", out);
+    dispatch_reply("LEDCHECK /sys/class/leds/sym_led/brightness", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "LEDCHECK refuses leaf symlink via O_NOFOLLOW (got '%s')\n", out);
+    dispatch_reply("LED /sys/class/leds/escape_dev/brightness 1", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "LED refuses device symlink escaping LED class (got '%s')\n", out);
+    dispatch_reply("LEDCHECK /sys/class/leds/escape_dev/brightness", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "LEDCHECK refuses device symlink escaping LED class (got '%s')\n", out);
+    read_text_file(out_file, buf, sizeof buf);
+    CHECK(strcmp(buf, "keep\n") == 0, "LED symlink refusals leave outside file untouched (content='%s')\n", buf);
+
+    dispatch_reply("LED /sys/class/leds/dir_attr/brightness 1", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "LED refuses directory attribute target (got '%s')\n", out);
+    dispatch_reply("LEDCHECK /sys/class/leds/dir_attr/brightness", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "LEDCHECK refuses directory attribute target (got '%s')\n", out);
+
+    dispatch_reply("LED /sys/class/leds/missing_dev/brightness 1", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0 && access(missing_file, F_OK) != 0,
+          "LED refuses missing node without creating it (got '%s')\n", out);
+    dispatch_reply("LEDCHECK /sys/class/leds/missing_dev/brightness", out, sizeof out);
+    CHECK(strcmp(out, "ERR\n") == 0, "LEDCHECK refuses missing node (got '%s')\n", out);
+
+    // Malformed argument framing and overlong payloads are refused without modifying led_r_file.
+    static const char *const bad_cmds[] = {
+        "LED",
+        "LED /sys/class/leds/led_r/brightness",
+        "LED /sys/class/leds/led_r/brightness ",
+        "LED /sys/class/leds/led_r/brightness 1 extra",
+        "LED /sys/class/leds/led_r/brightness  1",
+        "LED /sys/class/leds/led_r/brightness 12345678901234567",
+        "LEDCHECK",
+        "LEDCHECK /sys/class/leds/led_r/brightness extra",
+    };
+    for (size_t i = 0; i < sizeof bad_cmds / sizeof bad_cmds[0]; i++) {
+        dispatch_reply(bad_cmds[i], out, sizeof out);
+        CHECK(strcmp(out, "ERR\n") == 0, "LED framing rejects '%s' (got '%s')\n", bad_cmds[i], out);
+    }
+    read_text_file(led_r_file, buf, sizeof buf);
+    CHECK(strcmp(buf, "o\n") == 0, "rejected LED commands leave node unchanged (content='%s')\n", buf);
+
+    led_set_class_root_for_test(NULL);
+    unlink(sym_file); unlink(escape_dir); unlink(led_r_file); unlink(hazard_file); unlink(out_file);
+    rmdir(dir_attr_sub); rmdir(dir_attr); rmdir(missing_dir); rmdir(sym_dir); rmdir(hazard_dir); rmdir(led_r_dir);
+    rmdir(root); rmdir(outside);
 }

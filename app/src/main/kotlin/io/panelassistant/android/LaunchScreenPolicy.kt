@@ -1,10 +1,26 @@
 package io.panelassistant.android
 
+import android.content.Intent
 import io.panelassistant.android.control.SystemController
 
 internal enum class LaunchDestination {
     INTRO,
     DASHBOARD,
+}
+
+/** Who opened the launch screen. */
+internal enum class LaunchEntry {
+    ADMIN_TILE,
+    APP_ICON,
+
+    /** Nobody at the panel: an app update, an install over ADB, or the dashboard with nothing to show. */
+    UNASKED,
+}
+
+internal fun launchEntry(categories: Set<String>?, explicitAdminEntry: Boolean): LaunchEntry = when {
+    explicitAdminEntry -> LaunchEntry.ADMIN_TILE
+    categories?.contains(Intent.CATEGORY_LAUNCHER) == true -> LaunchEntry.APP_ICON
+    else -> LaunchEntry.UNASKED
 }
 
 internal data class LaunchScreenDecision(
@@ -87,7 +103,10 @@ internal fun restoreLaunchIntro(
     )
 }
 
-/** Pure policy for ha-paneld's launcher/QR screen. Recovery always wins over kiosk convenience. */
+/**
+ * Pure policy for ha-paneld's launcher/QR screen. Recovery always wins: with no dashboard to open, every
+ * start shows it. Otherwise only a person asking for it sees it, never a panel that has just updated.
+ */
 internal object LaunchScreenPolicy {
     fun decide(
         kioskEnabled: Boolean,
@@ -97,9 +116,10 @@ internal object LaunchScreenPolicy {
         dashboardRecoveryBlocked: Boolean,
         currentVersionCode: Long,
         lastShownVersionCode: Long?,
-        explicitAdminEntry: Boolean,
+        entry: LaunchEntry,
     ): LaunchScreenDecision {
-        if (explicitAdminEntry || !kioskEnabled) return LaunchScreenDecision(LaunchDestination.INTRO)
+        val fromIcon = entry == LaunchEntry.APP_ICON
+        if (entry == LaunchEntry.ADMIN_TILE || (fromIcon && !kioskEnabled)) return LaunchScreenDecision(LaunchDestination.INTRO)
         if (!PostUpdateReturnPolicy.dashboardReady(
                 configuredRenderer = configuredRenderer,
                 builtInUrlConfigured = builtInUrlConfigured,
@@ -109,7 +129,7 @@ internal object LaunchScreenPolicy {
         ) {
             return LaunchScreenDecision(LaunchDestination.INTRO)
         }
-        if (configuredRenderer == SystemController.BUILTIN_DASHBOARD &&
+        if (fromIcon && configuredRenderer == SystemController.BUILTIN_DASHBOARD &&
             lastShownVersionCode != currentVersionCode
         ) {
             return LaunchScreenDecision(

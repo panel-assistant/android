@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">O sensor não consegue detetar de forma fiável quando está aqui, por isso a deteção de presença continua desativada. Mantenha as mãos baixas.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">O sensor não conseguiu detetar de forma fiável quando estava na posição habitual de utilização do painel, por isso a deteção de presença vai continuar desativada. Fique onde está e mantenha as mãos baixas. A seguir, vou testar um gesto com a mão.</string>
     <string name="proximity_wizard_review_wave_only">Deteção de presença indisponível.\nGesto validado.</string>
-    <string name="proximity_wizard_review_neither">Não foi possível validar a presença nem o gesto. As definições anteriores serão mantidas.</string>
     <string name="proximity_wizard_saved_wave_only">Definições do gesto guardadas.\nA deteção de presença está indisponível.</string>
     <string name="proximity_wizard_prepare">Prepare-se</string>
     <string name="proximity_wizard_prepare_hint">O próximo passo começa automaticamente.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Definições de proximidade guardadas</string>
     <string name="proximity_wizard_saving">A guardar a calibração…</string>
     <string name="proximity_wizard_saving_hint">Aguarde enquanto as suas definições são guardadas.</string>
-    <string name="proximity_wizard_saved_hint">A ativação por gesto usa estas definições quando está ativa. Continua a poder tocar no ecrã para o ativar.</string>
-    <string name="proximity_wizard_cancelled">Configuração cancelada</string>
+    <string name="proximity_wizard_saved_hint">A ativação por gesto usa estas definições quando está ativa.</string>
     <string name="proximity_wizard_unchanged">As definições de proximidade anteriores foram mantidas.</string>
     <string name="proximity_wizard_timed_out">Tempo de configuração esgotado</string>
-    <string name="proximity_wizard_failed">Não foi possível verificar o sensor</string>
     <string name="proximity_wizard_unavailable">A configuração já não está ativa</string>
-    <string name="proximity_wizard_unavailable_hint">Your previous settings have been kept. You can start setup again from the configuration page.</string>
     <string name="proximity_wizard_binary">Este sensor só deteta se há algo perto ou se a área está livre. Não é possível ajustar a distância de deteção.</string>
     <string name="proximity_wizard_progress">Verificações concluídas com êxito: %1$d de %2$d</string>
     <string name="proximity_wizard_time">Tempo restante: %1$d s</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Guardar</string>
     <string name="proximity_wizard_cancel">Cancelar</string>
     <string name="proximity_wizard_done">Concluir</string>
-    <string name="proximity_wizard_action_failed">That step could not be completed. Your previous settings are safe.</string>
     <string name="proximity_wizard_speech_waiting">Aproxime uma mão do painel e depois afaste-a. Estou a verificar se o sensor responde.</string>
     <string name="proximity_wizard_speech_intro">Vou aprender onde costuma ficar e depois testar a aproximação rápida da mão para ativar o ecrã. Observe o valor bruto em destaque para encontrar o intervalo útil do sensor. Toque em Começar quando quiser iniciar.</string>
     <string name="proximity_wizard_speech_intro_binary">Este sensor só indica se há algo perto ou se a área está livre, pelo que não é possível ajustar a distância de deteção. Vou verificar a direção do sinal e se é fiável para a deteção de presença e para os gestos de ativação. Toque em Começar quando quiser iniciar.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">A deteção de presença e os gestos de ativação foram validados. Selecione Guardar para usar estas medições ou Cancelar para manter as definições anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">A deteção de presença foi validada, mas não foi possível validar um gesto de ativação distinto. Selecione Guardar para usar a deteção de presença ou Cancelar para manter as definições anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">O gesto de ativação foi validado, mas a deteção de presença normal não foi. Selecione Guardar para usar a ativação por gesto ou Cancelar para manter as definições anteriores.</string>
-    <string name="proximity_wizard_speech_review_neither">Não consegui verificar de forma fiável a deteção de presença nem os gestos de ativação. As definições anteriores serão mantidas.</string>
-    <string name="proximity_wizard_speech_saved_both">As definições de proximidade foram guardadas. A deteção de presença e a ativação por gesto já podem usar estas medições. Continua a poder tocar no ecrã para o ativar.</string>
-    <string name="proximity_wizard_speech_saved_presence">As definições de presença foram guardadas. Não estava disponível um gesto de ativação distinto. Continua a poder tocar no ecrã para o ativar.</string>
-    <string name="proximity_wizard_speech_saved_wave">As definições do gesto de ativação foram guardadas. A deteção de presença normal não estava disponível. Continua a poder tocar no ecrã para o ativar.</string>
-    <string name="proximity_wizard_speech_cancelled">A configuração foi cancelada. As definições de proximidade anteriores não foram alteradas.</string>
-    <string name="proximity_wizard_speech_timed_out">O tempo de configuração esgotou-se antes de o sensor ser verificado. As definições de proximidade anteriores não foram alteradas.</string>
-    <string name="proximity_wizard_speech_failed">Não consegui verificar o sensor de forma fiável. As definições de proximidade anteriores não foram alteradas.</string>
+    <string name="proximity_wizard_speech_saved_both">As definições de proximidade foram guardadas. A deteção de presença e a ativação por gesto já podem usar estas medições.</string>
+    <string name="proximity_wizard_speech_saved_presence">As definições de presença foram guardadas. Não estava disponível um gesto de ativação distinto.</string>
+    <string name="proximity_wizard_speech_saved_wave">As definições do gesto de ativação foram guardadas. A deteção de presença normal não estava disponível.</string>
     <string name="proximity_wizard_raw_label">Valor bruto em tempo real</string>
     <string name="proximity_wizard_raw_waiting">a aguardar uma leitura</string>
+    <string name="proximity_wizard_review_nothing_to_save">O sensor não detetou a sua presença aqui nem o seu aceno, pelo que não há nada a guardar. As definições anteriores mantêm-se. Para tentar novamente, toque em Cancelar e reinicie a configuração em Configurar.</string>
+    <string name="proximity_wizard_stopped">Configuração interrompida</string>
+    <string name="proximity_wizard_not_finished">Não foi possível concluir a configuração</string>
+    <string name="proximity_wizard_run_again_hint">Para repetir a configuração, abra Configurar, procure Presença e ativação do ecrã e selecione Configurar a proximidade no painel.</string>
+    <string name="proximity_wizard_last_tap_pending">O painel ainda está a processar o seu último toque. Aguarde um momento e, se nada mudar, toque novamente.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Não consegui detetar a sua presença aqui nem o seu aceno, pelo que não há nada a guardar. As definições anteriores mantêm-se. Para tentar novamente, selecione Cancelar e reinicie a configuração.</string>
+    <string name="proximity_wizard_speech_stopped">A configuração foi interrompida. As definições de proximidade anteriores mantêm-se.</string>
+    <string name="proximity_wizard_speech_took_too_long">A configuração foi interrompida porque demorou mais de cinco minutos. As definições de proximidade anteriores mantêm-se. Selecione Tentar novamente para recomeçar.</string>
+    <string name="proximity_wizard_speech_not_finished">Não foi possível concluir a configuração. As definições de proximidade anteriores mantêm-se. Selecione Tentar novamente para repetir a configuração.</string>
 </resources>

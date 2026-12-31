@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Lendo suas entidades</string>
     <string name="notice_line_reading_entities_total">Lendo suas entidades — %1$s de cerca de %2$s</string>
     <string name="notice_line_building_filter">Montando o conjunto filtrado</string>
-    <string name="notice_line_entities_need_decision">entidades precisam de uma decisão antes que o dashboard abra</string>
     <string name="notice_line_sign_in_needed">Nada pode carregar até que o painel tenha um login do Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">O login salvo parou de funcionar.</string>
     <string name="notice_line_setup_question">Ainda há uma pergunta de configuração neste painel</string>
-    <string name="notice_attention_explanation">Não há nada de errado com o Home Assistant. O painel precisa de uma resposta sobre verificações de segurança encontradas ao ler suas entidades antes de poder abrir o dashboard.</string>
     <string name="notice_qr_sign_in">Escaneie para entrar pelo celular</string>
     <string name="notice_qr_sign_in_again">Escaneie para entrar de novo pelo celular</string>
     <string name="notice_qr_set_up">Escaneie para configurar este painel pelo celular</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">“%1$s”</string>
     <string name="network_chip_echoes_lost">%1$d de %2$d verificações de rede para o Home Assistant perdidas em %3$d rajadas</string>
     <string name="network_chip_echo_time">As verificações de rede para o Home Assistant levam %1$s no percentil 95</string>
+    <string name="notice_line_checks_need_decision">é preciso decidir sobre as verificações das entidades antes de iniciar a filtragem</string>
+    <string name="notice_checks_explanation">Está tudo certo com o Home Assistant. Ao ler suas entidades, o painel encontrou verificações de segurança que exigem sua resposta antes de iniciar a filtragem. Escolha uma opção nesta tela. Caso contrário, o dashboard será aberto sem o filtro em até dois minutos.</string>
+    <string name="voice_failed_hint">O painel ouviu você, mas não recebeu resposta. Antes de pedir de novo, confira se o pedido já foi atendido.</string>
+    <string name="broadcast_from">Transmissão de %1$s</string>
+    <string name="microphone_on">Microfone ligado</string>
 </resources>

@@ -142,7 +142,10 @@ class PendingHomeShutdownFlushTest {
             val preferences = SqliteStatePreferences(store, writer)
             check(preferences.edit().putInt("x", 0).putInt("y", 0).commit())
             armed.set(true)
-            writer.submit { gate.await(5, TimeUnit.SECONDS) }
+            val held = CountDownLatch(1)
+            writer.submit { held.countDown(); gate.await(5, TimeUnit.SECONDS) }
+            // Until the writer has taken the gate, the gate itself is the one task in the queue.
+            assertTrue("the writer is held", held.await(5, TimeUnit.SECONDS))
             val flush = thread { preferences.flush(5_000) }
             assertTrue("the flush was queued", waitUntil { writer.queue.size == 1 })
             preferences.edit().putInt("x", 1).apply()

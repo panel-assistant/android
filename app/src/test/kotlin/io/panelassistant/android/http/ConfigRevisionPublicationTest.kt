@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.RevisionRing
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.persistence.StateQuiescence
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.ConfigUpgradeBackup
@@ -54,10 +55,32 @@ class ConfigRevisionPublicationTest {
             }
         }
 
+    @Test fun `the revision an app upgrade keeps holds the owner's own choice of what Home Assistant sees`() =
+        withFullReadServer { config, fixture ->
+            // One setting shared by default and one not, each switched the other way.
+            val chosen = listOf("touch_sound", "microphone_mute").associateWith { key ->
+                !requireNotNull(SettingsRegistry.spec(key)).haExposedByDefault
+            }
+            assertEquals(setOf(true, false), chosen.values.toSet())
+            chosen.forEach { (key, shared) -> config.setHaExposed(key, shared) }
+            val warnings = mutableListOf<String>()
+
+            AppInstaller.prepareSelfReplace(
+                snapshot = { ConfigUpgradeBackup.snapshot(config, fixture.directory) },
+                quiesce = { StateQuiescence { } },
+                warn = warnings::add,
+            )
+
+            assertEquals(emptyList(), warnings)
+            val kept = RevisionStore(fixture.directory).list().single().second.values
+            assertEquals("Contract panel", kept["friendly_name"])
+            assertEquals(chosen.mapValues { it.value.toString() }, chosen.mapValues { kept["ha_expose_${it.key}"] })
+        }
+
     @Test fun `a revision publication failure still quiesces the app upgrade and keeps the old history`() =
         withFullReadServer { config, fixture ->
             val store = RevisionStore(fixture.directory)
-            val directory = File(fixture.directory, "config-revisions")
+            val directory = File(fixture.directory, "config-revisions").apply { mkdirs() }
             // Future ids let a directory reliably block the next revision's atomic rename.
             val newest = System.currentTimeMillis() + 60_000
             val oldest = newest - RevisionRing.MAX + 1

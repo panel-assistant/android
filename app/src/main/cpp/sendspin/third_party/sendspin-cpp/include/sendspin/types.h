@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace sendspin {
 
@@ -33,15 +34,27 @@ enum class SendspinGoodbyeReason : uint8_t {
     SHUTDOWN,            // Client is shutting down
     RESTART,             // Client is restarting
     USER_REQUEST,        // User explicitly requested disconnect
-    UNAUTHORIZED,        // Server requested an activity the client's trust level does not permit
+    UNAUTHORIZED,        // Session not permitted its activities or roles, or its record revoked
     PAIRING_REQUIRED,    // Server requested playback but client requires pairing first
     CONCURRENT_ATTEMPT,  // Incoming connection rejected because another is already admitted
     UNPAIRED,            // Server unpaired this device via server/unpair
 };
 
-/// @brief Server identity fields received in server/hello messages
-struct ServerInformationObject {
+/// @brief Server identity fields received in server/hello messages, returned by
+/// SendspinClient::server_information(), whose views' lifetime it documents
+struct ServerInformation {
+    std::string_view server_id{};
+    /// At most 64 bytes in UTF-8, cut at a character boundary
+    std::string_view name{};
+};
+
+/// @brief ServerInformation with each field copied into a std::string
+/// @deprecated Use ServerInformation, returned by SendspinClient::server_information(); removed
+/// in v0.11.0.
+struct [[deprecated("use ServerInformation and server_information(); removed in "
+                    "v0.11.0")]] ServerInformationObject {
     std::string server_id{};
+    /// At most 64 bytes in UTF-8, cut at a character boundary
     std::string name{};
 };
 
@@ -51,8 +64,27 @@ enum class SendspinPlaybackState : uint8_t {
     STOPPED,  // Group playback is stopped
 };
 
-/// @brief Group membership and playback state delta received in group/update messages
-struct GroupUpdateObject {
+/// @brief Group playback state and membership: the fields the group/update messages since the
+/// last call changed, handed to SendspinClientListener::on_group_state(), or the state
+/// SendspinClient::group_state() merges from them
+///
+/// Each field has no value when those messages leave it unchanged, or, in the merged state, until
+/// an update sets it. The views' lifetime is the callback's, or for the merged state the one
+/// group_state() documents.
+struct GroupState {
+    std::optional<SendspinPlaybackState> playback_state{};
+    /// 43 base64url characters, or empty when cleared; a server id in another form is reported as
+    /// its SHA-256 in base64url
+    std::optional<std::string_view> group_id{};
+    /// At most 64 bytes in UTF-8, cut at a character boundary
+    std::optional<std::string_view> group_name{};
+};
+
+/// @brief GroupState with each text field copied into a std::string
+/// @deprecated Use GroupState, handed to SendspinClientListener::on_group_state() and returned by
+/// SendspinClient::group_state(); removed in v0.11.0.
+struct [[deprecated("use GroupState, on_group_state() and group_state(); removed in "
+                    "v0.11.0")]] GroupUpdateObject {
     std::optional<SendspinPlaybackState> playback_state{};
     std::optional<std::string> group_id{};
     std::optional<std::string> group_name{};
@@ -67,20 +99,13 @@ enum class MemoryLocation : uint8_t {
 };
 
 // ============================================================================
-// Encryption / trust types (public API surface)
+// Pairing types (public API surface)
 // ============================================================================
-
-/// @brief Trust level of an active connection, from the PSK category matched during the Noise
-/// handshake
-enum class ConnectionTrust : uint8_t {
-    NONE,  // No long-term pairing record; Sentinel or Pairing PSK was used.
-    USER,  // Long-term pairing record matched; connection is from a paired server.
-};
 
 /// @brief Reason a pairing exchange was aborted.
 ///
 /// Mirrors the wire values in the Sendspin pairing protocol.
-/// Carried by SendspinClientListener::on_pairing_failed().
+/// Carried by SendspinClientListener::on_pairing_aborted().
 enum class SendspinPairAbortReason : uint8_t {
     ATTEMPT_TIMEOUT,        // Server did not complete the exchange in time.
     CONCURRENT_ATTEMPT,     // Another pairing attempt is already in progress.

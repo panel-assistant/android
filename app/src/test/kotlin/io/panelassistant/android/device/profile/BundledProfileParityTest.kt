@@ -15,6 +15,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import org.snakeyaml.engine.v2.api.Dump
+import org.snakeyaml.engine.v2.api.DumpSettings
+import org.snakeyaml.engine.v2.api.Load
+import org.snakeyaml.engine.v2.api.LoadSettings
+import org.snakeyaml.engine.v2.schema.JsonSchema
 
 /**
  * Contract for the actual YAML catalog packaged into the APK. The catalog bytes, not deleted Kotlin
@@ -164,9 +169,8 @@ class BundledProfileParityTest {
      * the arc visibly missed on each until they were declared. A board with no camera declares nothing.
      */
     @Test fun everyCameraPanelDeclaresWhereItsLensIs() {
-        // The Portal 10" (2nd gen) lens sits at the top LEFT. The schema can only describe a lens above
-        // the centre of the active area, so no offset would place the arc over it; it declares none
-        // until the schema gains a horizontal lens position.
+        // The Portal 10" (2nd gen) lights its own hardware green camera LED (`hardware.camera_own_light: true`),
+        // so ha-paneld draws no on-screen arc and no horizontal lens position is needed for it.
         val cameras = bundled.filter {
             it.document.hardware.cameraDeclared == true && it.document.id !in OFF_CENTRE_LENS_IDS
         }
@@ -290,6 +294,26 @@ class BundledProfileParityTest {
         assertEquals(false, plainReparsed.platform.hasNativeNavbar)
     }
 
+    @Test fun aProfileThatOmitsEveryOptionalListReadsBackAsItWasWritten() {
+        val optional = ProfileMetadata.schema.fields
+            .filter { !it.required && it.type.endsWith("[]") }.map { it.path.removeSuffix("[]") }.toSet()
+        fun strip(value: Any?, path: String): Any? = when (value) {
+            is Map<*, *> -> value.mapKeys { (key, _) -> if (path.isEmpty()) "$key" else "$path.$key" }
+                .filterKeys { it !in optional }.entries.associate { (at, child) -> at.substringAfterLast('.') to strip(child, at) }
+            is List<*> -> value.map { strip(it, "$path[]") }
+            else -> value
+        }
+        val load = Load(LoadSettings.builder().setSchema(JsonSchema()).build())
+        val dump = Dump(DumpSettings.builder().setSchema(JsonSchema()).build())
+        for (loaded in bundled) {
+            val sparse = ProfileYaml.parse(dump.dumpToString(strip(load.loadFromString(loaded.rawYaml), "")))
+            val document = requireNotNull(sparse.document) { "${loaded.document.id}: ${sparse.issues}" }
+            assertTrue(loaded.document.id, document.metadata.testedFirmware.isEmpty() && document.metadata.limitations.isEmpty())
+            val reread = ProfileYaml.parse(ProfileYaml.serialize(document))
+            assertEquals("${loaded.document.id}: ${reread.issues}", document, reread.document)
+        }
+    }
+
     @Test fun vendorHomePackagesSurviveASerializeParseRoundTrip() {
         val shelly = bundledById.getValue("shelly-wall-display-x2i").document
         val reparsed = requireNotNull(ProfileYaml.parse(ProfileYaml.serialize(shelly)).document)
@@ -411,8 +435,11 @@ class BundledProfileParityTest {
         )
         featureBearing.forEach { source ->
             assertEquals(
-                "${source.document.id} uses schema fields introduced in rc1",
+                "${source.document.id} uses schema fields introduced in rc1/rc2",
                 when {
+                    source.document.provisioning.software.webView?.launchOptions != null ||
+                        source.document.input.relayInputs.isNotEmpty() ||
+                        source.document.hardware.cameraOwnLight -> "1.1.0-rc2"
                     source.document.provisioning.software.webView?.let {
                         it.abis.isNotEmpty() || it.providers.isNotEmpty() || it.maxMajor != null
                     } == true || source.document.hardware.ezspMode != null ||
@@ -1169,6 +1196,7 @@ class BundledProfileParityTest {
         ResolutionFixture("s9e rk3566_r with S9_Android firmware", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.0.2"), "s9e"),
         ResolutionFixture("s9e rk3566_r with S9_Android firmware and smatek navbar true", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.1.0", smatekShowNavigationBar = "true"), "s9e"),
         ResolutionFixture("s9e rk3566_r with S9_Android firmware and smatek navbar false", DeviceFacts("rk3566_r", "rk3566_r", "S9_Android_1.0.2", smatekShowNavigationBar = "false"), "s9e"),
+        ResolutionFixture("s9e PoE firmware", DeviceFacts("rk3566_r", "rk3566_r", "S9_AndroidPOE_1.0.1"), "s9e"),
         ResolutionFixture("generic rk3566_r without S9_Android firmware stays generic", DeviceFacts("rk3566_r", "rk3566_r", "", smatekShowNavigationBar = ""), "generic"),
         ResolutionFixture("generic rk3566_r with smatek navbar alone stays generic", DeviceFacts("rk3566_r", "rk3566_r", "", smatekShowNavigationBar = "true"), "generic"),
         ResolutionFixture("nspanel pro with smatek navbar stays nspanel", DeviceFacts("PX30_EVB", "px30_evb", "NSPanel120P_4.0.12", smatekShowNavigationBar = "true"), "nspanel-pro"),
@@ -1416,27 +1444,27 @@ class BundledProfileParityTest {
             "generic.yaml" to "16088624128aa375bc28fb747e535f93aa43c65881b5041a6fedc3ce4de056d2",
             "meta-portal.yaml" to "2ea15bb298b4533cafa1cf96c9a58c26112499d88d77bb1117348a3cc5d3e411",
             "meta-portal-10-gen1.yaml" to "9cbd812ab15ff777dfecf8ef63ae350f58445cf08a353f8b58575f76f9b721e2",
-            "meta-portal-10-gen2.yaml" to "2927dfce784b9beb9ed30a9b82338297b648a7d73bcd4a0326d137941f52cd33",
+            "meta-portal-10-gen2.yaml" to "2f5ebd8765551e211f5e1e6aecd20003f585ee43413f87f0f2c58491d07de746",
             "meta-portal-plus-gen1.yaml" to "54dc80ffc6b92181c7c0487829b3a96c41d14fe519831f3e247f4878a62371e4",
             "meta-portal-go.yaml" to "414a13248292791f32e257ab442e6d5240c54ea4820f184154ecbc24e5a34e54",
             "nspanel-pro.yaml" to "229515a941c6c7531daa0a69b24c27cf206a41b510523e2237d0f830f6335843",
-            "nspanel-pro-gen2.yaml" to "ce93d84541a3b9d62a0d4bac6a247123c248666b6e83d0d608b32315c600921d",
-            "s9e.yaml" to "93076b408f615f7494768d8502c51361d3e09ffaf6df13375d9a2df925134c3a",
+            "nspanel-pro-gen2.yaml" to "4c46439a226e8123b2eaa827208ae59db178683ba8863fbb4f0ba1d34332ce16",
+            "s9e.yaml" to "09af9f45c98613b55925e87aa1b1cc67fe3567f8a960d29136ed85b443cbdcbe",
             "shelly-wall-display-d1.yaml" to "226c2c075b07f451fd44dc97c605c071227565fa44a1b150452c6e58048a5eeb",
             "shelly-wall-display-u1.yaml" to "2349728d86bacb814eff65244f8de4296ca334de92e16997e59eeac94a282228",
-            "shelly-wall-display-v2.yaml" to "68520dc16295d169039c61f02df9aa38a39c28f47da6cefe7cb01b9d3caa117b",
-            "shelly-wall-display-x1.yaml" to "15859d49a5655923258ba3ddd0964dab605b946e7a4f6e4a581307cb56e9a97b",
+            "shelly-wall-display-v2.yaml" to "205f370588d08e5f5918a61f697d94eb534423d1a003077d67cf2e6b561e79c9",
+            "shelly-wall-display-x1.yaml" to "d5e81ffe2c180bceca2eb354852a323e849ca9c5fe0f78c05357c12bd38b785b",
             "shelly-wall-display-x1i.yaml" to "7b48d01a568636f91a7108424f4a7d33e612b44830106fb32bcadb8b795893f7",
-            "shelly-wall-display-x2.yaml" to "bc2dc72cd1f68e4babdab69277d1e02330b17e95b93184d333c152defc7807ba",
-            "shelly-wall-display-xl.yaml" to "18b5a68b1e692d6bc0e4f8dbd1ae1d53daea57d3388a7561f88aa729515d70b9",
-            "shelly-wall-display-x2i.yaml" to "7065c4ec52c170262d86da7fe6cfbc8723288e53d038067d6ed2aaea9701fd73",
+            "shelly-wall-display-x2.yaml" to "66445cfe143a0731b9fbbfa7b4585f40ea104e13ba713e82ccf9e79f87d55329",
+            "shelly-wall-display-xl.yaml" to "60f09ce1c132f236ad60645485bb3b11de4911575b300df86b714cd03571e34c",
+            "shelly-wall-display-x2i.yaml" to "c166c767d7183de94b4aea660b015d7b7cdf9366e846ff1785c5425a7e8f0cf1",
             "shelly-wall-display.yaml" to "8e9b5db87620de5756888198c7232d16b33f1fe345c57dff7d830e4f0680c4f7",
-            "smatek-t6e-s6e.yaml" to "4d0d5946f6af74a40a397a31d42c187a49ab20fbb1acb8ed252f0846af9963c3",
-            "smt1019.yaml" to "59f2694919a30ebdeb60b0a5321a09416b5f5ba09967647877497ebcf882a76b",
+            "smatek-t6e-s6e.yaml" to "f48b59bc2e1fb1af86a4f4a73599763d6fef0dbdaaaf17e2a57ef7752bc5425d",
+            "smt1019.yaml" to "496e23be4f9efb02797a2d8b1edac91903a0c352642245acfc668acd49011f62",
             "sunworld-p76s01.yaml" to "7eca6a4e1e280ea6c1d3860e0de2740d256dc25704ff6469f640032d22234ef1",
-            "sznaner-px30.yaml" to "b62f1f7f91099cc6b569b57f2a675e8663237e721b2753d01e62158ea5b5f52d",
-            "sznaner-q10-pro.yaml" to "546320a7b8965e51adbb2c59d7f6c5155d45460b2a506184318f30e1eea1af40",
-            "tpa10.yaml" to "1c485c579ef647f8efd03a238c8d50a288b594c11d0017abc2b3d11aeb23fd58",
+            "sznaner-px30.yaml" to "7fb8999d72dc613cc27ddb7c6caaf6899246780a4c0803492414feb1cf0f8939",
+            "sznaner-q10-pro.yaml" to "7580cb4da067e40717810eb3f42ce58db25e770fe68ae54e4cc8f8c000199500",
+            "tpa10.yaml" to "f0837229508e73e8fc98a14cb8f42ec7d15ed34b112eaf48b2da77143d386d18",
             "wf1589t.yaml" to "d899f9fce75bcd5dc55f10a546896a0164642ba3e4b93aec0300bbb217bfd0a2",
             "zx-smt156.yaml" to "69ff6e739efde26a708390e611370313af109b994eccb760e1daaa0a36e3f0f9",
             "zx-smt97.yaml" to "376d9fcde08908daf0d7d7f52c4f0cf279ca08247e2fa619d6b69c4d02482eee",

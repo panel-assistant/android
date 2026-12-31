@@ -23,11 +23,12 @@ internal class ConfigurePageHandler(
     private val panelAssistantNeedsUpdate: () -> Boolean,
 ) {
     /** [embedded]: rendered for the sidebar's embed link, whose document carries no panel address. */
-    fun body(strings: AppStrings, embedded: Boolean = false): String =
+    fun body(strings: AppStrings, embedded: Boolean = false, wifiLink: Boolean = false): String =
         configureBody(
             strings, sensors.hasProximity(), configureSetupBanners(strings),
             if (embedded) null else LocalAdminEndpoint.externalUrl(localIpv4(), localIpv6(), config.httpPort),
             embedded = embedded,
+            wifiLink = wifiLink,
         )
 
     private fun configureSetupBanners(strings: AppStrings): String {
@@ -55,10 +56,10 @@ internal class ConfigurePageHandler(
         if (haSignInNeededForEffectiveDashboard()) {
             return banners + haSignInBanner(strings)
         }
-        val noRenderer = pageHealth.healthFindings(pageHealth.healthInputs(), "", emptyList()).any { it.kind == HealthAudit.Kind.NO_RENDERER }
+        val noRenderer = pageHealth.healthFindings(pageHealth.healthInputs(), "").firstOrNull { it.kind == HealthAudit.Kind.NO_RENDERER }
         // Only a panel past setup runs a filtered dashboard, so only this path can carry the strategy note.
-        if (!noRenderer) return banners + strategySelectorAllowedBanner(strings)
-        return banners + noRendererNotice(strings)
+        if (noRenderer == null) return banners + strategySelectorAllowedBanner(strings)
+        return banners + noRendererNotice(noRenderer, strings)
     }
 
     // Issue #133 follow-up. With a strategy dashboard's check allowed, cards for entities outside the

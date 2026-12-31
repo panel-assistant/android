@@ -30,6 +30,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Android's package installer for self-updates (silent where Android allows) and for reviewed uploads on helper-only panels. */
 internal object ConfirmedSelfInstaller {
     private const val TAG = "ha-paneld/install"
+    private const val VERIFIER_REFUSAL = "INSTALL_FAILED_VERIFICATION_FAILURE"
     private const val ACTION_PREFIX = "io.panelassistant.android.CONFIRMED_INSTALL."
 
     /** How long the confirmation may wait for a tap before the session is abandoned. */
@@ -74,15 +75,21 @@ internal object ConfirmedSelfInstaller {
         PackageInstaller.STATUS_PENDING_USER_ACTION -> Step.Confirm(report.confirmation)
         PackageInstaller.STATUS_SUCCESS -> Step.Done(InstallOutcome.Succeeded)
         // Android reports both a Cancel tap and a package verifier's rejection as aborted (a Meta
-        // Portal's verifier refuses every app not signed by Meta), so the message names both.
+        // Portal's verifier refuses every app not signed by Meta). Only its code tells them apart;
+        // without that code the message names both. Panel Assistant reads the wording of both
+        // messages and the code, and releases before this one already know "install blocked".
         PackageInstaller.STATUS_FAILURE_ABORTED -> Step.Done(
             InstallOutcome.Retryable(
-                "update not installed: cancelled on the panel or refused by its package verifier" +
-                    report.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty(),
+                if (VERIFIER_REFUSAL in report.message.orEmpty()) {
+                    "install blocked on the panel (Android's package verifier refused it: $VERIFIER_REFUSAL)"
+                } else {
+                    "update not installed: cancelled on the panel or refused by its package verifier" +
+                        report.message?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                },
             ),
         )
         PackageInstaller.STATUS_FAILURE_STORAGE -> Step.Done(
-            InstallOutcome.Retryable("install failed: insufficient storage (${report.message.orEmpty()})"),
+            InstallOutcome.Retryable("install failed: insufficient storage (${report.message.orEmpty()})", noSpace = true),
         )
         PackageInstaller.STATUS_FAILURE_BLOCKED -> Step.Done(
             InstallOutcome.Retryable("install blocked on the panel (${report.message.orEmpty()})"),

@@ -154,10 +154,8 @@ export async function attachUiSocket(server, answer, { record = process.env.UI_S
       const send = (object) => { if (session && session.length < 400) session.push({ out: object }); door.send(JSON.stringify(object)); };
       const { command_id: id } = message;
       if (message.kind === 'command') {
-        // Action channels are accepted without touching the fixture; a setting channel is a settings write.
-        const answered = message.channel === 'reload' || message.channel === 'reboot' ? { outcome: 'applied' }
-          : await reply('settings', { [message.channel]: message.value }, socketUrl);
-        send({ command_id: id, outcome: answered.outcome, ...(answered.code ? { code: answered.code } : {}) });
+        // The two channels the pages command. Any other is refused, as the panel refuses the voice settings' keys.
+        send({ command_id: id, ...(['reload', 'reboot'].includes(message.channel) ? { outcome: 'applied' } : { outcome: 'refused', code: 'unknown_channel' }) });
         return;
       }
       if (message.kind !== 'manage') { send({ command_id: id, outcome: 'refused', code: 'unknown_command' }); return; }

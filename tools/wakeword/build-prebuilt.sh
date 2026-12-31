@@ -28,11 +28,12 @@ readonly MANIFEST="$REPO_ROOT/tools/wakeword/prebuilt/manifest.txt"
 die() { printf 'build-prebuilt: %s\n' "$*" >&2; exit 1; }
 
 # Every file whose bytes can change the library, plus the toolchain pins, hashed in a stable order.
+# Markdown documents in the source folder are left out: no edit to them can change the library.
 source_digest() {
   (
     cd "$REPO_ROOT"
     printf 'ndk %s\ncmake %s\napi %s\n' "$NDK_VERSION" "$CMAKE_VERSION" "$ANDROID_API"
-    find "$SOURCE_DIR" tools/wakeword/prebuilt/CMakeLists.txt tools/wakeword/build-prebuilt.sh -type f -print0 \
+    find "$SOURCE_DIR" tools/wakeword/prebuilt/CMakeLists.txt tools/wakeword/build-prebuilt.sh -type f ! -name '*.md' -print0 \
       | LC_ALL=C sort -z | xargs -0 sha256sum
   ) | sha256sum | cut -d' ' -f1
 }

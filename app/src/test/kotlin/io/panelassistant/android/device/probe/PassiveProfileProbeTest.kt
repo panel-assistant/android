@@ -3,9 +3,14 @@ package io.panelassistant.android.device.probe
 import io.panelassistant.android.device.profile.DeviceFacts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.nio.file.Files
 
 class PassiveProfileProbeTest {
+    @get:Rule val temp = TemporaryFolder()
     @Test
     fun `report contains only bounded passive observations`() {
         val report = PassiveProfileReportFactory.create(
@@ -23,6 +28,7 @@ class PassiveProfileProbeTest {
                 ledJniReadable = false,
                 ws2812PwmReadable = true,
                 sysfsRgbReadable = false,
+                sysfsLedNodes = listOf("led_b:brightness(rw)", "led_g:brightness(rw)", "led_r:brightness(rw)"),
                 cpuGovernors = listOf("schedutil", "performance"),
             ),
         )
@@ -37,6 +43,7 @@ class PassiveProfileProbeTest {
                 "evidence.led.dev_ledjni_readable" to "false",
                 "evidence.led.dev_ws2812_pwm_readable" to "true",
                 "evidence.led.sysfs_rgb_readable" to "false",
+                "evidence.led.sysfs_nodes" to "led_b:brightness(rw),led_g:brightness(rw),led_r:brightness(rw)",
             ),
             ledEvidence,
         )
@@ -92,5 +99,53 @@ class PassiveProfileProbeTest {
         assertEquals("starfire", report.observations.single { it.path == "match.any[].all[].field = lineage_device" }.value)
         assertEquals("cronos", report.observations.single { it.path == "match.any[].all[].field = system_device" }.value)
         assertEquals("JBL", report.observations.single { it.path == "match.any[].all[].field = oem_product_brand" }.value)
+    }
+
+    @Test
+    fun `sysfs LED probe lists arbitrary LED class names classifies permissions skips unsafe entries and bounds count`() {
+        val ledsDir = File(temp.root, "leds").apply { mkdirs() }
+        // Regular LEDs with brightness files
+        val ledR = File(ledsDir, "led_r").apply { mkdirs() }
+        val ledRBrightness = File(ledR, "brightness").apply { writeText("0\n") }
+        val ledG = File(ledsDir, "led_g").apply { mkdirs() }
+        val ledGBrightness = File(ledG, "brightness").apply { writeText("0\n") }
+        val status = File(ledsDir, "rgb:status").apply { mkdirs() }
+        val statusBrightness = File(status, "brightness").apply { writeText("0\n") }
+        // Non-brightness LED directory (e.g. avs-pwm-led with avsux_animation only)
+        File(ledsDir, "avs-pwm-led").apply { mkdirs() }.let { File(it, "avsux_animation").writeText("0:000000\n") }
+        // Symlink brightness leaf must not be classified as a regular brightness file
+        val outside = File(temp.root, "outside").apply { writeText("0\n") }
+        val symLed = File(ledsDir, "sym_led").apply { mkdirs() }
+        Files.createSymbolicLink(File(symLed, "brightness").toPath(), outside.toPath())
+        // Malformed / hidden / non-directory entries must be ignored
+        File(ledsDir, ".hidden").mkdirs()
+        File(ledsDir, "bad name").mkdirs()
+        File(ledsDir, "stray_file").writeText("ignored")
+
+        val probed = AndroidPassiveProfileProbe.probeSysfsLedNodes(
+            ledClassDir = ledsDir,
+            canRead = { it != statusBrightness },
+            canWrite = { it == ledRBrightness },
+        )
+
+        assertEquals(
+            listOf(
+                "avs-pwm-led",
+                "led_g:brightness(ro)",
+                "led_r:brightness(rw)",
+                "rgb:status:brightness(restricted)",
+                "sym_led",
+            ),
+            probed,
+        )
+        assertEquals(emptyList<String>(), AndroidPassiveProfileProbe.probeSysfsLedNodes(File(temp.root, "missing")))
+
+        // Bound check: more than MAX_SYSFS_LED_NODES entries are deterministically capped
+        val manyDir = File(temp.root, "many-leds").apply { mkdirs() }
+        for (i in 1..40) File(manyDir, "led_%02d".format(i)).mkdirs()
+        val capped = AndroidPassiveProfileProbe.probeSysfsLedNodes(manyDir)
+        assertEquals(AndroidPassiveProfileProbe.MAX_SYSFS_LED_NODES, capped.size)
+        assertEquals("led_01", capped.first())
+        assertEquals("led_32", capped.last())
     }
 }

@@ -8,7 +8,7 @@ import io.panelassistant.android.control.PowerSafetyAdvisoryAction
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.control.zigbeeHealthPresentation
 import io.panelassistant.android.i18n.AppLocale
-import io.panelassistant.android.i18n.formatNamedTemplate
+import io.panelassistant.android.util.InstallPresentation
 
 /** One advisory decided once: the page draws it with [html]; the status `warnings[]` carries [wire] and
  *  `warning_severities[]` carries the severity. Title, detail and action are pre-escaped HTML. */
@@ -36,11 +36,18 @@ internal fun titled(severity: NoticeSeverity, text: String, action: String = "",
     else NoticeSpec(severity, esc(plain), "", action, attrs)
 }
 
+/** The button that signs the panel in from the page its notice is on, with the progress and the link `ha-sign-in.js` shows. */
+internal fun haSignInAction(strings: AppStrings): String =
+    """<span class="muted" role="status" aria-live="polite"></span>""" +
+        """<a class="pbtn" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" hidden>${esc(strings.get("configure.oauth.open_sign_in"))}</a>""" +
+        """<button class="pbtn primary" type="button" data-ha-sign-in>${esc(strings.get("dashboard.banner.ha_sign_in.button"))}</button>"""
+
 internal fun haSignInBanner(strings: AppStrings): String = notice(
     NoticeSeverity.WARNING, strings,
     title = esc(strings.get("dashboard.banner.ha_sign_in.title")),
     detail = """${esc(strings.get("dashboard.banner.ha_sign_in.explanation"))} """ +
         """<a href="${localizedHref("configure#cfg-ha-oauth", strings)}">${esc(strings.get("dashboard.banner.ha_sign_in.action"))}</a>.""",
+    action = haSignInAction(strings),
 )
 
 /** A measured mismatch still present after the best effort correction, shared by page and status. */
@@ -49,16 +56,41 @@ internal fun haTimeNotice(
     snapshot: io.panelassistant.android.panelassistant.HaTimeSyncSnapshot,
     strings: AppStrings,
 ): NoticeSpec? {
-    if (!enabled || !snapshot.warning) return null
+    if (!enabled) return null
+    val presentation = haTimePresentation(snapshot) ?: return null
+    val key = if (presentation.code == "status-ha-time-zone") "runtime.ha_time.zone" else "runtime.ha_time.clock"
     return NoticeSpec(
         NoticeSeverity.ACTION_NEEDED,
         title = esc(strings.get("runtime.ha_time.title")),
-        detail = esc(formattedString(strings, "runtime.ha_time.detail",
-            "minutes" to ((snapshot.offsetMs ?: 0L) / 60_000L).toString(),
-            "zone" to (snapshot.timeZone ?: "unknown"),
-            "ha_zone" to (snapshot.haTimeZone ?: "unknown"),
-        )),
+        detail = esc(formattedString(strings, key, *presentation.params.toList().toTypedArray())),
     )
+}
+
+/** Live video on the dashboard has kept this panel's CPU busy, shared by page and status. */
+internal fun videoCostNotice(percent: Int?, strings: AppStrings): NoticeSpec? = percent?.let {
+    NoticeSpec(
+        NoticeSeverity.WARNING,
+        title = esc(strings.get("runtime.video_cost.title")),
+        detail = esc(formattedString(strings, "runtime.video_cost.detail", "percent" to it.toString())),
+    )
+}
+
+internal fun videoCostPresentation(percent: Int?): InstallPresentation? =
+    percent?.let { InstallPresentation.create("status-video-cost", mapOf("percent" to it.toString())) }
+
+/** A wrong timezone also shifts the shown time, so it is named before a clock difference. */
+internal fun haTimePresentation(snapshot: io.panelassistant.android.panelassistant.HaTimeSyncSnapshot): InstallPresentation? {
+    if (!snapshot.warning) return null
+    val zone = snapshot.timeZone
+    val haZone = snapshot.haTimeZone
+    return if (zone != null && haZone != null && zone != haZone) {
+        InstallPresentation.create("status-ha-time-zone", mapOf("zone" to zone, "ha_zone" to haZone))
+    } else {
+        InstallPresentation.create(
+            "status-ha-time-clock",
+            mapOf("minutes" to (kotlin.math.abs(snapshot.offsetMs ?: 0L) / 60_000L).toString()),
+        )
+    }
 }
 
 internal fun recoveryNotice(state: PanelStatus.DashboardRecoveryState, strings: AppStrings): NoticeSpec? {
@@ -92,15 +124,18 @@ internal fun storageNotice(storage: HealthAudit.StoragePresentation, strings: Ap
     val (key, severity) = when (presentation.code) {
         "status-storage-warning" -> "install.presentation.status_storage_warning" to NoticeSeverity.WARNING
         "status-storage-critical" -> "install.presentation.status_storage_critical" to NoticeSeverity.ACTION_NEEDED
-        "status-storage-database-failure" -> "install.presentation.status_storage_database_failure" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-database-large" -> "install.presentation.status_storage_database_large" to NoticeSeverity.WARNING
+        "status-storage-failure-full" -> "install.presentation.status_storage_failure_full" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-failure-access" -> "install.presentation.status_storage_failure_access" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-failure-corruption" -> "install.presentation.status_storage_failure_corruption" to NoticeSeverity.ACTION_NEEDED
+        "status-storage-failure-busy" -> "install.presentation.status_storage_failure_busy" to NoticeSeverity.ACTION_NEEDED
         else -> return null
     }
-    val rendered = formatNamedTemplate(strings.get(key), presentation.params)
-    val spec = titled(severity, rendered)
-    // The measured summary and action are English runtime text: appended to the catalogue detail
-    // wherever the page itself is English, so the figures and the escalation step are never lost.
+    val spec = titled(severity, strings.get(key))
+    // The measured summary is English runtime text: appended to the catalogue detail wherever the page
+    // itself is English, so the figures are never lost.
     val english = runCatching { strings.resolve(key).language == AppLocale.ENGLISH }.getOrDefault(true)
-    return if (english) spec.copy(detail = "${spec.detail} ${esc(storage.summary)} ${esc(storage.action)}".trim()) else spec
+    return if (english) spec.copy(detail = "${spec.detail} ${esc(storage.summary)}".trim()) else spec
 }
 
 /** Power safety as one notice whenever the assessment warns. [inlineRepair] picks the repair or
@@ -174,7 +209,12 @@ internal fun webviewOldNotice(
     action = """<a href="${webViewUpdateSteps(profileId, webViewPolicy)}" target="_blank" rel="noopener">${esc(strings.get("dashboard.banner.webview_old.update_action"))}</a>""",
 )
 
-internal fun noRendererNotice(strings: AppStrings, action: String = ""): String = notice(
+/** Nothing will draw a dashboard: the chosen app is not installed, or the built-in one has no address to open. */
+internal fun noRendererNotice(finding: HealthAudit.Finding, strings: AppStrings, action: String = ""): String = if (finding.addressMissing) notice(
+    NoticeSeverity.NOTE, strings,
+    title = esc(strings.get("dashboard.banner.no_address.title")),
+    detail = """${esc(strings.get("dashboard.banner.no_address.explanation"))} <a href="${localizedHref("configure#cfg-ha_url", strings)}">${esc(strings.get("dashboard.banner.auth_rejected.action"))}</a>.""",
+) else notice(
     NoticeSeverity.NOTE, strings,
     title = esc(strings.get("dashboard.banner.no_renderer.title")),
     detail = """${esc(strings.get("dashboard.banner.no_renderer.configure_prefix"))} <a href="${localizedHref("configure", strings)}">${esc(strings.get("shell.nav.configure"))}</a> """ +
@@ -182,17 +222,7 @@ internal fun noRendererNotice(strings: AppStrings, action: String = ""): String 
     action = action,
 )
 
-internal fun schemaRollbackNotice(detail: String, strings: AppStrings): String = notice(
-    NoticeSeverity.ACTION_NEEDED, strings,
-    title = esc(strings.get("dashboard.banner.schema_rollback.title")),
-    detail = """(${esc(detail)}) ${esc(strings.get("dashboard.banner.schema_rollback.explanation"))} """ +
-        """${esc(strings.get("dashboard.banner.schema_rollback.or_restore"))} <a href="${localizedHref("install", strings)}">${esc(strings.get("shell.nav.install"))}</a>.""",
-    action = """<a href="${localizedHref("configure", strings)}">${esc(strings.get("dashboard.banner.schema_rollback.configure_action"))}</a>""",
-)
-
-/** One dashboard banner for a health finding. Update findings link to the Install tab (where the user
- *  manages versions) and carry an "Ignore this version" button — a per-version dismissal that stays
- *  hidden until a newer release ships (see Config.ignoreUpdate / UpdateChecker.visible). */
+/** One dashboard banner for a health finding. */
 internal fun bannerFor(
     f: HealthAudit.Finding,
     strings: AppStrings,
@@ -202,17 +232,5 @@ internal fun bannerFor(
     HealthAudit.Kind.WEBVIEW_OLD -> webviewOldNotice(
         f.detail, strings, manageInstall = true, profileId = profileId(), webViewPolicy = webViewPolicy(),
     )
-    HealthAudit.Kind.NO_RENDERER -> noRendererNotice(strings)
-    HealthAudit.Kind.UPDATE -> {
-        val u = f.update!!
-        notice(
-            NoticeSeverity.UPDATE, strings,
-            title = esc(u.label),
-            detail = """${esc(formattedString(strings, "dashboard.banner.update.available", "latest" to u.latestVersion, "current" to u.currentVersion))} — """ +
-                """<a href="${localizedHref("install", strings)}">${esc(strings.get("dashboard.banner.manage_install"))}</a>""",
-            action = """<button class="pbtn" onclick="ignoreUpdate(this)">${esc(strings.get("dashboard.banner.update.ignore"))}</button>""",
-            attrs = """ data-update="${esc(u.label)}" data-version="${esc(u.latestVersion)}"""",
-        )
-    }
-    HealthAudit.Kind.SCHEMA_ROLLED_BACK -> schemaRollbackNotice(f.detail, strings)
+    HealthAudit.Kind.NO_RENDERER -> noRendererNotice(f, strings)
 }

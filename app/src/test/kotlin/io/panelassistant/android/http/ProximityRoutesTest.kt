@@ -79,7 +79,7 @@ class ProximityRoutesTest {
         assertEquals("{\"present\":false}", client.get("/api/v1/proximity").bodyAsText())
         val unmarked = client.post("/api/v1/proximity/calibration")
         assertEquals(HttpStatusCode.Forbidden, unmarked.status)
-        assertEquals("{\"error\":\"Start proximity setup from this panel's HTML UI.\"}", unmarked.bodyAsText())
+        assertEquals("{\"error\":\"Start proximity setup from this panel's Configure page.\"}", unmarked.bodyAsText())
 
         suspend fun submit(action: String) = client.submitForm(
             "/api/v1/proximity/calibration",

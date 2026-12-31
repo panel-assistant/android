@@ -65,8 +65,12 @@ class WakeWordCatalog(
 
     sealed interface ImportResult {
         data class Imported(val config: MicroWakeWordModelConfig) : ImportResult
-        /** [incomplete]: the files never arrived whole, so trying again later may succeed. */
-        data class Refused(val reason: String, val incomplete: Boolean = false) : ImportResult
+        /**
+         * [incomplete]: the files never arrived whole, so trying again later may succeed. [cause]: what the
+         * owner can put right, their files or the name the model file gives the wake word.
+         */
+        data class Refused(val reason: String, val incomplete: Boolean = false, val cause: Cause? = null) : ImportResult
+        enum class Cause { FILES, NAME }
     }
 
     /** Whether [id] names a model shipped with the app rather than one a user imported. */
@@ -115,18 +119,18 @@ class WakeWordCatalog(
     /** [import], marking the model as one Panel Assistant sent when [sent], in the same swap. */
     @Synchronized
     private fun install(name: String, manifest: ByteArray, model: ByteArray, sent: Boolean): ImportResult {
-        val id = idFor(name) ?: return ImportResult.Refused("the wake word needs a name made of letters or digits")
-        if (id in bundled.ids()) return ImportResult.Refused("\"$id\" is a bundled wake word")
-        if (manifest.size > MAX_MANIFEST_BYTES) return ImportResult.Refused("the .json file is too large")
-        if (model.isEmpty() || model.size > MAX_MODEL_BYTES) return ImportResult.Refused("the .tflite file is empty or too large")
+        val id = idFor(name) ?: return ImportResult.Refused("the wake word needs a name made of letters or digits", cause = ImportResult.Cause.NAME)
+        if (id in bundled.ids()) return ImportResult.Refused("\"$id\" is a bundled wake word", cause = ImportResult.Cause.NAME)
+        if (manifest.size > MAX_MANIFEST_BYTES) return ImportResult.Refused("the .json file is too large", cause = ImportResult.Cause.FILES)
+        if (model.isEmpty() || model.size > MAX_MODEL_BYTES) return ImportResult.Refused("the .tflite file is empty or too large", cause = ImportResult.Cause.FILES)
         val config = try {
             MicroWakeWordModelConfig.parse(id, manifest.toString(Charsets.UTF_8))
         } catch (invalid: IllegalArgumentException) {
-            return ImportResult.Refused(invalid.message ?: "the .json file is not a microWakeWord manifest")
+            return ImportResult.Refused(invalid.message ?: "the .json file is not a microWakeWord manifest", cause = ImportResult.Cause.FILES)
         }
-        unfit(config)?.let { return ImportResult.Refused(it) }
+        unfit(config)?.let { return ImportResult.Refused(it, cause = ImportResult.Cause.FILES) }
         if (config.modelFile == "$id$JSON" || config.modelFile == SENT_MARKER) {
-            return ImportResult.Refused("the model file cannot share the manifest's name")
+            return ImportResult.Refused("the model file cannot share the manifest's name", cause = ImportResult.Cause.FILES)
         }
         recover()
         val bundledIds = bundled.ids().toSet()
@@ -135,7 +139,7 @@ class WakeWordCatalog(
             return ImportResult.Refused("a panel holds at most $MAX_WAKE_WORDS wake words")
         }
         if (!accepts(direct(model), config)) {
-            return ImportResult.Refused("the model was not accepted by the wake-word engine")
+            return ImportResult.Refused("the model was not accepted by the wake-word engine", cause = ImportResult.Cause.FILES)
         }
         importDir.mkdirs()
         val staging = File(importDir, ".staging-$id")
@@ -242,10 +246,11 @@ class WakeWordCatalog(
         sha256(File(File(importDir, entry.id), metadata.modelFile).readBytes()) == entry.modelSha256
     }.getOrDefault(false)
 
-    /** Whether the owner imported a model of their own under [entry]'s id, not an earlier copy of it. */
+    /** Whether the owner imported a model of their own under [entry]'s id, not this or an earlier pinned copy of it. */
     private fun ownImport(entry: DownloadableWakeWord): Boolean = runCatching {
         val held = synchronized(this) { recover(); importedMetadata(entry.id) }
-        held.wakeWord != entry.wakeWord || held.author != entry.author
+        held.wakeWord != entry.wakeWord || held.author != entry.author ||
+            importedSha256(entry.id)?.let { it != entry.modelSha256 && it !in entry.earlierModelSha256 } == true
     }.getOrDefault(false)
 
     private fun ownImportReason(id: String) = "a wake word you imported is already named \"$id\""
@@ -256,8 +261,9 @@ class WakeWordCatalog(
      * Download the model [id] names in [downloadable] and import it. The manifest and model are fetched
      * into this catalogue's own directory and must match the SHA-256 the list pins; a mismatch is refused
      * outright, never retried, and leaves any model already held under that id untouched. A model the
-     * owner imported under the same id is never replaced; one with the entry's own wake word and author
-     * is this download's earlier copy, which a newer pin may replace. The network is never awaited while the catalogue
+     * owner imported under the same id is never replaced, even one they retrained and left the entry's own wake
+     * word and author in; one whose bytes the list pins, now or earlier, is this download's own copy, which a
+     * newer pin may replace. The network is never awaited while the catalogue
      * is locked; downloads run one at a time, and each first clears what an interrupted one left.
      */
     fun download(id: String): ImportResult {
@@ -422,6 +428,8 @@ class WakeWordCatalog(
 
         /** The id an imported wake word gets from its name, or null when nothing usable remains. */
         fun idFor(name: String): String? {
+            // An id cut to 64 characters may end in an underscore, and a restored backup must keep it.
+            if (name.length == 64 && ID.matches(name)) return name
             val reduced = name.substringBeforeLast('.').lowercase()
                 .replace(Regex("[^a-z0-9]+"), "_").trim('_').take(64)
             return reduced.takeIf(ID::matches)

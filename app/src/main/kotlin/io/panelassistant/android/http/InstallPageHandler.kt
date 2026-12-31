@@ -37,7 +37,7 @@ internal class InstallPageHandler(
      *  on-demand health audit, and config backup. (The Capabilities card lives on the Dashboard.) */
     fun body(strings: AppStrings): String {
         val management = managementObservations.snapStaleOk()
-        val companion = managementObservations.companionServersStaleOk()
+        val companion = managementObservations.companionServersStaleOk(config.dashboardPackage)
         // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version).
         val h = pageHealth.healthInputs()
         val wv = h.webView
@@ -52,7 +52,7 @@ internal class InstallPageHandler(
         val companionHelper = managementObservations.companionHelperCache.get()
         // Same finding set as the dashboard banner (HealthAudit). Update findings are surfaced by the
         // Managed-components card below, so the top warnings show only the render-blocking states.
-        val problems = pageHealth.healthFindings(h, wv.display, emptyList())
+        val problems = pageHealth.healthFindings(h, wv.display)
         // A missing dashboard app can be self-healed by installing the minimal HA Companion over root — a
         // Play-managed full Companion would already count as a renderer, so NO_RENDERER + root ⇒ safe.
         val canInstallCompanion = installer

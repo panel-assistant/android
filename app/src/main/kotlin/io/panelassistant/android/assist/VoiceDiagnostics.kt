@@ -17,9 +17,21 @@ data class VoiceLevel(
     /** Samples at full scale in the window: the input clipped. */
     val clipped: Int,
 ) {
+    /**
+     * How far the window stands above the room as this panel hears it, in dB, so a panel is not preferred for a
+     * loud microphone alone. A microphone that gates silence to nothing reports no real floor, so none counts as
+     * quieter than [QUIETEST_FLOOR_DBFS].
+     */
+    val aboveFloorDb: Float get() = rmsDbfs - floorDbfs.coerceAtLeast(QUIETEST_FLOOR_DBFS)
+
     /** As the wake-word log lines carry it. */
     fun describe(): String =
         String.format(Locale.ROOT, "level rms %.1f dBFS peak %.1f dBFS clipped %d", rmsDbfs, peakDbfs, clipped)
+
+    private companion object {
+        /** About the quietest floor a panel's microphone has shown in a silent room. */
+        const val QUIETEST_FLOOR_DBFS = -70f
+    }
 }
 
 /**
@@ -157,6 +169,17 @@ data class LastCommand(
     val listenMs: Long?,
 )
 
+/**
+ * What Assist heard as the last command: its [pcm] as the panel sent it, 16 kHz mono and 16-bit little-endian. In
+ * memory only, never written to `/diag`, a log or a backup, and dropped when the next command starts or voice is
+ * turned off.
+ */
+class CommandAudio(
+    /** [LastCommand.at] of the command this belongs to. */
+    val at: Long,
+    val pcm: ByteArray,
+)
+
 /** The wake-word test: the live listener's best score against its cutoff, with real runs swallowed. */
 data class WakeTestReading(
     /** `idle` before any test, `running`, or `done` when it timed out or was stopped. */
@@ -180,6 +203,8 @@ data class VoiceDiagnosticsSnapshot(
     val level: VoiceLevel?,
     val wakeTest: WakeTestReading,
     val lastCommand: LastCommand?,
+    /** Whether [VoiceDiagnosticsControl.commandAudio] still holds the last command's audio. */
+    val lastCommandAudio: Boolean = false,
 ) {
     companion object {
         val EMPTY = VoiceDiagnosticsSnapshot(null, null, WakeTestReading.IDLE, null)
@@ -189,6 +214,9 @@ data class VoiceDiagnosticsSnapshot(
 /** The owner's voice diagnostics as the HTTP routes reach them. */
 interface VoiceDiagnosticsControl {
     fun diagnostics(): VoiceDiagnosticsSnapshot
+
+    /** The last command's audio while it is held, or null. */
+    fun commandAudio(): CommandAudio? = null
 
     /** Runs `level`, `wake_test`, `stop` or `heartbeat` for [sessionId]; null when accepted, else why not. */
     fun diagnosticsAction(action: String, sessionId: String): String?
@@ -208,6 +236,7 @@ interface VoiceDiagnosticsControl {
         /** Follows whichever coordinator [current] names now, as the service replaces it. */
         fun following(current: () -> VoiceDiagnosticsControl): VoiceDiagnosticsControl = object : VoiceDiagnosticsControl {
             override fun diagnostics() = current().diagnostics()
+            override fun commandAudio() = current().commandAudio()
             override fun diagnosticsAction(action: String, sessionId: String) = current().diagnosticsAction(action, sessionId)
         }
     }

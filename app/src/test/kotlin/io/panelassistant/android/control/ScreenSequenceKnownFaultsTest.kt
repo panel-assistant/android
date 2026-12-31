@@ -1,0 +1,54 @@
+package io.panelassistant.android.control
+
+import io.panelassistant.android.control.Happening.AndroidSleeps
+import io.panelassistant.android.control.Happening.BacklightReadable
+import io.panelassistant.android.control.Happening.PowerKey
+import io.panelassistant.android.control.Happening.SettingsWritable
+import io.panelassistant.android.control.Happening.Touch
+import io.panelassistant.android.control.OwnerView.KnownFault
+import io.panelassistant.android.control.Step.Happens
+import io.panelassistant.android.control.Step.Off
+import io.panelassistant.android.control.Step.On
+import io.panelassistant.android.device.ScreenOff
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/**
+ * The shortest sequences for each [KnownFault]. A test here fails once its fault is gone: then remove the test together
+ * with the fault, so that [ScreenSequenceTest] holds the app to the rule from then on.
+ */
+class ScreenSequenceKnownFaultsTest {
+    @Test fun theShortScreenTimeoutStays() = stillBreaks(
+        KnownFault.FAILED_RESTORE_IS_NOT_RETRIED, "screen-timeout-kept", PanelTraits(ScreenOff.SCREEN_TIMEOUT),
+        Off, Happens(SettingsWritable(false)), Happens(Touch), Happens(SettingsWritable(true)), Happens(PowerKey), Happens(Touch),
+    )
+
+    @Test fun aVendorPanelThatAndroidPutToSleepKeepsItsTouchWindowAfterTheWake() = stillBreaks(
+        KnownFault.WAKE_FROM_ANDROID_SLEEP_KEEPS_TOUCH, "on-gives-touch-back", PanelTraits(ScreenOff.VENDOR_RPC),
+        Happens(AndroidSleeps), On,
+    )
+
+    /** A run is no longer judged once it meets a known fault, so a healthy off must not count as one. */
+    @Test fun aVendorThatStillFadesOutMeetsNoKnownFault() = meetsNone(
+        PanelTraits(ScreenOff.VENDOR_RPC, vendorFadeMs = 300), Happens(BacklightReadable(false)), Off,
+    )
+
+    @Test fun aSecondOffAtTheLowestLevelMeetsNoKnownFault() = meetsNone(
+        PanelTraits(ScreenOff.SU_BLPOWER), Step.AutoLevel(10), Off, Off,
+    )
+
+    private fun meetsNone(traits: PanelTraits, vararg steps: Step) {
+        val rules = OwnerView()
+        assertNull(ScreenSequenceRun(SequenceCase(traits, steps.toList()), rules).run())
+        assertNull(rules.met)
+    }
+
+    private fun stillBreaks(fault: KnownFault, rule: String, traits: PanelTraits, vararg steps: Step) {
+        val case = SequenceCase(traits, steps.toList())
+        val seen = mutableListOf<String>()
+        val failure = ScreenSequenceRun(case, OwnerView(KnownFault.entries.toSet() - fault), trace = { seen += it }).run()
+        assertEquals("$fault did not show. If it was fixed, remove it and this test.\n${seen.joinToString("\n")}\n", rule, failure?.broken?.rule)
+        assertNull("$fault is not excused.", ScreenSequenceRun(case, OwnerView()).run())
+    }
+}

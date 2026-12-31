@@ -79,6 +79,8 @@ object HaServerTrust {
         return snapshot
     }
 
+    internal fun currentOverride(): Snapshot? = override.get()
+
     /**
      * Run [block] with [snapshot] in force on this thread only: the setup handover probes an address and
      * certificate that arrive in the same POST, before either is stored. HttpURLConnection handshakes on

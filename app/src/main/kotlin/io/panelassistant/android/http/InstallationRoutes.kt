@@ -41,17 +41,8 @@ internal fun Route.installationRoutes(
     rootAvailable: () -> Boolean = Su::availableCachedIsolated,
     // Passive: never starts a process; false until root has been observed working.
     rootObserved: () -> Boolean = Su::observedUsable,
+    runRoot: (String) -> String? = Su::runOutput,
 ) = ops {
-    // Dismiss a component update from the DASHBOARD banner only (per-version; re-surfaces when
-    // a newer release ships). The Install tab still lists it. See Config.ignoreUpdate.
-    post("/updates/ignore") {
-        val p = receiveBoundedFormParameters(call) ?: return@post
-        val label = p["label"]?.trim().orEmpty()
-        val version = p["version"]?.trim().orEmpty()
-        if (label.isEmpty() || version.isEmpty())
-            call.respondText("""{"ok":false}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
-        else { config.ignoreUpdate(label, version); call.respondText("""{"ok":true}""", ContentType.Application.Json) }
-    }
     // Recent installable versions for a component's picker (name = companion;
     // channel ∈ {stable,prerelease}). Up to 10 choices plus one unavailable explanation on capped panels.
     get("/install/versions") {
@@ -118,10 +109,10 @@ internal fun Route.installationRoutes(
         var progressPresentation: InstallPresentation? = InstallPresentation("operation-cancelled")
         try {
             val (out, path) = withContext(Dispatchers.IO) {
-                Su.runOutput("pm uninstall $pkg")?.trim() to
-                    Su.runOutput("pm path $pkg 2>/dev/null")?.trim()
+                runRoot("pm uninstall $pkg")?.trim() to
+                    // `pm path` exits 1 without a word for an app that is gone; any words, or another exit, prove nothing.
+                    runRoot("pm path $pkg 2>&1 || [ \$? -eq 1 ]")?.trim()
             }
-            // Empty stdout can be a real persistent-shell success, but null means the probe failed.
             val ok = uninstallSucceeded(out, path)
             progressResult = if (ok) "uninstalled $pkg" else "uninstall failed: $pkg"
             progressPresentation = InstallPresentation(
@@ -129,7 +120,7 @@ internal fun Route.installationRoutes(
                 mapOf("package" to pkg),
             )
             if (ok) Log.i("ha-paneld/http", "uninstalled $pkg")
-            val result = out?.ifEmpty { if (ok) "removed" else "uninstall failed" } ?: "uninstall failed"
+            val result = out.orEmpty().ifEmpty { if (ok) "removed" else "uninstall failed" }
             call.respondText("""{"ok":$ok,"result":${Json.str(result)}}""", ContentType.Application.Json)
         } finally {
             InstallProgress.finish(

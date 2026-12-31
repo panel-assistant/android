@@ -45,7 +45,7 @@ class HaLifecycleNoticeTest {
         try {
             for (event in listOf(RendererEvent.LOAD_STARTED, RendererEvent.CONNECTED,
                 RendererEvent.DISCONNECTED, RendererEvent.DISCONNECTED, RendererEvent.DISCONNECTED,
-                RendererEvent.LOGIN_REFUSED)) rig.call("on", event)
+                RendererEvent.LOGIN_REFUSED)) rig.page.on(event)
             assertEquals(RendererPhase.AUTH_LATCHED, rig.phase)
             for (snap in listOf(null, snapshot(HaLifecycleState.NORMAL))) {
                 for (now in listOf(21_000L, 600_000L)) {
@@ -224,6 +224,37 @@ class HaLifecycleNoticeTest {
         assertEquals(HaRestartStep.STARTING, shown(snapshot(HaLifecycleState.STARTING), 90_000L)!!.step)
         assertEquals("Home Assistant ready while the dashboard catches up is the Reloading step",
             HaRestartStep.RELOADING, shown(snapshot(HaLifecycleState.BACK_ONLINE), 90_000L)!!.step)
+    }
+
+    /** Panel Assistant is itself still starting, so its last word is "stopping" for a minute or more. */
+    @Test fun aReconnectedDashboardSaysWhatIsStartingBeforePanelAssistantIsBack() {
+        var now = 0L
+        val coordinator = HaLifecycleCoordinator(nowMs = { now })
+        val restart = DashboardRestart(1, "")
+        admit(cached = false)
+        fun card(): HaLifecycleCard {
+            val snap = coordinator.snapshot()
+            val connected = RendererAdmissionRuntime.current()?.frontendConnected == true
+            restart.observe(snap, connected)
+            return haLifecycleCard(haLifecycleNoticeState(snap, RendererAdmissionRuntime.current(), now)!!, snap, connected, restart = restart)
+        }
+        publish(RendererEvent.CONNECTED, now)
+        coordinator.onNativeNotice(HaLifecycleNotice(HaLifecyclePhase.SHUTTING_DOWN, HaLifecycleReason.RESTART, 0L, 113_000L))
+        assertEquals(HaRestartStep.STOPPING, card().step)
+        now = 2_000L; coordinator.onNativeDisconnected(); publish(RendererEvent.DISCONNECTED, now); card()
+        now = 30_000L; publish(RendererEvent.CONNECTED, now)
+        // On Home Assistant before 2026.12 the page hears nothing and the card stays as it was.
+        val older = card()
+        assertEquals(HaRestartStep.RELOADING, older.step)
+        assertEquals(R.string.ha_reloading_detail, haLifecycleDetail(older))
+        assertEquals(emptyList<String>(), older.startingIntegrations)
+        restart.readStarting { _, result -> result("""{"phase":"setup","done":140,"total":204,"names":["Eufy RoboVac","MQTT"]}""") }
+        now = 31_000L
+        val newer = card()
+        assertEquals(HaLifecycleState.SHUTTING_DOWN, coordinator.snapshot().state)
+        assertEquals(R.string.ha_integrations_set_up, haLifecycleDetail(newer))
+        assertEquals(IntegrationsSetUp(140, 204), newer.setUp)
+        assertEquals(listOf("Eufy RoboVac", "MQTT"), newer.startingIntegrations)
     }
 
     @Test fun aFirstLoadThatHasNotConnectedIsNotAnOutage() {

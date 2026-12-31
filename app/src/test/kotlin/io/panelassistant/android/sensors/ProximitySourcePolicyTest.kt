@@ -19,10 +19,8 @@ class ProximitySourcePolicyTest {
 
         assertFalse(continuousHal.sparseLearning)
         assertFalse(continuousHal.onChangeHalLiveness)
-        assertTrue(continuousHal.legacySeedEligible)
         assertFalse(claimedOnChangeHal.sparseLearning)
         assertTrue(claimedOnChangeHal.onChangeHalLiveness)
-        assertFalse(claimedOnChangeHal.legacySeedEligible)
 
         listOf(
             Sensor.REPORTING_MODE_ONE_SHOT,
@@ -32,7 +30,6 @@ class ProximitySourcePolicyTest {
             val policy = proximitySourcePolicy(ProximityAcquisition.ANDROID_HAL, reportingMode)
             assertEquals(false, policy.sparseLearning)
             assertEquals(false, policy.onChangeHalLiveness)
-            assertEquals(false, policy.legacySeedEligible)
         }
     }
 
@@ -47,7 +44,6 @@ class ProximitySourcePolicyTest {
             val gpio = proximitySourcePolicy(ProximityAcquisition.GPIO, reportingMode)
             assertTrue(gpio.sparseLearning)
             assertFalse(gpio.onChangeHalLiveness)
-            assertFalse(gpio.legacySeedEligible)
         }
     }
 
@@ -76,7 +72,6 @@ class ProximitySourcePolicyTest {
         assertEquals(ProximityAcquisition.VI530X, acquisition)
         assertFalse(policy.sparseLearning)
         assertFalse(policy.onChangeHalLiveness)
-        assertFalse(policy.legacySeedEligible)
         assertFalse(
             proximityNeedsHalLivenessProbe(
                 acquisition = acquisition,

@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Датчик не може надійно визначити, що ви тут стоїте, тому присутність залишається вимкненою. Тримайте руки опущеними.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Датчик не зміг надійно визначити, що ви стоїте там, де зазвичай користуєтеся панеллю, тому виявлення присутності залишиться вимкненим. Залишайтеся на місці й тримайте руки опущеними. Далі я натомість перевірю помах рукою.</string>
     <string name="proximity_wizard_review_wave_only">Присутність недоступна.\nПомах підтверджено.</string>
-    <string name="proximity_wizard_review_neither">Ані присутність, ані помах не вдалося підтвердити. Ваші попередні налаштування буде збережено.</string>
     <string name="proximity_wizard_saved_wave_only">Налаштування помаху збережено.\nВиявлення присутності недоступне.</string>
     <string name="proximity_wizard_prepare">Приготуйтеся</string>
     <string name="proximity_wizard_prepare_hint">Наступний крок почнеться автоматично.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Налаштування наближення збережено</string>
     <string name="proximity_wizard_saving">Збереження калібрування…</string>
     <string name="proximity_wizard_saving_hint">Зачекайте, поки налаштування зберігаються.</string>
-    <string name="proximity_wizard_saved_hint">«Пробудження помахом» використовує ці налаштування, коли його ввімкнено. «Пробудження дотиком» залишається доступним.</string>
-    <string name="proximity_wizard_cancelled">Налаштування скасовано</string>
+    <string name="proximity_wizard_saved_hint">«Пробудження помахом» використовує ці налаштування, коли його ввімкнено.</string>
     <string name="proximity_wizard_unchanged">Ваші попередні налаштування наближення збережено без змін.</string>
     <string name="proximity_wizard_timed_out">Час налаштування вичерпано</string>
-    <string name="proximity_wizard_failed">Не вдалося перевірити датчик</string>
     <string name="proximity_wizard_unavailable">Налаштування більше не активне</string>
-    <string name="proximity_wizard_unavailable_hint">Ваші попередні налаштування збережено. Ви можете почати налаштування знову зі сторінки конфігурації.</string>
     <string name="proximity_wizard_binary">Цей датчик визначає лише «близько» або «вільно». Відстань виявлення налаштувати не можна.</string>
     <string name="proximity_wizard_progress">Пройдено перевірок: %1$d з %2$d</string>
     <string name="proximity_wizard_time">Залишилося %1$d с</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Зберегти</string>
     <string name="proximity_wizard_cancel">Скасувати</string>
     <string name="proximity_wizard_done">Готово</string>
-    <string name="proximity_wizard_action_failed">Не вдалося виконати цей крок. Ваші попередні налаштування у безпеці.</string>
     <string name="proximity_wizard_speech_waiting">Наблизьте руку до панелі, а потім відведіть її. Я перевіряю, чи реагує датчик.</string>
     <string name="proximity_wizard_speech_intro">Я визначу, де ви зазвичай стоїте, а потім перевірю швидке наближення руки для пробудження. Стежте за великим необробленим значенням, щоб знайти корисний діапазон датчика. Натисніть «Почати», коли будете готові.</string>
     <string name="proximity_wizard_speech_intro_binary">Цей датчик визначає лише наявність або відсутність об’єкта поблизу, тому відстань виявлення налаштувати не можна. Я перевірю, який стан відповідає наближенню та чи надійно датчик розпізнає присутність і жести пробудження. Натисніть «Почати», коли будете готові.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Присутність і жест пробудження підтверджено. Виберіть «Зберегти», щоб використати ці вимірювання, або «Скасувати», щоб зберегти попередні налаштування.</string>
     <string name="proximity_wizard_speech_review_presence">Присутність підтверджено, але окремий жест пробудження — ні. Виберіть «Зберегти», щоб використати виявлення присутності, або «Скасувати», щоб зберегти попередні налаштування.</string>
     <string name="proximity_wizard_speech_review_wave">Жест пробудження підтверджено, але звичайну присутність — ні. Виберіть «Зберегти», щоб використовувати «Пробудження помахом», або «Скасувати», щоб зберегти попередні налаштування.</string>
-    <string name="proximity_wizard_speech_review_neither">Не вдалося підтвердити надійну присутність або жести пробудження. Ваші попередні налаштування буде збережено.</string>
-    <string name="proximity_wizard_speech_saved_both">Ваші налаштування наближення збережено. Присутність і «Пробудження помахом» тепер можуть використовувати ці вимірювання. «Пробудження дотиком» залишається доступним.</string>
-    <string name="proximity_wizard_speech_saved_presence">Ваші налаштування присутності збережено. Окремий жест пробудження був недоступний. «Пробудження дотиком» залишається доступним.</string>
-    <string name="proximity_wizard_speech_saved_wave">Ваші налаштування жесту пробудження збережено. Звичайне виявлення присутності було недоступним. «Пробудження дотиком» залишається доступним.</string>
-    <string name="proximity_wizard_speech_cancelled">Налаштування скасовано. Ваші попередні налаштування наближення не змінено.</string>
-    <string name="proximity_wizard_speech_timed_out">Час налаштування вичерпано до підтвердження датчика. Ваші попередні налаштування наближення не змінено.</string>
-    <string name="proximity_wizard_speech_failed">Не вдалося надійно підтвердити датчик. Ваші попередні налаштування наближення не змінено.</string>
+    <string name="proximity_wizard_speech_saved_both">Ваші налаштування наближення збережено. Присутність і «Пробудження помахом» тепер можуть використовувати ці вимірювання.</string>
+    <string name="proximity_wizard_speech_saved_presence">Ваші налаштування присутності збережено. Окремий жест пробудження був недоступний.</string>
+    <string name="proximity_wizard_speech_saved_wave">Ваші налаштування жесту пробудження збережено. Звичайне виявлення присутності було недоступним.</string>
     <string name="proximity_wizard_raw_label">Необроблене значення наживо</string>
     <string name="proximity_wizard_raw_waiting">очікування показника</string>
+    <string name="proximity_wizard_review_nothing_to_save">Датчик не розпізнав, коли ви стояли тут або махали рукою, тож зберігати нічого. Попередні налаштування не змінилися. Щоб спробувати ще раз, натисніть «Скасувати» й почніть налаштування знову в розділі «Налаштувати».</string>
+    <string name="proximity_wizard_stopped">Налаштування зупинено</string>
+    <string name="proximity_wizard_not_finished">Не вдалося завершити налаштування</string>
+    <string name="proximity_wizard_run_again_hint">Щоб почати налаштування знову, відкрийте «Налаштувати», знайдіть «Присутність та пробудження» й виберіть «Налаштувати датчик наближення на панелі».</string>
+    <string name="proximity_wizard_last_tap_pending">Панель ще обробляє ваше останнє натискання. Зачекайте трохи й натисніть ще раз, якщо нічого не зміниться.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Мені не вдалося розпізнати, коли ви стояли тут або махали рукою, тож зберігати нічого. Попередні налаштування не змінилися. Щоб спробувати ще раз, виберіть «Скасувати» й почніть налаштування знову.</string>
+    <string name="proximity_wizard_speech_stopped">Налаштування зупинено. Попередні налаштування датчика наближення не змінилися.</string>
+    <string name="proximity_wizard_speech_took_too_long">Налаштування тривало понад п’ять хвилин, тому його зупинено. Попередні налаштування датчика наближення не змінилися. Щоб почати знову, виберіть «Повторити спробу».</string>
+    <string name="proximity_wizard_speech_not_finished">Не вдалося завершити налаштування. Попередні налаштування датчика наближення не змінилися. Щоб спробувати ще раз, виберіть «Повторити спробу».</string>
 </resources>

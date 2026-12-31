@@ -76,7 +76,7 @@ internal fun proximityWizardSpeech(
             ProximityWizardCapabilities.BOTH -> R.string.proximity_wizard_speech_review_both
             ProximityWizardCapabilities.PRESENCE_ONLY -> R.string.proximity_wizard_speech_review_presence
             ProximityWizardCapabilities.WAVE_ONLY -> R.string.proximity_wizard_speech_review_wave
-            ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_speech_review_neither
+            ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_speech_review_nothing_to_save
         },
     )
     "saved" -> when (capabilities) {
@@ -85,9 +85,9 @@ internal fun proximityWizardSpeech(
         ProximityWizardCapabilities.WAVE_ONLY -> ProximityWizardSpeech("saved|wave", R.string.proximity_wizard_speech_saved_wave)
         ProximityWizardCapabilities.NEITHER -> null
     }
-    "cancelled" -> ProximityWizardSpeech("cancelled", R.string.proximity_wizard_speech_cancelled)
-    "timed_out" -> ProximityWizardSpeech("timed_out", R.string.proximity_wizard_speech_timed_out)
-    "failed" -> ProximityWizardSpeech("failed", R.string.proximity_wizard_speech_failed)
+    "cancelled" -> ProximityWizardSpeech("cancelled", R.string.proximity_wizard_speech_stopped)
+    "timed_out" -> ProximityWizardSpeech("timed_out", R.string.proximity_wizard_speech_took_too_long)
+    "failed" -> ProximityWizardSpeech("failed", R.string.proximity_wizard_speech_not_finished)
     else -> null
 }
 
@@ -162,7 +162,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         if (maintenanceFence.stop(this)) return
         sessionId = savedInstanceState?.getString(SESSION)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(TextView(this).apply {
+        setSwipeContentView(TextView(this).apply {
             text = getString(applicationInfo.labelRes)
             gravity = Gravity.CENTER
         })
@@ -192,7 +192,8 @@ class ProximityWizardActivity : AppCompatActivity() {
         val compact = compactSquare || resources.configuration.screenHeightDp < 520
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(if (compact) 16 else 28), dp(24), dp(20))
+            // The 20 dp bottom space lives on the action row below so touches in that gap reach the button above it.
+            setPadding(dp(24), dp(if (compact) 16 else 28), dp(24), 0)
             setBackgroundColor(backgroundColor)
         }
         fun label(size: Float, bold: Boolean = false) = TextView(this).apply {
@@ -312,9 +313,9 @@ class ProximityWizardActivity : AppCompatActivity() {
             addView(content)
         }, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(indicator, LinearLayout.LayoutParams(-1, dp(4)))
-        val actions = LinearLayout(this).apply {
+        val actions = BottomGapActionRow(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(16), 0, 0)
+            setPadding(0, dp(16), 0, dp(20))
         }
         fun button(filled: Boolean) = Button(this).apply {
             isAllCaps = false
@@ -354,7 +355,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         actions.addView(cancel, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(primary, LinearLayout.LayoutParams(0, -2, 1.8f).apply { leftMargin = dp(12) })
         root.addView(actions)
-        setContentView(root)
+        setSwipeContentView(root)
     }
 
     override fun onStart() {
@@ -392,6 +393,14 @@ class ProximityWizardActivity : AppCompatActivity() {
         }
         KioskAdminUi.setVisible(this, false)
         super.onStop()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
     }
 
     override fun onDestroy() {
@@ -460,7 +469,7 @@ class ProximityWizardActivity : AppCompatActivity() {
                 ProximityWizardCapabilities.BOTH -> R.string.proximity_wizard_review_verified
                 ProximityWizardCapabilities.PRESENCE_ONLY -> R.string.proximity_wizard_review_presence_only
                 ProximityWizardCapabilities.WAVE_ONLY -> R.string.proximity_wizard_review_wave_only
-                ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_review_neither
+                ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_review_nothing_to_save
             }
             "saving" -> R.string.proximity_wizard_saving to R.string.proximity_wizard_saving_hint
             "saved" -> R.string.proximity_wizard_saved to when (capabilities) {
@@ -469,16 +478,17 @@ class ProximityWizardActivity : AppCompatActivity() {
                 ProximityWizardCapabilities.WAVE_ONLY -> R.string.proximity_wizard_saved_wave_only
                 ProximityWizardCapabilities.NEITHER -> R.string.proximity_wizard_unchanged
             }
-            "cancelled" -> R.string.proximity_wizard_cancelled to R.string.proximity_wizard_unchanged
+            "cancelled" -> R.string.proximity_wizard_stopped to R.string.proximity_wizard_unchanged
             "timed_out" -> R.string.proximity_wizard_timed_out to R.string.proximity_wizard_unchanged
-            "failed" -> R.string.proximity_wizard_failed to R.string.proximity_wizard_unchanged
-            else -> R.string.proximity_wizard_unavailable to R.string.proximity_wizard_unavailable_hint
+            "failed" -> R.string.proximity_wizard_not_finished to R.string.proximity_wizard_unchanged
+            else -> R.string.proximity_wizard_unavailable to R.string.proximity_wizard_run_again_hint
         }
-        val failureDetail = snapshot.optString("message").takeIf {
+        // Not "message": a later sensor loss rewrites that, and an owner's own Cancel needs no reason.
+        val failureDetail = snapshot.optString("endReason").takeIf {
             it.isNotBlank() && stage in setOf("failed", "cancelled", "timed_out")
         }
         // Do not re-announce unchanged instructions four times per second to accessibility services.
-        val presentation = "$stage|$cue|$waveCount|$capabilities|${snapshot.optBoolean("canSave")}|${snapshot.optString("health")}|${snapshot.optString("message")}|${snapshot.optString("mode")}|${snapshot.optInt("acceptedGestures")}|${snapshot.optInt("requiredGestures", 3)}"
+        val presentation = "$stage|$cue|$waveCount|$capabilities|${snapshot.optBoolean("canSave")}|${snapshot.optString("health")}|${snapshot.optString("endReason")}|${snapshot.optString("mode")}|${snapshot.optInt("acceptedGestures")}|${snapshot.optInt("requiredGestures", 3)}"
         if (presentation != lastPresentation) {
             lastPresentation = presentation
             instruction.setText(title)
@@ -567,7 +577,7 @@ class ProximityWizardActivity : AppCompatActivity() {
         if (action == "retry") sessionId?.let { ProximityWizardHost.action(it, "visible") }
         val accepted = sessionId?.let { ProximityWizardHost.action(it, action) } == true
         refresh()
-        if (!accepted && stage != "unavailable") detail.setText(R.string.proximity_wizard_action_failed)
+        if (!accepted && stage != "unavailable") detail.setText(R.string.proximity_wizard_last_tap_pending)
     }
 
     private fun cancelAndFinish() {
@@ -593,3 +603,53 @@ class ProximityWizardActivity : AppCompatActivity() {
 internal fun proximityWizardShowsRawValue(stage: String): Boolean = stage in setOf(
     "intro", "clear", "near", "return_clear", "wave_baseline", "wave_capture", "waves", "review",
 )
+
+/**
+ * Action-button row whose bottom padding forwards presses to the visible, enabled button directly above
+ * the touch. Keeps the visual layout unchanged while eliminating the dead band under the wizard buttons.
+ */
+private class BottomGapActionRow(context: android.content.Context) : LinearLayout(context) {
+    private var delegatedTarget: View? = null
+
+    override fun onTouchEvent(ev: android.view.MotionEvent): Boolean {
+        val target = when (ev.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                delegatedTarget = findButtonAboveGap(ev.x, ev.y)
+                delegatedTarget
+            }
+            else -> delegatedTarget
+        } ?: return super.onTouchEvent(ev)
+
+        val targetY = (ev.y - target.top).coerceAtMost((target.height - 1).coerceAtLeast(0).toFloat())
+        val dx = -target.left.toFloat()
+        val dy = targetY - ev.y
+        ev.offsetLocation(dx, dy)
+        val handled = try {
+            target.dispatchTouchEvent(ev)
+        } finally {
+            ev.offsetLocation(-dx, -dy)
+        }
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_UP ||
+            ev.actionMasked == android.view.MotionEvent.ACTION_CANCEL ||
+            (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && !handled)
+        ) {
+            delegatedTarget = null
+        }
+        return handled
+    }
+
+    private fun findButtonAboveGap(x: Float, y: Float): View? {
+        for (i in 0 until childCount) {
+            val child = getChildAt(i) ?: continue
+            if (child.visibility == View.VISIBLE &&
+                child.isEnabled &&
+                y >= child.bottom &&
+                x >= child.left &&
+                x < child.right
+            ) {
+                return child
+            }
+        }
+        return null
+    }
+}

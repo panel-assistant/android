@@ -8,10 +8,10 @@
 
 | Subset | Upstream | Version / commit | Licence |
 | --- | --- | --- | --- |
-| `sendspin-cpp/` | https://github.com/Sendspin/sendspin-cpp | `main` at `1d9ef34a97e5422ce634b162910e60001d213ced` | Apache-2.0 (`sendspin-cpp/LICENSE`) |
+| `sendspin-cpp/` | https://github.com/Sendspin/sendspin-cpp | `v0.10.0`, `a10289a838a0c3e777efdd73b8ad19506b8f2bc9` | Apache-2.0 (`sendspin-cpp/LICENSE`) |
 | `arduinojson/` | https://github.com/bblanchon/ArduinoJson | `v7.4.1`, `32520135092970120a5ac165cf45f48e658c421d` | MIT (`arduinojson/LICENSE.txt`) |
-| `micro-flac/` | https://github.com/esphome-libs/micro-flac | `v0.1.1`, `9f8bfe5c9ee46cea175084b49ae8ac95545705b5` | Apache-2.0 (`micro-flac/LICENSE`) |
-| `micro-flac/lib/micro-ogg-demuxer/` | https://github.com/esphome-libs/micro-ogg-demuxer (micro-flac submodule) | `v1.2.0`, `865ad9d831e7dc76bb9c142607bae33fc75648e7` | Apache-2.0 (`micro-flac/lib/micro-ogg-demuxer/LICENSE`) |
+| `micro-flac/` | https://github.com/esphome-libs/micro-flac | `v0.3.1`, `d0cadb9ded5779d2de8f957530c77845c42770bd` | Apache-2.0 (`micro-flac/LICENSE`) |
+| `micro-flac/lib/micro-ogg-demuxer/` | https://github.com/esphome-libs/micro-ogg-demuxer (micro-flac submodule) | `v1.2.1`, `ee95ec6f6b633789ec31e0e44877f6cc7fe7cf67` | Apache-2.0 (`micro-flac/lib/micro-ogg-demuxer/LICENSE`) |
 | `noise-c/` | https://github.com/esphome-libs/noise-c (fork of rweather/noise-c) | `v0.1.13`, `a1e08809a1b8f65cd91765ba7d68a6d00648ad61` | MIT (`noise-c/LICENSE`, `noise-c/COPYING`) |
 
 What each subset contains:

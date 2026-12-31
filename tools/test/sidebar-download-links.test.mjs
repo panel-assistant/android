@@ -1,3 +1,4 @@
+// Run PicklesPageFixtureTest first: it renders the pages these links and the handler come from (app/build/test-fixtures).
 // The Dashboard screenshot and the Diagnostics links inside the Panel Assistant sidebar: the page runs in an opaque
 // sandboxed frame whose requests reach the panel through its parent. The real page-shell click handler, transport and
 // link markup run under the production sandbox header; the parent here relays manage frames as the sidebar does.
@@ -8,20 +9,16 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
+import { downloadHandler, renderedPage } from './fixtures/download-handler.mjs';
 
-const source = name => readFile(fileURLToPath(new URL(`../../app/src/main/${name}`, import.meta.url)), 'utf8');
-const http = 'kotlin/io/panelassistant/android/http/';
-const shell = await source(http + 'PageShell.kt');
-const handler = shell.match(/<script>(\/\* Over the stub's socket a download link[\s\S]*?)<\/script>/)[1];
-const dashboard = await source(http + 'DashboardPage.kt'), install = await source(http + 'InstallPage.kt');
-// The production attributes, with only the render-time Kotlin expressions filled in.
-const markup = text => text.replace(/\$\{[^}]*\}/g, 'label').replace(/\$\w+/g, '');
+const handler = await downloadHandler();
+const dashboard = await renderedPage('dashboard'), install = await renderedPage('install');
 const links = [
   { name: 'Dashboard screenshot', html: dashboard.match(/<a class="shot"[^>]*>/)[0], op: 'screenshot', file: 'screenshot.png', body: 'png bytes' },
   { name: 'Dashboard Diagnostics', html: dashboard.match(/<a href="api\/v1\/diag"[^>]*>/)[0], op: 'diag', file: 'diag.txt', body: 'ha-paneld diagnostics\n' },
   { name: 'Install Diagnostics', html: install.match(/<a href="api\/v1\/diag"[^>]*>/)[0], op: 'diag', file: 'diag.txt', body: 'ha-paneld diagnostics\n' },
 ];
-const transport = await source('assets/transport.js');
+const transport = await readFile(fileURLToPath(new URL('../../app/src/main/assets/transport.js', import.meta.url)), 'utf8');
 const chrome = process.env.CHROME || '/usr/bin/chromium';
 const sandbox = "frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox";
 
@@ -41,7 +38,7 @@ async function fixture() {
     if (path === '/embedded') {
       response.setHeader('content-security-policy', sandbox);
       return send(`<!doctype html><html><head><script src="/transport.js"></script><script>${handler}</script></head>
-        <body data-embedded data-ui-relay>${links.map((link, i) => markup(link.html).replace('<a ', `<a id="link${i}" `) + 'link</a>').join('<br>')}</body></html>`, 'text/html');
+        <body data-embedded data-ui-relay>${links.map((link, i) => link.html.replace('<a ', `<a id="link${i}" `) + 'link</a>').join('<br>')}</body></html>`, 'text/html');
     }
     if (path === '/transport.js') return send(transport, 'application/javascript');
     // A screenshot is too large for a frame: Panel Assistant hands the browser a blob to fetch.

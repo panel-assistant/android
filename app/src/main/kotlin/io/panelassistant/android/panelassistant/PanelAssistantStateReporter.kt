@@ -26,6 +26,8 @@ internal class PanelAssistantStateReporter(
     private val retryDelayMs: Long = 5_000L,
     private val resultTimeoutMs: Long = 15_000L,
     private val log: (String) -> Unit = { message -> Log.i(PanelAssistantTransportOwner.TAG, message) },
+    /** The wire channels that the Panel Assistant which accepts this panel was told it has; none once it no longer does. */
+    private val onDescribed: (Set<String>) -> Unit = {},
 ) {
     /** Conflated wake-up for the session coroutine; a spare wake-up costs one loop iteration. */
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -36,7 +38,7 @@ internal class PanelAssistantStateReporter(
     private val entries = HashMap<String, Entry>()
     private val outstanding = LinkedHashMap<Long, Batch>()
     private var phase = Phase.IDLE
-    private var described: Set<String> = emptySet()
+    private var described: Map<String, PanelAssistantChannelDescriptor> = emptyMap()
     /** Events waiting for the session loop, each a wire channel and its event code. */
     private val events = ArrayDeque<Triple<String, String, String?>>()
     private var lastEventId = 0L
@@ -101,22 +103,15 @@ internal class PanelAssistantStateReporter(
         wake.trySend(Unit)
     }
 
-    /** The wire channels the bound bridge currently serves and this build can describe. */
-    private fun describable(): Map<String, PanelAssistantChannelDescriptor> =
-        describable(synchronized(lock) { source }.invoke().served)
-
     private fun describable(keys: Collection<String>): Map<String, PanelAssistantChannelDescriptor> =
         keys.distinct().sorted()
             .mapNotNull { wire -> describe(wire)?.let { wire to it } }
             .toMap()
 
-    /** Descriptors for a `hello`; [open] later receives the same set. */
-    fun descriptors(): List<PanelAssistantChannelDescriptor> = describable().values.toList()
-
     /**
-     * The `hello` offer, read from one shape: the descriptors, and the describable wire channels the bridge
-     * states it cannot serve, including known retired channels. A channel in neither list is merely
-     * omitted, which changes nothing.
+     * The `hello` offer, read from one shape: the descriptors, which [open] later receives, and the
+     * describable wire channels the bridge states it cannot serve, including known retired channels. A
+     * channel in neither list is merely omitted, which changes nothing.
      */
     fun offer(): PanelAssistantHelloOffer {
         val shape = synchronized(lock) { source }.invoke()
@@ -157,20 +152,29 @@ internal class PanelAssistantStateReporter(
      * Start reporting on an accepted session described by [channels]; [unknownGranted] is whether it granted
      * capability `unknown_state`.
      */
-    fun open(channels: Collection<PanelAssistantChannelDescriptor>, unknownGranted: Boolean = false) = synchronized(lock) {
-        described = channels.mapTo(HashSet()) { it.channel }
-        this.unknownGranted = unknownGranted
-        events.clear()
-        outstanding.clear()
-        entries.values.forEach {
-            it.inFlight = false
-            it.dirty = true
-            it.retryAt = 0L
-            it.acknowledged = null
-            it.rejected = null
+    fun open(channels: Collection<PanelAssistantChannelDescriptor>, unknownGranted: Boolean = false) {
+        synchronized(lock) {
+            described = channels.associateBy { it.channel }
+            this.unknownGranted = unknownGranted
+            events.clear()
+            outstanding.clear()
+            entries.values.forEach {
+                it.inFlight = false
+                it.dirty = true
+                it.retryAt = 0L
+                it.acknowledged = null
+                it.rejected = null
+            }
+            phase = Phase.FULL_BEGIN
+            retryPhaseAt = 0L
         }
-        phase = Phase.FULL_BEGIN
-        retryPhaseAt = 0L
+        onDescribed(channels.mapTo(HashSet()) { it.channel })
+    }
+
+    /** No Panel Assistant accepts this panel any more. A session that merely ended says nothing here. */
+    fun withdrawn() {
+        val told = synchronized(lock) { described.isNotEmpty().also { described = emptyMap() } }
+        if (told) onDescribed(emptySet())
     }
 
     /** Stop reporting; late results for this session are ignored. */
@@ -185,11 +189,15 @@ internal class PanelAssistantStateReporter(
     fun fullSyncComplete(): Boolean = synchronized(lock) { phase == Phase.DELTA }
 
     /**
-     * True when the bridge now serves a different channel set than the session described.
+     * How the channel set the bridge now serves differs from the one the session described, as
+     * `+added -removed`; null when it does not.
      */
-    fun descriptorsChanged(): Boolean {
-        val current = describable().keys
-        return synchronized(lock) { phase != Phase.IDLE && current != described }
+    fun descriptorChange(): String? {
+        val shape = synchronized(lock) { source }.invoke()
+        val current = shape.served.filterTo(HashSet()) { describe(it) != null }
+        val described = synchronized(lock) { if (phase == Phase.IDLE) return null else described.keys }
+        if (current == described) return null
+        return ((current - described).sorted().map { "+$it" } + (described - current).sorted().map { "-$it" }).joinToString(" ")
     }
 
     private class Candidate(
@@ -207,18 +215,14 @@ internal class PanelAssistantStateReporter(
      */
     fun next(id: Long, session: String, now: Long): String? {
         synchronized(lock) { nextEventLocked(id, session) }?.let { return it }
-        val descriptors = describable()
-        val (sync, candidates) = synchronized(lock) { plan(now, descriptors) } ?: return null
+        val (sync, candidates) = synchronized(lock) { plan(now) } ?: return null
         val translated = candidates.map { candidate ->
             candidate to PanelAssistantValueTranslation.translate(candidate.descriptor, candidate.observation, unknownGranted)
         }
         return synchronized(lock) { commit(id, session, now, sync, translated) }
     }
 
-    private fun plan(
-        now: Long,
-        descriptors: Map<String, PanelAssistantChannelDescriptor>,
-    ): Pair<String, List<Candidate>>? {
+    private fun plan(now: Long): Pair<String, List<Candidate>>? {
         if (outstanding.size >= MAX_OUTSTANDING) return null
         val sync = when (phase) {
             Phase.FULL_BEGIN -> PanelAssistantTransportProtocol.SYNC_FULL_BEGIN
@@ -231,8 +235,8 @@ internal class PanelAssistantStateReporter(
         if (phase == Phase.FULL_END) return sync to candidates
         for ((wire, entry) in entries.entries.sortedBy { it.key }) {
             if (phase == Phase.DELTA && candidates.size >= MAX_DELTA) break
-            if (!entry.dirty || entry.inFlight || now < entry.retryAt || wire !in described) continue
-            val descriptor = descriptors[wire] ?: continue
+            if (!entry.dirty || entry.inFlight || now < entry.retryAt) continue
+            val descriptor = described[wire] ?: continue
             val observation = entry.observation ?: continue
             if (entry.rejected == entry.revision || entry.skipped == entry.revision) {
                 entry.dirty = false

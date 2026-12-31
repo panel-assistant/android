@@ -61,25 +61,25 @@ static int harmless_critical_form(const char *base, const char *const argv[], si
     // Read-only dumpsys inspection of the app's own package (`dumpsys package|gfxinfo <own app>`).
     if (!strcmp(base, "dumpsys") && argc == 3 && own_app(argv[2]) &&
             (!strcmp(argv[1], "package") || !strcmp(argv[1], "gfxinfo"))) return 1;
+    // The app compiling its own code from its use profile (`cmd package compile -m speed-profile <own app>`).
+    if (!strcmp(base, "cmd") && argc == 6 && !strcmp(argv[1], "package") && !strcmp(argv[2], "compile") &&
+            !strcmp(argv[3], "-m") && !strcmp(argv[4], "speed-profile") && own_app(argv[5])) return 1;
     // Read-only process existence probe (`pidof <pkg>`).
     if (!strcmp(base, "pidof") && argc == 2) return 1;
     return 0;
 }
 
-static int audited_verify_apk_shell(const char *path, const char *const argv[], size_t argc) {
+static int audited_verify_apk_argv(const char *path, const char *const argv[], size_t argc) {
     if (strcmp(verb, "INSTALLSTREAM") && strcmp(verb, "INSTALLSTREAMUPGRADE") &&
             strcmp(verb, "INSTALLSTREAM2") && strcmp(verb, "INSTALLSTREAMUPGRADE2"))
         return 0;
-    static const char expected_cmd[] =
-        "CLASSPATH=" HAPANELD_TEST_TMP "/.hapaneld-helper-test/apk-verifier.jar"
-        " exec /system/bin/app_process /system/bin io.panelassistant.android.helper.VerifyApk \"$1\" \"$2\"";
     static const char expected_stage[] = HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk";
-    if (strcmp(path, "/system/bin/sh") || argc != 6 ||
-            strcmp(argv[0], "sh") || strcmp(argv[1], "-c") ||
-            strcmp(argv[2], expected_cmd) || strcmp(argv[3], "verify-apk") ||
-            strcmp(argv[5], expected_stage))
+    if (strcmp(path, "/system/bin/app_process") || argc != 5 ||
+            strcmp(argv[0], "app_process") || strcmp(argv[1], "/system/bin") ||
+            strcmp(argv[2], "io.panelassistant.android.helper.VerifyApk") ||
+            strcmp(argv[4], expected_stage))
         return 0;
-    const char *sdk = argv[4];
+    const char *sdk = argv[3];
     if (!sdk[0] || !sdk[1] || sdk[2] || sdk[0] < '2' || sdk[0] > '9' || sdk[1] < '0' || sdk[1] > '9')
         return 0;
     int value = (sdk[0] - '0') * 10 + (sdk[1] - '0');
@@ -105,13 +105,12 @@ static int audited_zigbee_contain_argv(const char *path, const char *const argv[
 static void check_argv(const char *path, const char *const argv[]) {
     const char *base = strrchr(path, '/'); base = base ? base + 1 : path;
     size_t argc = 0; while (argv[argc]) argc++;
-    // Ordinary commands use structural argv. The only permitted sh invocation here is the audited
-    // constant VerifyApk verifier wrapper; SHELL executes in the recovery owner outside sysexec.
+    // Ordinary commands use structural argv; SHELL executes in the recovery owner outside sysexec.
     if (!strcmp(base, "sh") || !strcmp(base, "bash") || !strcmp(base, "dash") ||
-            !strcmp(base, "su") || !strcmp(base, "toybox") || !strcmp(base, "busybox")) {
-        if (!audited_verify_apk_shell(path, argv, argc))
-            violation("caller-shell");
-    }
+            !strcmp(base, "su") || !strcmp(base, "toybox") || !strcmp(base, "busybox"))
+        violation("caller-shell");
+    if (!strcmp(base, "app_process") && !audited_verify_apk_argv(path, argv, argc))
+        violation("caller-shell");
     if (!strcmp(verb, "ZIGBEECONTAIN") && !audited_zigbee_contain_argv(path, argv, argc))
         violation("zigbee-contain-target");
     for (size_t i = 0; i < argc; i++)
@@ -191,7 +190,7 @@ static void check_constant_script(const char *program) {
     hapaneld_sha256_init(&state); hapaneld_sha256_update(&state, program, strlen(program));
     hapaneld_sha256_final(&state, digest); hapaneld_sha256_hex(digest, hex);
     if (strcmp(verb, "ZIGBEECONTAIN") ||
-        strcmp(hex, "b19dad06848ce7bf404a65482266bd329f37f4cec26ea38bee5ada085841ebf4"))
+        strcmp(hex, "e7f2ab28126736f85665f1a988bdae5873a231afcc9a1ee5588345381c64b2a0"))
         violation("caller-shell");
 }
 
@@ -248,6 +247,20 @@ int __real_sysexec_capture_argv_io_len(const char *, const char *const [], char 
 int __wrap_sysexec_capture_argv_io_len(const char *p, const char *const a[], char *o, size_t n,
                                        unsigned t, int *x, int stdin_fd, int merge_stderr, size_t *used) {
     check_argv(p, a); return __real_sysexec_capture_argv_io_len(p, a, o, n, t, x, stdin_fd, merge_stderr, used);
+}
+int __real_sysexec_capture_apk_verifier(const char *, const char *, const char *, char *, size_t, unsigned, size_t *);
+int __wrap_sysexec_capture_apk_verifier(const char *verifier_path, const char *sdk,
+                                        const char *apk_path, char *output, size_t capacity,
+                                        unsigned timeout_ms, size_t *used) {
+    static const char expected_verifier[] = HAPANELD_TEST_TMP "/.hapaneld-helper-test/apk-verifier.jar";
+    if (!verifier_path || strcmp(verifier_path, expected_verifier) != 0 || !sdk || !apk_path)
+        violation("caller-shell");
+    const char *const argv[] = {
+        "app_process", "/system/bin",
+        "io.panelassistant.android.helper.VerifyApk", sdk, apk_path, NULL
+    };
+    check_argv("/system/bin/app_process", argv);
+    return __real_sysexec_capture_apk_verifier(verifier_path, sdk, apk_path, output, capacity, timeout_ms, used);
 }
 int __real_sysexec_start_argv(const char *, const char *const [], int, pid_t *);
 int __wrap_sysexec_start_argv(const char *p, const char *const a[], int q, pid_t *pid) {

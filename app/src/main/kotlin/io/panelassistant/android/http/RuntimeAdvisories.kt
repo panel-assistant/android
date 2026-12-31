@@ -37,16 +37,18 @@ internal fun adHocWarnings(
             detail = """${esc(strings.get("dashboard.banner.auth_rejected.explanation"))} """ +
                 """<a href="${localizedHref("configure#cfg-ha-oauth", strings)}">${esc(strings.get("dashboard.banner.auth_rejected.action"))}</a>; """ +
                 esc(strings.get("dashboard.banner.auth_rejected.reload_suffix")),
+            action = haSignInAction(strings),
         ),
     )
     recoveryNotice(dashboardRecoveryState(), strings)?.let { append(it.html(strings)) }
     haTimeNotice(config.haTimeSyncEnabled, haTime(), strings)?.let { append(it.html(strings)) }
+    videoCostNotice(io.panelassistant.android.dashboard.VideoCost.warning(), strings)?.let { append(it.html(strings)) }
     // Shared companion internal-URL decision (CompanionDb.warning); this surface renders it as a banner
     // with the one-tap repair button ([inlineRepair], Install tab) or an Install-tab link (dashboard).
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, directSuReady)) {
         is CompanionDb.Warning.NeedsRepair -> {
             val action = if (inlineRepair)
-                """<button class="pbtn" onclick="repairCompUrl(this)">${esc(strings.get("dashboard.banner.companion_url.repair"))}</button> <span id="cu-fix" class="muted"></span>"""
+                """<button class="pbtn" onclick="repairCompUrl(this)">${esc(strings.get("dashboard.banner.companion_url.repair"))}</button> <span id="cu-fix" class="muted" role="status"></span>"""
             else """<a href="${localizedHref("install", strings)}">${esc(strings.get("dashboard.banner.companion_url.install_action"))}</a>"""
             val summaryKey = if (w.affected == 1) {
                 "dashboard.banner.companion_url.summary_one"

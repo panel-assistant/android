@@ -8,7 +8,7 @@ import io.panelassistant.android.control.SCREEN_OFF_TIMEOUT_MIN_S
 import io.panelassistant.android.control.ZigbeeHealthState
 import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.sensors.BatteryTelemetry
-import io.panelassistant.android.state.SoftwareComponent
+import io.panelassistant.android.state.SoftwareUpdates
 import io.panelassistant.android.storage.StorageHealthSeverity
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,6 +80,7 @@ internal object PanelAssistantChannelCatalog {
     /** Known former channels: hello states their retirement so existing native entities are removed. */
     val RETIRED_CHANNELS: Set<String> = setOf(
         "camera_snapshot", "self_update", "update_channel", "companion_auto_update", "companion_update_channel", "webview_auto_update",
+        "update_companion",
     )
 
 
@@ -208,6 +209,11 @@ internal object PanelAssistantChannelCatalog {
             channel = "camera_enabled", platform = "camera", translationKey = "camera",
             uniqueSuffix = "camera", kind = PanelAssistantValueKind.BOOLEAN,
         ),
+        // Sound without a picture, whatever the camera does; Panel Assistant adds it hidden.
+        PanelAssistantChannelDescriptor(
+            channel = "intercom", platform = "camera", translationKey = "intercom",
+            uniqueSuffix = "intercom", kind = PanelAssistantValueKind.BOOLEAN,
+        ),
         PanelAssistantChannelDescriptor(
             channel = "led", platform = "light", translationKey = "led", uniqueSuffix = "led",
             kind = PanelAssistantValueKind.LIGHT, choices = sameAsCode(listOf("none", "strobe", "blink", "pulse")),
@@ -225,6 +231,17 @@ internal object PanelAssistantChannelCatalog {
             channel = "navigate", platform = "text", translationKey = "navigate", uniqueSuffix = "navigate",
             kind = PanelAssistantValueKind.TEXT,
         ),
+        // Both show what is on the panel to anyone who can read the entity, so the owner turns them on.
+        PanelAssistantChannelDescriptor(
+            channel = "current_route", platform = "sensor", translationKey = "current_route",
+            uniqueSuffix = "current_route", kind = PanelAssistantValueKind.TEXT, entityCategory = "diagnostic",
+            enabledDefault = false,
+        ),
+        PanelAssistantChannelDescriptor(
+            channel = "screenshot", platform = "camera", translationKey = "screenshot",
+            uniqueSuffix = "screenshot", kind = PanelAssistantValueKind.BOOLEAN, entityCategory = "diagnostic",
+            enabledDefault = false,
+        ),
         PanelAssistantChannelDescriptor(
             channel = "home_dashboard", platform = "text", translationKey = "home_dashboard",
             uniqueSuffix = "home_dashboard", kind = PanelAssistantValueKind.TEXT, entityCategory = "config",
@@ -237,6 +254,11 @@ internal object PanelAssistantChannelCatalog {
         PanelAssistantChannelDescriptor(
             channel = "reload", platform = "button", translationKey = "reload",
             uniqueSuffix = "reload", kind = PanelAssistantValueKind.BUTTON,
+        ),
+        PanelAssistantChannelDescriptor(
+            channel = "restart_app", platform = "button", translationKey = "restart_app",
+            uniqueSuffix = "restart_app", kind = PanelAssistantValueKind.BUTTON,
+            deviceClass = "restart", enabledDefault = false,
         ),
         // Shows the panel's name full screen so an owner can tell which physical panel is which.
         PanelAssistantChannelDescriptor(
@@ -298,15 +320,9 @@ internal object PanelAssistantChannelCatalog {
         wireOnly("silence_boot_chime", "switch"),
         wireOnly("prevent_idle_dim", "switch"),
         wireOnly("zigbee_router", "switch"),
-    ).associateBy { it.channel } + SoftwareComponent.entries.associate { component ->
-        val wire = "update_${component.wire}"
-        wire to PanelAssistantChannelDescriptor(
-            channel = wire,
-            platform = "update",
-            translationKey = wire,
-            uniqueSuffix = "${component.objectSuffix}_update",
-            kind = PanelAssistantValueKind.UPDATE,
-            entityCategory = "config",
-        )
-    }
+        PanelAssistantChannelDescriptor(
+            channel = SoftwareUpdates.CHANNEL, platform = "update", translationKey = SoftwareUpdates.CHANNEL,
+            uniqueSuffix = "ha_paneld_update", kind = PanelAssistantValueKind.UPDATE, entityCategory = "config",
+        ),
+    ).associateBy { it.channel }
 }

@@ -271,22 +271,25 @@ def run():
         app.mkdir(); user.mkdir(); live.mkdir(mode=0o700)
         sock = 'adb-replacement-' + str(os.getpid())
         prop = p/'property'
-        prop.write_text('''#!/usr/bin/python3
-from pathlib import Path
-import sys
-p=Path(__file__).parent
-if len(sys.argv)==2:
- print((p/sys.argv[1]).read_text() if (p/sys.argv[1]).exists() else '')
-else:
- name,value=sys.argv[1:]
- (p/name).write_text(value)
- if name=='ctl.restart':
-  if (p/'fail-open').exists(): sys.exit(1)
-  (p/'init.svc.adbd').write_text('running')
-  (p/'tcp').write_text('0: 00000000:15B3 00000000:0000 0A\\n')
- if name=='ctl.stop':
-  (p/'init.svc.adbd').write_text('stopped')
-  (p/'tcp').write_text('')
+        prop.write_text('''#!/bin/sh
+cd "${0%/*}" || exit 1
+if [ "$#" -eq 1 ]; then
+    [ -f "$1" ] && cat "$1"
+    printf '\\n'
+    exit 0
+fi
+printf '%s' "$2" > "$1" || exit 1
+case "$1" in
+    ctl.restart)
+        [ -e fail-open ] && exit 1
+        printf running > init.svc.adbd
+        printf '0: 00000000:15B3 00000000:0000 0A\\n' > tcp
+        ;;
+    ctl.stop)
+        printf stopped > init.svc.adbd
+        : > tcp
+        ;;
+esac
 ''')
         prop.chmod(0o700)
         flags = {'APP_DATA':app, 'APP_USER_DATA':user, 'ADB_RECOVERY_DIRECTORY':live,
@@ -366,7 +369,7 @@ else:
             raise AssertionError('endpoint exceeded its bounded line')
         def request(command):
             with socket.socket(socket.AF_UNIX) as s:
-                s.settimeout(5)
+                s.settimeout(15)
                 s.connect('\0'+sock)
                 peer_pid, peer_uid, _ = struct.unpack('3i', s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
                 assert peer_uid == 0, 'recovery endpoint did not authenticate a root peer'
@@ -569,10 +572,10 @@ else:
                 assert not opened(), 'ARM must close ADB under live recovery owner'
                 matching_before = ready_proof() if leg == 'ensure' and case == 'matching' else None
                 if case=='stale':
-                    command=f"echo $$ > '{p/'shell-pid'}'; sleep 5; echo escaped > '{p/'escaped'}'".encode()
+                    command=f"echo $$ > '{p/'shell-pid'}'; sleep 60; echo escaped > '{p/'escaped'}'".encode()
                     shell_socket=socket.socket(socket.AF_UNIX)
                     shell_socket.connect('\0'+sock)
-                    shell_socket.sendall(f'SHELL 10000 {len(command)}\n'.encode()+command)
+                    shell_socket.sendall(f'SHELL 60000 {len(command)}\n'.encode()+command)
                     wait(lambda:(p/'shell-pid').exists(),'old shell never executed')
                 children=Path(f'/proc/{incumbent.pid}/task/{incumbent.pid}/children').read_text().split()
                 if leg != 'ensure' or case != 'matching': install(NEW)

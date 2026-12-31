@@ -74,21 +74,21 @@ extract_integrated_checks_step() {
 run_integrated_checks_step() {
   checks_file="$1"
   output_file="$2"
-  runs_file="${3:-$TMP/no-main-runs.json}"
-  [ -f "$TMP/no-main-runs.json" ] || printf '{"workflow_runs":[]}\n' > "$TMP/no-main-runs.json"
+  runs_file="${3:-$TMP/main-runs.json}"
   mock_bin="$TMP/mock-bin"
   mkdir -p "$mock_bin"
   printf '%s\n' \
     '#!/usr/bin/env bash' \
     'case "$*" in' \
     '  *check-runs*) pages="$MOCK_CHECKS_FILE"; [[ "$*" == *--paginate* ]] && pages="$pages $MOCK_CHECKS_PAGE2"' \
-    '    for page in $pages; do if [[ "$*" == *--jq* ]]; then jq -c ".check_runs[]" "$page"; else sed -n "p" "$page"; fi; done ;;' \
-    '  *actions/runs\?head_sha=*) sed -n "p" "$MOCK_RUNS_FILE" ;;' \
+    '    for page in $pages; do if [[ "$*" == *--jq* ]]; then jq -c ".check_runs[] | .check_suite.id //= 10" "$page"; else sed -n "p" "$page"; fi; done ;;' \
+    '  *actions/runs\?head_sha=*) [[ "$*" == *"&branch=$SOURCE_BRANCH&"* ]] || exit 2; cat "$MOCK_RUNS_FILE" ;;' \
     '  *code-scanning/alerts*) printf "%s\n" 0 ;;' \
     '  *) printf "unexpected gh invocation: %s\n" "$*" >&2; exit 2 ;;' \
     'esac' > "$mock_bin/gh"
   chmod +x "$mock_bin/gh"
   PATH="$mock_bin:$PATH" \
+    SOURCE_BRANCH="${5:-main}" \
     MOCK_CHECKS_FILE="$checks_file" \
     MOCK_RUNS_FILE="$runs_file" \
     MOCK_CHECKS_PAGE2="${4:-}" \
@@ -186,6 +186,15 @@ else
 fi
 
 required_check_names='["Android build","Android lint","Host contracts","Dependency integrity","Privileged helper","CodeQL · actions","CodeQL · c-cpp","CodeQL · java-kotlin","CodeQL · javascript-typescript","CodeQL · python"]'
+main_run() {  # id workflow_id name head_branch status conclusion
+  jq -cn --argjson id "$1" --argjson wf "$2" --arg name "$3" --arg branch "$4" --arg status "$5" --arg conclusion "$6" \
+    '{id: $id, check_suite_id: $id, workflow_id: $wf, name: $name, head_sha: "1111111111111111111111111111111111111111", head_branch: $branch,
+      event: "push", status: $status, conclusion: (if $conclusion == "" then null else $conclusion end),
+      html_url: "https://example.test/run/\($id)"}'
+}
+main_runs() { jq -cs '{workflow_runs: .}'; }
+
+main_run 10 1 CI main completed success | main_runs > "$TMP/main-runs.json"
 latest_success_checks="$TMP/latest-success-checks.json"
 jq -cn --argjson names "$required_check_names" '
   {check_runs: [$names[] as $name |
@@ -229,14 +238,6 @@ fi
 
 # The tag can be pushed with main, so every workflow that main push started for the source commit
 # gates publication, including path-filtered ones with no fixed check name.
-main_run() {  # id workflow_id name head_branch status conclusion
-  jq -cn --argjson id "$1" --argjson wf "$2" --arg name "$3" --arg branch "$4" --arg status "$5" --arg conclusion "$6" \
-    '{id: $id, workflow_id: $wf, name: $name, head_sha: "1111111111111111111111111111111111111111", head_branch: $branch,
-      event: "push", status: $status, conclusion: (if $conclusion == "" then null else $conclusion end),
-      html_url: "https://example.test/run/\($id)"}'
-}
-main_runs() { jq -cs '{workflow_runs: .}'; }
-
 { main_run 10 1 CI main completed success; main_run 11 2 "Android instrumentation" main completed success
   main_run 12 3 Release v9.9.9 in_progress ""; } | main_runs > "$TMP/runs-green.json"
 if run_integrated_checks_step "$latest_success_checks" "$TMP/runs-green-output.log" "$TMP/runs-green.json"; then
@@ -280,12 +281,32 @@ else
   fail_test "integrated gate ignores runs that are not the main push"
 fi
 
+main_run 20 1 CI release/1.2 completed success | main_runs > "$TMP/rc-only.json"
+jq '.check_runs[].check_suite.id = 20' "$latest_success_checks" > "$TMP/rc-checks.json"
+{ main_run 10 1 CI main completed failure; main_run 20 1 CI release/1.2 completed success; } | main_runs > "$TMP/rc-runs.json"
+if run_integrated_checks_step "$TMP/rc-checks.json" "$TMP/rc.log" "$TMP/rc-runs.json" "" release/1.2 &&
+   ! run_integrated_checks_step "$latest_success_checks" "$TMP/wrong.log" "$TMP/rc-only.json" "" release/1.2 &&
+   ! run_integrated_checks_step "$TMP/rc-checks.json" "$TMP/stable.log" "$TMP/rc-only.json"; then
+  pass "release checks belong to the selected branch push even when main has the same commit"
+else
+  fail_test "release checks belong to the selected branch push even when main has the same commit"
+fi
+for mutation in '.workflow_runs=[]' '.workflow_runs[].head_sha="other"' '.workflow_runs[].event="schedule"'; do
+  jq "$mutation" "$TMP/rc-only.json" > "$TMP/missing.json"
+  if ! run_integrated_checks_step "$TMP/rc-checks.json" "$TMP/missing.log" "$TMP/missing.json" "" release/1.2 &&
+     grep -Fq 'Timed out waiting' "$TMP/missing.log"; then
+    pass "checks cannot replace an absent exact push ($mutation)"
+  else
+    fail_test "checks cannot replace an absent exact push ($mutation)"
+  fi
+done
+
 # A commit gathers check-runs from every nightly, so the gate reads every page of them: the push lint's
 # success on page two still counts, and a newer failure of another check on page two still refuses.
 jq -cn --argjson names "$required_check_names" '
   {check_runs: ([$names[] as $name | select($name != "Android lint") |
     {id: 100, name: $name, head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed", conclusion: "success"}] +
-    [{id: 200, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed", conclusion: "timed_out"}])}' > "$TMP/paged-first.json"
+    [{id: 200, check_suite: {id: 99}, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed", conclusion: "timed_out"}])}' > "$TMP/paged-first.json"
 printf '%s\n' '{"check_runs":[{"id":50,"name":"Android lint","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"success"}]}' > "$TMP/paged-lint-success.json"
 printf '%s\n' '{"check_runs":[{"id":50,"name":"Android lint","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"success"},{"id":300,"name":"Android build","head_sha":"1111111111111111111111111111111111111111","app":{"slug":"github-actions"},"status":"completed","conclusion":"failure"}]}' > "$TMP/paged-build-failure.json"
 { main_run 10 1 CI main completed success; main_run 14 5 Lint main completed success; } | main_runs > "$TMP/runs-paged.json"
@@ -300,13 +321,13 @@ fi
 
 # The nightly lint re-lints a commit whose push lint already passed. A later Android lint check-run that
 # timed out, was cancelled or failed on the same source no longer refuses the release: Android lint is
-# judged by any exact-source success, while the main push Lint run must still have passed and finished.
+# judged only on the push suite, while the main push Lint run must still have passed and finished.
 lint_rerun_checks() {  # file older_conclusion newer_status newer_conclusion
   jq -cn --argjson names "$required_check_names" --arg older "$2" --arg status "$3" --arg conclusion "$4" '
     {check_runs: ([$names[] as $name |
       {id: 100, name: $name, head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: "completed",
        conclusion: (if $name == "Android lint" then $older else "success" end)}] +
-      [{id: 200, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: $status,
+      [{id: 200, check_suite: {id: 99}, name: "Android lint", head_sha: "1111111111111111111111111111111111111111", app: {slug: "github-actions"}, status: $status,
         conclusion: (if $conclusion == "" then null else $conclusion end)}])}' > "$1"
 }
 { main_run 10 1 CI main completed success; main_run 14 5 Lint main completed success; } | main_runs > "$TMP/runs-lint-green.json"
@@ -330,7 +351,7 @@ fi
 
 lint_rerun_checks "$TMP/lint-no-success.json" failure completed timed_out
 if ! run_integrated_checks_step "$TMP/lint-no-success.json" "$TMP/lint-no-success.log" "$TMP/runs-lint-green.json" && \
-   grep -Fq 'Latest required Android lint check for 1111111111111111111111111111111111111111 completed as timed_out' "$TMP/lint-no-success.log"; then
+   grep -Fq 'Latest required Android lint check for 1111111111111111111111111111111111111111 completed as failure' "$TMP/lint-no-success.log"; then
   pass "integrated gate refuses Android lint when no exact-source lint check succeeded"
 else
   fail_test "integrated gate refuses Android lint when no exact-source lint check succeeded"
@@ -372,7 +393,6 @@ if grep -Fq 'Require clean integrated checks for the source commit' "$WORKFLOW" 
    grep -Fq '"CodeQL · javascript-typescript"' "$WORKFLOW" && \
    grep -Fq '"CodeQL · python"' "$WORKFLOW" && \
    grep -Fq 'max_attempts=150' "$WORKFLOW" && \
-   grep -Fq 'actions/runs?head_sha=$SOURCE_COMMIT&event=push&branch=main' "$WORKFLOW" && \
    grep -Fqx '      actions: read' <<<"$verify_job" && \
    grep -Fq 'sleep_seconds=10' "$WORKFLOW" && \
    grep -Fqx '      checks: read' <<<"$verify_job" && \
@@ -420,15 +440,6 @@ if grep -Fqx '      contents: read' <<<"$verify_job" && \
   pass "parallel jobs stay read-only and release credentials remain publish-only"
 else
   fail_test "parallel jobs stay read-only and release credentials remain publish-only"
-fi
-
-if grep -Fq 'git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main' <<<"$verify_job" && \
-   grep -Fq 'git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main' <<<"$package_job" && \
-   grep -Fq 'echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"' <<<"$verify_job" && \
-   grep -Fq 'echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"' <<<"$package_job"; then
-  pass "both parallel jobs validate and bind the same release source"
-else
-  fail_test "both parallel jobs validate and bind the same release source"
 fi
 
 if python3 - "$WORKFLOW" <<'PY'
@@ -481,8 +492,55 @@ provenance_source=$(provenance_git commit-tree "$provenance_tree" -p "$provenanc
 provenance_descendant=$(provenance_git commit-tree "$provenance_tree" -p "$provenance_source" -m 'Later commit')
 provenance_unrelated=$(provenance_git commit-tree "$provenance_tree" -m 'Unrelated history')
 provenance_git update-ref refs/heads/main "$provenance_source"
-provenance_git tag -a catalogue-source "$provenance_ancestor" -m 'Annotated catalogue source'
-provenance_tag=$(provenance_git rev-parse refs/tags/catalogue-source)
+provenance_tag=$(printf 'object %s\ntype commit\ntag catalogue-source\ntagger %s\n\nAnnotated catalogue source\n' \
+  "$provenance_ancestor" "$(provenance_git var GIT_COMMITTER_IDENT)" | provenance_git mktag)
+
+# Run each actual job against divergent local branches without making a tag or contacting GitHub.
+PYTHONPATH="$ROOT/tools/tests" python3 - "$WORKFLOW" "$TMP" <<'PYGATES' || exit 1
+from ci_budget_test import _load_yaml
+from pathlib import Path
+import sys
+workflow = Path(sys.argv[1])
+jobs = _load_yaml(workflow)["jobs"]
+for job in ("verify", "package"):
+    gate, = [s for s in jobs[job]["steps"] if s.get("name") == "Validate release tag and source commit"]
+    assert "if" not in gate and "continue-on-error" not in gate
+    Path(sys.argv[2], job + ".sh").write_text(gate["run"])
+PYGATES
+provenance_git remote add origin "$provenance_seed"
+for line in 1.2 1.10 2.0; do
+  provenance_git branch "release/$line" "$provenance_unrelated"
+done
+check_source() (
+  cd "$provenance_seed" || exit 1
+  git switch --quiet --detach "$1" || exit 1
+  : > "$TMP/source-env"
+  if ! GITHUB_EVENT_NAME=push RELEASE_TAG="$2" GITHUB_ENV="$TMP/source-env" bash -e "$TMP/$job.sh"; then
+    [ "$3" = reject ]
+    exit
+  fi
+  [ "$3" != reject ] &&
+    grep -Fxq "SOURCE_BRANCH=$3" "$TMP/source-env" &&
+    grep -Fxq "SOURCE_COMMIT=$1" "$TMP/source-env"
+)
+for job in verify package; do
+  if {
+    check_source "$provenance_second" v1.2.0 main &&
+    check_source "$provenance_source" v1.1.0-rc2 main &&
+    check_source "$provenance_unrelated" v1.2.0-rc1 release/1.2 &&
+    check_source "$provenance_unrelated" v1.10.3-preview2 release/1.10 &&
+    check_source "$provenance_unrelated" v2.0.0-rc1 release/2.0 &&
+    check_source "$provenance_source" v1.2.0-rc1 reject &&
+    check_source "$provenance_unrelated" v1.2.0 reject &&
+    check_source "$provenance_unrelated" v1.3.0-rc1 reject
+  } > "$TMP/$job.log" 2>&1; then
+    pass "$job checks ancestry on the version's release branch"
+  else
+    cat "$TMP/$job.log" >&2
+    fail_test "$job checks ancestry on the version's release branch"
+  fi
+done
+provenance_git switch --quiet main
 provenance_real_git=$(command -v git)
 mapfile -t provenance_locales < <(
   PYTHONPATH="$ROOT" python3 -c \
@@ -691,7 +749,7 @@ else
 fi
 # Both tag gates in the workflow run, as written, over the shared release corpus: stable and prerelease (rc, preview)
 # tags pass, every other kind is refused.
-tag_gates="$(grep -E '^[[:space:]]*if .*=~ .*RELEASE_TAG|^[[:space:]]*if .*RELEASE_TAG.*=~' "$WORKFLOW" | sed 's/^[[:space:]]*//')"
+tag_gates="$(grep -hE '^[[:space:]]*if .*=~ .*RELEASE_TAG|^[[:space:]]*if .*RELEASE_TAG.*=~' "$TMP/verify.sh" "$TMP/package.sh" | sed 's/^[[:space:]]*//')"
 tag_gate_disagreements="$(
   while IFS= read -r gate; do
     while IFS=$'\t' read -r kind tag; do
@@ -740,7 +798,7 @@ fi
 seal_case="$TMP/renderer-seal"
 mkdir -p "$seal_case/release-input"
 for input in android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk \
-    profile-editor-runtime.cdx.json release-body.md gecko-{arm64-v8a,armeabi-v7a}.{apk,cdx.json}; do
+    release-body.md gecko-{arm64-v8a,armeabi-v7a}.{apk,cdx.json}; do
   printf '%s\n' "$input" > "$seal_case/release-input/$input"
 done
 seal_step=$(extract_named_step 'Seal exact release inputs')
@@ -845,12 +903,6 @@ E: manifest (line=2)
     E: meta-data (line=12)
       A: android:name(0x01010003)="io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL" (Raw: "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL")
       A: android:value(0x01010024)="hapaneld-native:v1:3:3" (Raw: "hapaneld-native:v1:3:3")
-    E: meta-data (line=14)
-      A: android:name(0x01010003)="io.github.maxlyth.hapaneld.DATABASE_COMPATIBILITY" (Raw: "io.github.maxlyth.hapaneld.DATABASE_COMPATIBILITY")
-      A: android:value(0x01010024)="hapaneld-db:v1:ha-paneld.db:1:2" (Raw: "hapaneld-db:v1:ha-paneld.db:1:2")
-    E: meta-data (line=16)
-      A: android:name(0x01010003)="io.github.maxlyth.hapaneld.PANEL_ASSISTANT_PROTOCOL" (Raw: "io.github.maxlyth.hapaneld.PANEL_ASSISTANT_PROTOCOL")
-      A: android:value(0x01010024)="hapaneld-native:v1:1:1" (Raw: "hapaneld-native:v1:1:1")
     E: activity (line=20)
 XMLTREE
     ;;
@@ -961,7 +1013,6 @@ test_public_key_sha256=$(openssl pkey -pubin \
   -in "$descriptor_case/test-release-public-key.pem" \
   -outform DER | sha256sum | cut -d' ' -f1)
 printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-android-gradle-runtime.cdx.json"
-printf '{}\n' > "$descriptor_case/dist/ha-paneld-v1.2.3-rc1-profile-editor-runtime.cdx.json"
 printf 'APK Signature Scheme v4 fixture\n' > "$descriptor_case/dist/$apk_name.idsig"
 (cd "$descriptor_case/dist" && sha256sum "$apk_name" > "$apk_name.sha256")
 export GITHUB_SHA=0123456789012345678901234567890123456789
@@ -1306,7 +1357,7 @@ fi
 
 # The release jobs restore the Gradle home CI saves on main and never save one: setup-gradle caches
 # nothing, and the release-gradle-home action runs only in its default read mode. Full lint runs on every
-# push to main, never on tags, so the verify gate finds a finished "Android lint" check for the exact
+# push to main or a candidate branch, never on tags, so the verify gate finds a finished "Android lint" check for the exact
 # commit instead of waiting on a run the tag started.
 LINT_WORKFLOW="${RELEASE_LINT_WORKFLOW_UNDER_TEST:-$ROOT/.github/workflows/lint.yml}"
 if [ "$(grep -Fc 'uses: gradle/actions/setup-gradle@' "$WORKFLOW")" -eq 2 ] && \
@@ -1315,11 +1366,11 @@ if [ "$(grep -Fc 'uses: gradle/actions/setup-gradle@' "$WORKFLOW")" -eq 2 ] && \
    [ "$(grep -Fxc '        uses: ./.github/actions/release-gradle-home' "$WORKFLOW")" -eq 2 ] && \
    ! grep -Eq 'cache-write-only|mode: (save|lookup)|actions/cache/save@' "$WORKFLOW" && \
    grep -Fqx '    name: Android lint' "$LINT_WORKFLOW" && \
-   [ "$(grep -Fxc '    branches: [main]' "$LINT_WORKFLOW")" -eq 2 ] && \
+   grep -Fqx "    branches: [main, 'release/[0-9]+.[0-9]+']" "$LINT_WORKFLOW" && \
    ! grep -Eq '^[[:space:]]+tags:' "$LINT_WORKFLOW"; then
-  pass "release builds only read main's Gradle cache and publication waits on lint from main"
+  pass "release builds only read main's Gradle cache and publication waits on source branch lint"
 else
-  fail_test "release builds only read main's Gradle cache and publication waits on lint from main"
+  fail_test "release builds only read main's Gradle cache and publication waits on source branch lint"
 fi
 
 # The nightly lint skips the Gradle lint for a commit whose push lint already passed, so it never re-lints

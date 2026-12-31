@@ -91,19 +91,37 @@ internal fun voiceDiagnosticsJson(
         "{\"rms_dbfs\":${decimal(it.rmsDbfs, 1)},\"peak_dbfs\":${decimal(it.peakDbfs, 1)}," +
             "\"floor_dbfs\":${decimal(it.floorDbfs, 1)},\"clipped\":${it.clipped}}"
     } ?: "null"
+    // The score and its cutoff are exact: rounded, a near miss would read as a match.
     val test = snapshot.wakeTest.let {
         "{\"state\":${Json.str(it.state)},\"model\":${it.model?.let(Json::str) ?: "null"}," +
-            "\"peak\":${decimal(it.peak, 2)},\"cutoff\":${decimal(it.cutoff, 2)}," +
+            "\"peak\":${it.peak ?: "null"},\"cutoff\":${it.cutoff ?: "null"}," +
             "\"fired\":${it.fired},\"remaining_ms\":${it.remainingMs}}"
     }
     val last = snapshot.lastCommand?.let {
         "{\"at\":${it.at},\"wake_word\":${it.wakeWord?.let(Json::str) ?: "null"}," +
             "\"wake_score\":${decimal(it.wakeScore, 2)},\"heard\":${it.heard?.let(Json::str) ?: "null"}," +
             "\"reply\":${it.reply?.let(Json::str) ?: "null"},\"outcome\":${Json.str(it.outcome)}," +
-            "\"code\":${it.code?.let(Json::str) ?: "null"},\"listen_ms\":${it.listenMs ?: "null"}}"
+            "\"code\":${it.code?.let(Json::str) ?: "null"},\"listen_ms\":${it.listenMs ?: "null"}," +
+            "\"audio\":${snapshot.lastCommandAudio}}"
     } ?: "null"
     return "{\"session\":${snapshot.session?.let(Json::str) ?: "null"},\"level\":$level,\"wake_test\":$test," +
         (if (withLastCommand) "\"last_command\":$last," else "") + "\"route\":${voiceRouteJson(microphone)}}"
+}
+
+/**
+ * The raw audio in one part. Its answer must stay under the relay's inline limit (`INLINE_RESULT_BYTES`, 256 KiB), or
+ * it would be uploaded and held on the way. Base64 can be all slashes, which Android's JSON writes as two characters.
+ */
+private const val COMMAND_AUDIO_PART_BYTES = 90 * 1024
+
+/** `GET /api/v1/voice/diagnostics/audio`: part [part] of [audio], or null past its end. */
+internal fun commandAudioJson(audio: io.panelassistant.android.assist.CommandAudio, part: Int): String? {
+    val parts = (audio.pcm.size + COMMAND_AUDIO_PART_BYTES - 1) / COMMAND_AUDIO_PART_BYTES
+    if (part !in 0 until parts) return null
+    val from = part * COMMAND_AUDIO_PART_BYTES
+    val bytes = audio.pcm.copyOfRange(from, minOf(from + COMMAND_AUDIO_PART_BYTES, audio.pcm.size))
+    return "{\"at\":${audio.at},\"rate_hz\":${io.panelassistant.android.audio.MicrophoneSource.SAMPLE_RATE_HZ}," +
+        "\"parts\":$parts,\"pcm\":${Json.str(java.util.Base64.getEncoder().encodeToString(bytes))}}"
 }
 
 /** The `/diag` voice line: what a report needs to say why a panel does not hear or answer. Settings and
@@ -118,12 +136,13 @@ internal fun voiceDiagnosticLine(
     sensitivity: String,
     micGainDb: Int,
     stopWord: Boolean,
+    requireSpeech: String,
 ): String =
     "[voice] enabled=$enabled microphone=${microphone.presence.wireValue} check=${microphone.check.wireValue} " +
         "muted=${microphone.muted} detail=${microphone.detail?.let(Json::str) ?: "-"} " +
         "wake_words=${wakeWords.ifBlank { "-" }} pipelines=${pipelines.ifBlank { "-" }} " +
         "source=${audioSource.ifBlank { "-" }} sensitivity=${sensitivity.ifBlank { "-" }} " +
-        "gain_db=$micGainDb stop_word=$stopWord ${routeWords(microphone)}"
+        "gain_db=$micGainDb stop_word=$stopWord require_speech=${requireSpeech.ifBlank { "-" }} ${routeWords(microphone)}"
 
 /** Refuses `POST /api/v1/voice/test` before the trigger is ever called — returns the 409 reason, or
  *  null to proceed. Checked ahead of [io.panelassistant.android.assist.VoiceTestTrigger] so a disabled

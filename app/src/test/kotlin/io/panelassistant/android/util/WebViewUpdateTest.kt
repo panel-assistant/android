@@ -51,6 +51,21 @@ class WebViewUpdateTest {
         var beforeInstall: () -> Unit = {}
         var afterInstall: () -> Unit = {}
         var failReceipt = false
+        var failOwnershipWrite = false
+        var captureFailure = false
+        var fallbackOverride: WebViewSystemFallback? = null
+        var fallbackExplicitlyNull = false
+        var singleUser: Boolean? = true
+        var panelId = "1".repeat(64)
+        var buildFingerprint = "vendor/panel/panel:8.1.0/OPM8.190605.003/100509:userdebug/test-keys"
+        var userId = 0
+        var baselineSha256 = "0".repeat(64)
+        var fallbackSha256 = "0".repeat(64)
+        var baselineUpdatedSystemApp = false
+        var baselineSystemApp = true
+        @Volatile var durableOwnership: JSONObject? = null
+        var installedSnapshotOverride: WebViewInstalledSnapshot? = null
+        var installedSnapshotUnavailable = false
         override fun observe() = observed
         override fun inspect(file: File) = identity
         override fun readReceipt() = durable?.let { JSONObject(it.toString()) }
@@ -59,6 +74,90 @@ class WebViewUpdateTest {
             durable = JSONObject(receipt.toString())
         }
         override fun deleteReceipt() { durable = null }
+        override fun readOwnership() = durableOwnership?.let { JSONObject(it.toString()) }
+        override fun writeOwnership(record: JSONObject) {
+            if (failOwnershipWrite) error("ownership disk full")
+            durableOwnership = JSONObject(record.toString())
+        }
+        override fun currentBinding() = WebViewOwnershipBinding(
+            panelId = panelId,
+            buildFingerprintSha256 = WebViewOwnership.sha256Text(buildFingerprint),
+            androidSdk = observed.sdk,
+            userId = userId,
+            singleUser = singleUser,
+        )
+        override fun captureOwnershipPreSubmit(pkg: String): WebViewPreSubmitCapture? {
+            if (captureFailure) return null
+            val activeVersion = observed.versionName ?: return null
+            val activeCode = observed.versionCode ?: return null
+            val activeSigners = observed.signers.takeIf { it.isNotEmpty() } ?: return null
+            val baseline = WebViewPackageBaseline(
+                pkg = pkg,
+                versionName = activeVersion,
+                versionCode = activeCode,
+                signers = activeSigners,
+                apkSha256 = installedSnapshotOverride?.apkSha256 ?: baselineSha256,
+                splitSha256 = emptyList(),
+                systemApp = baselineSystemApp,
+                updatedSystemApp = installedSnapshotOverride?.updatedSystemApp ?: baselineUpdatedSystemApp,
+                installerPackage = observed.installerPackage,
+                installerReadable = observed.playManaged != null,
+            )
+            val fallback = when {
+                fallbackExplicitlyNull -> null
+                fallbackOverride != null -> fallbackOverride
+                else -> WebViewSystemFallback(
+                    pkg = pkg,
+                    codePath = "/system/app/WebView/WebView.apk",
+                    versionName = "107.0.5304.105",
+                    versionCode = 530410501L,
+                    signers = activeSigners,
+                    apkSha256 = fallbackSha256,
+                    splitSha256 = emptyList(),
+                    enabled = true,
+                    installed = true,
+                    frameworkValid = true,
+                )
+            }
+            return WebViewPreSubmitCapture(currentBinding(), baseline, fallback)
+        }
+        override fun readInstalledPackageSnapshot(pkg: String): WebViewInstalledSnapshot? {
+            if (installedSnapshotUnavailable) return null
+            installedSnapshotOverride?.let { return it }
+            val activeSpec = candidate ?: spec
+            if (installedDigest == activeSpec.apkSha256) {
+                return WebViewInstalledSnapshot(
+                    pkg = pkg,
+                    versionName = activeSpec.version,
+                    versionCode = activeSpec.versionCode,
+                    signers = setOf(activeSpec.certSha256),
+                    apkSha256 = activeSpec.apkSha256,
+                    splitSha256 = emptyList(),
+                    sourcePath = "/data/app/$pkg-1/base.apk",
+                    lastUpdateMs = observed.providerLastUpdateMs ?: 1000L,
+                    systemApp = true,
+                    updatedSystemApp = true,
+                    installerPackage = null,
+                    installerReadable = true,
+                    playManaged = false,
+                )
+            }
+            return WebViewInstalledSnapshot(
+                pkg = pkg,
+                versionName = observed.versionName ?: "107.0.5304.105",
+                versionCode = observed.versionCode ?: 530410501L,
+                signers = observed.signers.ifEmpty { setOf(signer) },
+                apkSha256 = baselineSha256,
+                splitSha256 = emptyList(),
+                sourcePath = "/system/app/WebView/WebView.apk",
+                lastUpdateMs = observed.providerLastUpdateMs ?: 500L,
+                systemApp = baselineSystemApp,
+                updatedSystemApp = baselineUpdatedSystemApp,
+                installerPackage = observed.installerPackage,
+                installerReadable = observed.playManaged != null,
+                playManaged = observed.playManaged,
+            )
+        }
         override fun download(spec: WebViewSpec, destination: File): String? {
             downloads++
             beforeDownload()
@@ -143,6 +242,17 @@ class WebViewUpdateTest {
             assertEquals(0, fixture.downloads)
             assertEquals(0, fixture.submissions)
         }
+    }
+
+    @Test fun `a refused signer is reported with the installed provider's own version and signer`() = runBlocking {
+        val fixture = Fixture()
+        val installed = "b".repeat(64)
+        fixture.observed = fixture.observed.copy(signers = setOf(installed))
+        val status = fixture.owner(this).observe()
+        assertEquals("signer_mismatch", status.getString("reason"))
+        val provider = status.getJSONObject("provider")
+        assertEquals("107.0.5304.105", provider.getString("version_name"))
+        assertEquals(listOf(installed), provider.getJSONArray("signer_sha256").let { all -> List(all.length(), all::getString) })
     }
 
     @Test fun `too little free storage for the stage session copy and installed provider refuses before download`() = runBlocking {
@@ -986,11 +1096,53 @@ class WebViewUpdateTest {
             override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
                 beforeInstall()
                 return HelperInstallTransaction(helper).install(
-                    file, directory, strictUpgrade = true, retainSource = retainSource, beforeSubmit = beforeSubmit,
+                    file, strictUpgrade = true, retainSource = retainSource, beforeSubmit = beforeSubmit,
                 )
             }
         }
         return WebViewUpdate(scope, { "pin" to spec }, adapter, rebind)
+    }
+
+    @Test fun `clean-up removes only a stage that no install reads or can use again`() = runBlocking {
+        val fixture = Fixture()
+        fun stage(name: String) = File(fixture.directory, name).apply { writeBytes(fixture.bytes) }
+        val wanted = stage(fixture.spec.apkSha256 + ".apk")
+        val partial = stage(fixture.spec.apkSha256 + ".apk.part")
+        val earlier = stage("b".repeat(64) + ".apk")
+        val owner = fixture.owner(this)
+
+        assertNull("the update this panel can still make resumes from it", owner.deleteUnusedStage(wanted) { true })
+        assertNull("staged again since the clean-up looked", owner.deleteUnusedStage(earlier) { false })
+        assertEquals(true, owner.deleteUnusedStage(earlier) { true })
+        assertEquals("a partial download is never resumed", true, owner.deleteUnusedStage(partial) { true })
+        assertTrue(wanted.exists())
+
+        // Another route brought the panel to this version, so nothing will install the stage any more.
+        fixture.observed = fixture.observed.copy(versionCode = 900000000)
+        assertEquals(true, owner.deleteUnusedStage(wanted) { true })
+        assertEquals(listOf(false, false, false), listOf(wanted, partial, earlier).map(File::exists))
+    }
+
+    @Test fun `clean-up keeps the stage of an install that is running or not settled`() = runBlocking {
+        val fixture = Fixture()
+        val stage = File(fixture.directory, fixture.spec.apkSha256 + ".apk")
+        val earlier = File(fixture.directory, "b".repeat(64) + ".apk").apply { writeBytes(fixture.bytes) }
+        var whileInstalling: List<Boolean?>? = null
+        lateinit var owner: WebViewUpdate
+        fixture.reply = InstallOutcome.Retryable("reply lost", mayHaveCommitted = true)
+        fixture.afterInstall = {
+            whileInstalling = listOf(stage, earlier).map { owner.deleteUnusedStage(it) { true } }
+        }
+        owner = fixture.owner(this)
+        assertEquals(202, owner.install("owner", fixture.spec.apkSha256).status)
+        finishWork()
+        assertEquals(listOf(null, null), whileInstalling)
+
+        // The package manager may still be reading it, whichever version this panel wants next.
+        fixture.setInstalledReadback(null)
+        fixture.selectNextRelease()
+        assertNull(fixture.owner(this).deleteUnusedStage(stage) { true })
+        assertTrue(stage.exists())
     }
 
     @Test fun `interrupted download becomes deferred without installing until a new owner request`() = runBlocking {

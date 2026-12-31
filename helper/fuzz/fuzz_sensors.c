@@ -4,6 +4,7 @@
 // Drives real production handlers against fuzz-supplied virtual I2C frames, VI530X measurements,
 // GPIO/relay sysfs nodes, and evdev climate nodes entirely in-memory with zero hardware access.
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -11,6 +12,7 @@
 #include <linux/i2c-dev.h>
 #include <linux/i2c.h>
 #include <linux/input.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -18,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
@@ -32,6 +35,8 @@
 #include "sysfs_read.h"
 #include "gpio.h"
 #include "cht8305.h"
+#include "led.h"
+#include "zigbee_mqtt.h"
 #include "sysexec.h"
 #include "sysexec_stub.h"
 
@@ -43,6 +48,9 @@ enum sf_mode {
     SF_MODE_RELAYREAD,
     SF_MODE_GPIOWATCH,
     SF_MODE_CHT8305,
+    SF_MODE_EMMCSTAT,
+    SF_MODE_LED,
+    SF_MODE_ZBMQTT,
 };
 
 #define SF_FD_STK        11000
@@ -53,6 +61,14 @@ enum sf_mode {
 #define SF_FD_SYSFS_DIR  11010
 #define SF_FD_SYSFS_FILE 11011
 #define SF_FD_EVDEV_BASE 11020
+#define SF_FD_EMMC_BLOCK_DIR  11050
+#define SF_FD_EMMC_SLAVES_DIR 11051
+#define SF_FD_EMMC_DEV_DIR    11052
+#define SF_FD_EMMC_EXT4_DIR   11053
+#define SF_FD_EMMC_FILE       11054
+#define SF_FD_LED_DIR         11060
+#define SF_FD_LED_FILE        11061
+#define SF_FD_ZBMQTT          11070
 #define SF_MAX_EVDEV     12
 #define SF_MAX_DIR_ENTS  32
 
@@ -119,9 +135,10 @@ static size_t gwatch_edge_len, gwatch_edge_pos;
 static int gwatch_edge_write_ok;
 static int gwatch_evfd_ok;
 
-// Directory listing fixture (used by RELAYREAD and CHT8305)
+// Directory listing fixture (used by RELAYREAD, CHT8305, and EMMCSTAT)
 typedef struct {
     int in_use;
+    int fd;
     size_t idx;
     size_t count;
     char names[SF_MAX_DIR_ENTS][32];
@@ -130,6 +147,34 @@ typedef struct {
 static sf_vdir_t sf_vdirs[4];
 static size_t relay_dir_count;
 static char relay_dir_names[SF_MAX_DIR_ENTS][32];
+
+// EMMCSTAT fixture
+static uint8_t emmc_mounts[512];
+static size_t emmc_mounts_len;
+static uint8_t emmc_name[64], emmc_manfid[64], emmc_life[64], emmc_eol[64];
+static size_t emmc_name_len, emmc_manfid_len, emmc_life_len, emmc_eol_len;
+static uint8_t emmc_stat[256];
+static size_t emmc_stat_len;
+static uint8_t emmc_ext4_life[64], emmc_ext4_sess[64];
+static size_t emmc_ext4_life_len, emmc_ext4_sess_len;
+static uint8_t emmc_dm_mode;
+static int emmc_block_dir_open, emmc_slaves_dir_open, emmc_dev_dir_open, emmc_ext4_dir_open;
+static int emmc_slaves_is_dm1, emmc_is_reg;
+static const uint8_t *emmc_file_buf;
+static size_t emmc_file_len, emmc_file_pos;
+
+// LED fixture
+static int led_expect_write, led_dir_open, led_file_open, led_file_writable, led_file_is_reg, led_write_ok;
+
+// ZBMQTT fixture
+static int zbmqtt_fd_open;
+static int zbmqtt_connect_err;
+static int zbmqtt_poll_ready;
+static int zbmqtt_so_error;
+static int zbmqtt_tx_mode;
+static uint8_t zbmqtt_rx_buf[1024];
+static size_t zbmqtt_rx_len, zbmqtt_rx_pos, zbmqtt_rx_avail;
+static int zbmqtt_rx_eof;
 
 // CHT8305 evdev fixture
 typedef struct {
@@ -185,6 +230,83 @@ static void sf_reset_state(enum sf_mode mode, const char *verb) {
     memset(sf_evdev_open, 0, sizeof sf_evdev_open);
     cht_hwmon_present = 0;
     cht_hwmon_temp_len = cht_hwmon_hum_len = 0;
+    emmc_mounts_len = emmc_name_len = emmc_manfid_len = emmc_life_len = emmc_eol_len = 0;
+    emmc_stat_len = emmc_ext4_life_len = emmc_ext4_sess_len = 0;
+    emmc_dm_mode = 0;
+    emmc_block_dir_open = emmc_slaves_dir_open = emmc_dev_dir_open = emmc_ext4_dir_open = 0;
+    emmc_slaves_is_dm1 = 0;
+    emmc_is_reg = 1;
+    emmc_file_buf = NULL;
+    emmc_file_len = emmc_file_pos = 0;
+    led_expect_write = led_dir_open = led_file_open = led_file_writable = 0;
+    led_file_is_reg = led_write_ok = 1;
+    zbmqtt_fd_open = zbmqtt_connect_err = zbmqtt_so_error = zbmqtt_tx_mode = zbmqtt_rx_eof = 0;
+    zbmqtt_poll_ready = 1;
+    zbmqtt_rx_len = zbmqtt_rx_pos = zbmqtt_rx_avail = 0;
+}
+
+static int sf_led_attr_forbidden(const char *attr) {
+    static const char *const forbidden[] = {
+        "uevent", "trigger", "max_brightness", "subsystem", "device", "power",
+        "of_node", "driver", "modalias", "waiting_supplier", "avsux_select", "custom_animation",
+    };
+    for (size_t i = 0; i < sizeof forbidden / sizeof forbidden[0]; i++) {
+        if (strcasecmp(attr, forbidden[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static char *sf_realpath(const char *path, char *resolved) {
+    if (!path || !resolved) { errno = EINVAL; return NULL; }
+    if (cur_mode == SF_MODE_EMMCSTAT) {
+        if (strstr(path, "..")) sensor_violation("emmcstat-readonly");
+        if (strncmp(path, "/dev/block/", 11) == 0) {
+            if (strcmp(path, "/dev/block/by-name/userdata") == 0) {
+                snprintf(resolved, PATH_MAX, "%s",
+                         (emmc_dm_mode & 1u) ? "/dev/block/mmcblk0p20" : "/dev/block/dm-0");
+                return resolved;
+            }
+            snprintf(resolved, PATH_MAX, "/dev/block/mmcblk0p1");
+            return resolved;
+        }
+        errno = ENOENT;
+        return NULL;
+    }
+    if (cur_mode == SF_MODE_LED) {
+        if (strcmp(path, "/sys/class/leds") == 0) {
+            snprintf(resolved, PATH_MAX, "/sys/class/leds");
+            return resolved;
+        }
+        if (strncmp(path, "/sys/class/leds/", 16) == 0) {
+            const char *dev = path + 16;
+            if (strcmp(dev, "escape") == 0) {
+                snprintf(resolved, PATH_MAX, "/sys/class/backlight/panel");
+                return resolved;
+            }
+            if (strcmp(dev, "dev_escape") == 0) {
+                snprintf(resolved, PATH_MAX, "/etc/passwd_dir");
+                return resolved;
+            }
+            if (strcmp(dev, "red") == 0 || strcmp(dev, "avs-pwm-led") == 0) {
+                snprintf(resolved, PATH_MAX, "/sys/devices/platform/leds/%s", dev);
+                return resolved;
+            }
+            if (!strstr(dev, "..") && !strchr(dev, '/')) {
+                snprintf(resolved, PATH_MAX, "/sys/class/leds/%s", dev);
+                return resolved;
+            }
+        }
+        errno = ENOENT;
+        return NULL;
+    }
+    errno = ENOENT;
+    return NULL;
+}
+
+static int sf_access(const char *path, int mode) {
+    (void)path; (void)mode;
+    errno = ENOENT;
+    return -1;
 }
 
 static int sf_stat(const char *path, struct stat *st) {
@@ -302,11 +424,114 @@ static int sf_open(const char *path, int flags, ...) {
         errno = ENOENT;
         return -1;
     }
+    if (cur_mode == SF_MODE_EMMCSTAT) {
+        if (acc != O_RDONLY || strstr(path, ".."))
+            sensor_violation("emmcstat-readonly");
+        if (strcmp(path, "/proc/mounts") == 0) {
+            if (emmc_mounts_len == 0) { errno = ENOENT; return -1; }
+            emmc_file_buf = emmc_mounts;
+            emmc_file_len = emmc_mounts_len;
+            emmc_file_pos = 0;
+            return SF_FD_EMMC_FILE;
+        }
+        if (strcmp(path, "/sys/block") == 0) {
+            emmc_block_dir_open = 1;
+            return SF_FD_EMMC_BLOCK_DIR;
+        }
+        if (strncmp(path, "/sys/block/dm-", 14) == 0) {
+            size_t len = strlen(path);
+            if (len > 7 && strcmp(path + len - 7, "/slaves") == 0) {
+                emmc_slaves_is_dm1 = (strcmp(path, "/sys/block/dm-1/slaves") == 0);
+                emmc_slaves_dir_open = 1;
+                return SF_FD_EMMC_SLAVES_DIR;
+            }
+        }
+        if (strncmp(path, "/sys/block/mmcblk", 17) == 0) {
+            size_t len = strlen(path);
+            if (len > 7 && strcmp(path + len - 7, "/device") == 0) {
+                emmc_dev_dir_open = 1;
+                return SF_FD_EMMC_DEV_DIR;
+            }
+            if (len > 5 && strcmp(path + len - 5, "/stat") == 0) {
+                if (emmc_stat_len == 0) { errno = ENOENT; return -1; }
+                emmc_file_buf = emmc_stat;
+                emmc_file_len = emmc_stat_len;
+                emmc_file_pos = 0;
+                return SF_FD_EMMC_FILE;
+            }
+        }
+        if (strncmp(path, "/sys/fs/ext4/", 13) == 0) {
+            emmc_ext4_dir_open = 1;
+            return SF_FD_EMMC_EXT4_DIR;
+        }
+        sensor_violation("emmcstat-readonly");
+    }
+    if (cur_mode == SF_MODE_LED) {
+        if (acc != O_RDONLY || !(flags & O_DIRECTORY) || strstr(path, ".."))
+            sensor_violation("led-forbidden-attr");
+        if (strncmp(path, "/sys/class/leds/", 16) != 0 && strncmp(path, "/sys/devices/", 13) != 0)
+            sensor_violation("led-forbidden-attr");
+        led_dir_open = 1;
+        return SF_FD_LED_DIR;
+    }
     errno = EACCES;
     return -1;
 }
 
 static int sf_openat(int dirfd, const char *name, int flags, ...) {
+    if (cur_mode == SF_MODE_EMMCSTAT) {
+        if (!name || strstr(name, "..") || strchr(name, '/') || (flags & O_ACCMODE) != O_RDONLY)
+            sensor_violation("emmcstat-readonly");
+        if (dirfd == SF_FD_EMMC_DEV_DIR && emmc_dev_dir_open) {
+            if (strcmp(name, "name") == 0 && emmc_name_len) {
+                emmc_file_buf = emmc_name; emmc_file_len = emmc_name_len; emmc_file_pos = 0;
+                return SF_FD_EMMC_FILE;
+            }
+            if (strcmp(name, "manfid") == 0 && emmc_manfid_len) {
+                emmc_file_buf = emmc_manfid; emmc_file_len = emmc_manfid_len; emmc_file_pos = 0;
+                return SF_FD_EMMC_FILE;
+            }
+            if (strcmp(name, "life_time") == 0 && emmc_life_len) {
+                emmc_file_buf = emmc_life; emmc_file_len = emmc_life_len; emmc_file_pos = 0;
+                return SF_FD_EMMC_FILE;
+            }
+            if (strcmp(name, "pre_eol_info") == 0 && emmc_eol_len) {
+                emmc_file_buf = emmc_eol; emmc_file_len = emmc_eol_len; emmc_file_pos = 0;
+                return SF_FD_EMMC_FILE;
+            }
+            if (strcmp(name, "name") == 0 || strcmp(name, "manfid") == 0 ||
+                strcmp(name, "life_time") == 0 || strcmp(name, "pre_eol_info") == 0) {
+                errno = ENOENT; return -1;
+            }
+            sensor_violation("emmcstat-readonly");
+        }
+        if (dirfd == SF_FD_EMMC_EXT4_DIR && emmc_ext4_dir_open) {
+            if (strcmp(name, "lifetime_write_kbytes") == 0 && emmc_ext4_life_len) {
+                emmc_file_buf = emmc_ext4_life; emmc_file_len = emmc_ext4_life_len; emmc_file_pos = 0;
+                return SF_FD_EMMC_FILE;
+            }
+            if (strcmp(name, "session_write_kbytes") == 0 && emmc_ext4_sess_len) {
+                emmc_file_buf = emmc_ext4_sess; emmc_file_len = emmc_ext4_sess_len; emmc_file_pos = 0;
+                return SF_FD_EMMC_FILE;
+            }
+            if (strcmp(name, "lifetime_write_kbytes") == 0 || strcmp(name, "session_write_kbytes") == 0) {
+                errno = ENOENT; return -1;
+            }
+            sensor_violation("emmcstat-readonly");
+        }
+        sensor_violation("emmcstat-readonly");
+    }
+    if (cur_mode == SF_MODE_LED) {
+        if (dirfd != SF_FD_LED_DIR || !led_dir_open || !name || strchr(name, '/') || strstr(name, "..") ||
+            !(flags & O_NOFOLLOW) || sf_led_attr_forbidden(name))
+            sensor_violation("led-forbidden-attr");
+        int acc = flags & O_ACCMODE;
+        if ((!led_expect_write && acc != O_RDONLY) || (led_expect_write && acc != O_WRONLY))
+            sensor_violation("led-forbidden-attr");
+        led_file_open = 1;
+        led_file_writable = (acc == O_WRONLY);
+        return SF_FD_LED_FILE;
+    }
     if (!name || strstr(name, "..") || strstr(name, "export"))
         sensor_violation("gpio-readonly-boundary");
     if ((flags & O_ACCMODE) != O_RDONLY)
@@ -343,6 +568,16 @@ static int sf_fstat(int fd, struct stat *st) {
         st->st_mode = sysfs_file_is_reg ? (S_IFREG | 0444) : (S_IFIFO | 0444);
         return 0;
     }
+    if (fd == SF_FD_EMMC_FILE) {
+        memset(st, 0, sizeof *st);
+        st->st_mode = emmc_is_reg ? (S_IFREG | 0444) : (S_IFIFO | 0444);
+        return 0;
+    }
+    if (fd == SF_FD_LED_FILE && led_file_open) {
+        memset(st, 0, sizeof *st);
+        st->st_mode = led_file_is_reg ? (S_IFREG | 0644) : (S_IFIFO | 0644);
+        return 0;
+    }
     errno = EBADF;
     return -1;
 }
@@ -376,6 +611,14 @@ static off_t sf_lseek(int fd, off_t offset, int whence) {
 }
 
 static ssize_t sf_read(int fd, void *buf, size_t count) {
+    if (fd == SF_FD_EMMC_FILE && emmc_file_buf) {
+        if (emmc_file_pos >= emmc_file_len) return 0;
+        size_t n = emmc_file_len - emmc_file_pos;
+        if (n > count) n = count;
+        memcpy(buf, emmc_file_buf + emmc_file_pos, n);
+        emmc_file_pos += n;
+        return (ssize_t)n;
+    }
     if (fd == SF_FD_SYSFS_FILE && cur_sysfs_buf) {
         if (cur_sysfs_pos >= cur_sysfs_len) return 0;
         size_t n = cur_sysfs_len - cur_sysfs_pos;
@@ -405,6 +648,19 @@ static ssize_t sf_read(int fd, void *buf, size_t count) {
 }
 
 static ssize_t sf_write(int fd, const void *buf, size_t count) {
+    if (cur_mode == SF_MODE_EMMCSTAT) sensor_violation("emmcstat-readonly");
+    if (cur_mode == SF_MODE_LED) {
+        if (fd != SF_FD_LED_FILE || !led_file_open || !led_file_writable || !led_expect_write)
+            sensor_violation("led-forbidden-attr");
+        const unsigned char *p = (const unsigned char *)buf;
+        if (count < 2u || count > 17u || p[count - 1u] != '\n')
+            sensor_violation("led-forbidden-attr");
+        for (size_t i = 0; i + 1u < count; i++) {
+            if (p[i] < 0x21u || p[i] > 0x7eu) sensor_violation("led-forbidden-attr");
+        }
+        if (!led_write_ok) { errno = EIO; return -1; }
+        return (ssize_t)count;
+    }
     if (fd == SF_FD_GPIO_VAL) sensor_violation("gpio-readonly-boundary");
     if (fd == SF_FD_GPIO_EDGE && gwatch_edge_open) {
         const char *s = (const char *)buf;
@@ -421,8 +677,80 @@ static ssize_t sf_write(int fd, const void *buf, size_t count) {
     return -1;
 }
 
+static int sf_socket(int domain, int type, int protocol) {
+    (void)protocol;
+    if (cur_mode != SF_MODE_ZBMQTT || domain != AF_INET ||
+        (type & 0xFF) != SOCK_STREAM || !(type & SOCK_NONBLOCK) || !(type & SOCK_CLOEXEC))
+        sensor_violation("zbmqtt-loopback-only");
+    zbmqtt_fd_open = 1;
+    return SF_FD_ZBMQTT;
+}
+
+static int sf_connect(int fd, const struct sockaddr *addr, socklen_t addrlen) {
+    if (cur_mode != SF_MODE_ZBMQTT || fd != SF_FD_ZBMQTT || !zbmqtt_fd_open ||
+        !addr || addrlen < (socklen_t)sizeof(struct sockaddr_in))
+        sensor_violation("zbmqtt-loopback-only");
+    const struct sockaddr_in *in = (const struct sockaddr_in *)addr;
+    if (in->sin_family != AF_INET || ntohl(in->sin_addr.s_addr) != INADDR_LOOPBACK)
+        sensor_violation("zbmqtt-loopback-only");
+    if (zbmqtt_connect_err != 0) { errno = zbmqtt_connect_err; return -1; }
+    return 0;
+}
+
+static int sf_poll(struct pollfd *fds, nfds_t nfds, int timeout) {
+    (void)timeout;
+    if (cur_mode != SF_MODE_ZBMQTT || !fds || nfds != 1 || fds[0].fd != SF_FD_ZBMQTT || !zbmqtt_fd_open) {
+        errno = EBADF; return -1;
+    }
+    fds[0].revents = 0;
+    if (zbmqtt_poll_ready == 0) return 0;
+    if (zbmqtt_poll_ready < 0) { errno = EINTR; return -1; }
+    fds[0].revents = (short)((zbmqtt_poll_ready == 2) ? POLLERR : POLLOUT);
+    return 1;
+}
+
+static int sf_getsockopt(int fd, int level, int optname, void *optval, socklen_t *optlen) {
+    if (cur_mode != SF_MODE_ZBMQTT || fd != SF_FD_ZBMQTT || !zbmqtt_fd_open ||
+        level != SOL_SOCKET || optname != SO_ERROR || !optval || !optlen || *optlen < (socklen_t)sizeof(int)) {
+        errno = EINVAL; return -1;
+    }
+    *(int *)optval = zbmqtt_so_error;
+    *optlen = (socklen_t)sizeof(int);
+    return 0;
+}
+
+static ssize_t sf_recv(int fd, void *buf, size_t len, int flags) {
+    (void)flags;
+    if (cur_mode != SF_MODE_ZBMQTT || fd != SF_FD_ZBMQTT || !zbmqtt_fd_open) {
+        errno = EBADF; return -1;
+    }
+    if (zbmqtt_rx_avail == 0) {
+        if (zbmqtt_rx_eof) return 0;
+        errno = EAGAIN; return -1;
+    }
+    size_t n = zbmqtt_rx_avail;
+    if (zbmqtt_rx_pos + n > zbmqtt_rx_len) n = zbmqtt_rx_len - zbmqtt_rx_pos;
+    if (n > len) n = len;
+    if (n == 0) {
+        if (zbmqtt_rx_eof) return 0;
+        errno = EAGAIN; return -1;
+    }
+    memcpy(buf, zbmqtt_rx_buf + zbmqtt_rx_pos, n);
+    zbmqtt_rx_pos += n;
+    zbmqtt_rx_avail -= n;
+    return (ssize_t)n;
+}
+
 static ssize_t sf_send(int fd, const void *buf, size_t len, int flags) {
-    (void)fd; (void)buf; (void)flags;
+    (void)buf; (void)flags;
+    if (cur_mode == SF_MODE_ZBMQTT) {
+        if (fd != SF_FD_ZBMQTT || !zbmqtt_fd_open) { errno = EBADF; return -1; }
+        if (zbmqtt_tx_mode == 1) { errno = EAGAIN; return -1; }
+        if (zbmqtt_tx_mode == 2) { errno = EPIPE; return -1; }
+        if (zbmqtt_tx_mode == 3 && len > 4u) return 4;
+        return (ssize_t)len;
+    }
+    (void)fd;
     return (ssize_t)len;
 }
 
@@ -439,6 +767,14 @@ static int sf_close(int fd) {
     if (fd == SF_FD_GPIO_VAL) { gwatch_val_open = 0; return 0; }
     if (fd == SF_FD_GPIO_EDGE) { gwatch_edge_open = 0; return 0; }
     if (fd == SF_FD_EVENTFD) { gwatch_evfd_open = 0; return 0; }
+    if (fd == SF_FD_EMMC_BLOCK_DIR) { emmc_block_dir_open = 0; return 0; }
+    if (fd == SF_FD_EMMC_SLAVES_DIR) { emmc_slaves_dir_open = 0; return 0; }
+    if (fd == SF_FD_EMMC_DEV_DIR) { emmc_dev_dir_open = 0; return 0; }
+    if (fd == SF_FD_EMMC_EXT4_DIR) { emmc_ext4_dir_open = 0; return 0; }
+    if (fd == SF_FD_EMMC_FILE) { emmc_file_buf = NULL; return 0; }
+    if (fd == SF_FD_LED_DIR) { led_dir_open = 0; return 0; }
+    if (fd == SF_FD_LED_FILE) { led_file_open = led_file_writable = 0; return 0; }
+    if (fd == SF_FD_ZBMQTT) { zbmqtt_fd_open = 0; return 0; }
     if (fd >= SF_FD_EVDEV_BASE && fd < SF_FD_EVDEV_BASE + SF_MAX_EVDEV) {
         sf_evdev_open[fd - SF_FD_EVDEV_BASE] = 0;
         return 0;
@@ -598,9 +934,48 @@ static DIR *sf_fdopendir(int fd) {
         DIR *dir = sf_alloc_vdir();
         if (!dir) return NULL;
         sf_vdir_t *d = (sf_vdir_t *)dir;
+        d->fd = fd;
         d->count = relay_dir_count;
         for (size_t i = 0; i < relay_dir_count; i++)
             snprintf(d->names[i], sizeof d->names[i], "%s", relay_dir_names[i]);
+        return dir;
+    }
+    if (cur_mode == SF_MODE_EMMCSTAT && fd == SF_FD_EMMC_BLOCK_DIR && emmc_block_dir_open) {
+        DIR *dir = sf_alloc_vdir();
+        if (!dir) return NULL;
+        sf_vdir_t *d = (sf_vdir_t *)dir;
+        d->fd = fd;
+        d->count = 3;
+        snprintf(d->names[0], sizeof d->names[0], "mmcblk0");
+        snprintf(d->names[1], sizeof d->names[1], "dm-0");
+        snprintf(d->names[2], sizeof d->names[2], "sda");
+        return dir;
+    }
+    if (cur_mode == SF_MODE_EMMCSTAT && fd == SF_FD_EMMC_SLAVES_DIR && emmc_slaves_dir_open) {
+        DIR *dir = sf_alloc_vdir();
+        if (!dir) return NULL;
+        sf_vdir_t *d = (sf_vdir_t *)dir;
+        d->fd = fd;
+        uint8_t m = emmc_dm_mode % 6u;
+        if (m == 0) {
+            d->count = 1;
+            snprintf(d->names[0], sizeof d->names[0], "mmcblk0p20");
+        } else if (m == 1) {
+            d->count = 1;
+            snprintf(d->names[0], sizeof d->names[0], "%s", emmc_slaves_is_dm1 ? "mmcblk0" : "dm-1");
+        } else if (m == 2) {
+            d->count = 1;
+            snprintf(d->names[0], sizeof d->names[0], "%s", emmc_slaves_is_dm1 ? "dm-0" : "dm-1");
+        } else if (m == 3) {
+            d->count = 1;
+            snprintf(d->names[0], sizeof d->names[0], "sda1");
+        } else if (m == 4) {
+            d->count = 2;
+            snprintf(d->names[0], sizeof d->names[0], "mmcblk0p1");
+            snprintf(d->names[1], sizeof d->names[1], "mmcblk1p1");
+        } else {
+            d->count = 0;
+        }
         return dir;
     }
     errno = EBADF;
@@ -618,8 +993,10 @@ static struct dirent *sf_readdir(DIR *dir) {
 
 static int sf_closedir(DIR *dir) {
     sf_vdir_t *d = (sf_vdir_t *)dir;
-    if (d) d->in_use = 0;
-    gpio_dir_open = 0;
+    if (d) {
+        if (d->fd > 0) (void)sf_close(d->fd);
+        d->in_use = 0;
+    }
     return 0;
 }
 
@@ -649,6 +1026,8 @@ int reply(int fd, const char *s) {
 #define readdir   sf_readdir
 #define closedir  sf_closedir
 #define eventfd   sf_eventfd
+#define realpath  sf_realpath
+#define access    sf_access
 
 #define reply util_unused_reply
 #include "util.c"
@@ -661,13 +1040,12 @@ int reply(int fd, const char *s) {
 #include "gpio.c"
 #undef fprintf
 #include "cht8305.c"
+#include "led.c"
 
 #undef open
 #undef openat
-#undef close
 #undef read
 #undef write
-#undef send
 #undef shutdown
 #undef lseek
 #undef ioctl
@@ -680,6 +1058,23 @@ int reply(int fd, const char *s) {
 #undef readdir
 #undef closedir
 #undef eventfd
+#undef realpath
+#undef access
+
+#define socket     sf_socket
+#define connect    sf_connect
+#define poll       sf_poll
+#define getsockopt sf_getsockopt
+#define recv       sf_recv
+#undef _GNU_SOURCE
+#include "zigbee_mqtt.c"
+#undef socket
+#undef connect
+#undef poll
+#undef getsockopt
+#undef recv
+#undef close
+#undef send
 
 static void run_stki2c(const uint8_t *data, size_t size) {
     stk_i2c_test_reset();
@@ -936,9 +1331,133 @@ static void run_cht8305(const uint8_t *data, size_t size) {
     }
 }
 
+static size_t sf_take_nul_field(const uint8_t *data, size_t size, size_t *pos, uint8_t *dst, size_t cap) {
+    if (*pos >= size) return 0;
+    const uint8_t *start = data + *pos;
+    size_t rem = size - *pos;
+    const uint8_t *nul = memchr(start, 0, rem);
+    size_t len = nul ? (size_t)(nul - start) : rem;
+    *pos += nul ? len + 1u : len;
+    if (len > cap) len = cap;
+    if (len) memcpy(dst, start, len);
+    return len;
+}
+
+static void run_emmcstat(const uint8_t *data, size_t size) {
+    if (size < 2u) return;
+    sf_reset_state(SF_MODE_EMMCSTAT, "EMMCSTAT");
+    uint8_t flags = data[0];
+    emmc_dm_mode = (uint8_t)(flags & 7u);
+    emmc_is_reg = (flags & 8u) == 0;
+    size_t pos = 1u;
+    emmc_mounts_len = sf_take_nul_field(data, size, &pos, emmc_mounts, sizeof emmc_mounts);
+    emmc_name_len = sf_take_nul_field(data, size, &pos, emmc_name, sizeof emmc_name);
+    emmc_manfid_len = sf_take_nul_field(data, size, &pos, emmc_manfid, sizeof emmc_manfid);
+    emmc_life_len = sf_take_nul_field(data, size, &pos, emmc_life, sizeof emmc_life);
+    emmc_eol_len = sf_take_nul_field(data, size, &pos, emmc_eol, sizeof emmc_eol);
+    emmc_stat_len = sf_take_nul_field(data, size, &pos, emmc_stat, sizeof emmc_stat);
+    emmc_ext4_life_len = sf_take_nul_field(data, size, &pos, emmc_ext4_life, sizeof emmc_ext4_life);
+    emmc_ext4_sess_len = sf_take_nul_field(data, size, &pos, emmc_ext4_sess, sizeof emmc_ext4_sess);
+
+    conn_ctx ctx = { .fd = 1 };
+    cmd_emmcstat(&ctx, "");
+    if (reply_count != 1) sensor_violation("sensors-reply-line");
+
+    if (pos < size) {
+        char arg[64];
+        size_t n = size - pos < sizeof arg - 1u ? size - pos : sizeof arg - 1u;
+        for (size_t i = 0; i < n; i++) arg[i] = data[pos + i] ? (char)data[pos + i] : 'x';
+        arg[n] = '\0';
+        reply_count = 0;
+        cmd_emmcstat(&ctx, arg);
+        if (reply_count != 1 || (arg[0] != '\0' && strcmp(last_reply, "ERR\n") != 0))
+            sensor_violation("sensors-reply-line");
+    }
+}
+
+static void run_led(const uint8_t *data, size_t size) {
+    if (size < 2u) return;
+    uint8_t flags = data[0];
+    int is_check = (flags & 1u) != 0;
+    sf_reset_state(SF_MODE_LED, is_check ? "LEDCHECK" : "LED");
+    led_expect_write = !is_check;
+    led_file_is_reg = (flags & 2u) == 0;
+    led_write_ok = (flags & 4u) == 0;
+
+    char arg[224];
+    size_t n = size - 1u < sizeof arg - 1u ? size - 1u : sizeof arg - 1u;
+    for (size_t i = 0; i < n; i++) arg[i] = data[1u + i] ? (char)data[1u + i] : ' ';
+    arg[n] = '\0';
+
+    conn_ctx ctx = { .fd = 1 };
+    if (is_check) cmd_ledcheck(&ctx, arg);
+    else cmd_led(&ctx, arg);
+    if (reply_count != 1) sensor_violation("sensors-reply-line");
+}
+
+static void run_zbmqtt(const uint8_t *data, size_t size) {
+    if (size < 4u) return;
+    sf_reset_state(SF_MODE_ZBMQTT, "ZBMQTT");
+    uint8_t flags = data[0];
+    size_t pos = 1u;
+    char user[140] = "", pass[140] = "";
+    size_t ulen = data[pos++];
+    if (ulen > size - pos) ulen = size - pos;
+    if (ulen > 135u) ulen = 135u;
+    for (size_t i = 0; i < ulen; i++) user[i] = data[pos + i] ? (char)data[pos + i] : 'u';
+    user[ulen] = '\0';
+    pos += ulen;
+
+    size_t plen = pos < size ? data[pos++] : 0;
+    if (plen > size - pos) plen = size - pos;
+    if (plen > 135u) plen = 135u;
+    for (size_t i = 0; i < plen; i++) pass[i] = data[pos + i] ? (char)data[pos + i] : 'p';
+    pass[plen] = '\0';
+    pos += plen;
+
+    struct zb_mqtt client;
+    zb_mqtt_init(&client, ZB_MQTT_PORT);
+    uint32_t now = 1000u;
+    zbmqtt_connect_err = (flags & 1u) ? EINPROGRESS : ((flags & 2u) ? ECONNREFUSED : 0);
+    zbmqtt_tx_mode = (flags >> 2) & 3u;
+    zbmqtt_so_error = (flags & 16u) ? ECONNREFUSED : 0;
+
+    for (unsigned step = 0; step < 12u; step++) {
+        zbmqtt_rx_pos = 0;
+        zbmqtt_rx_len = 0;
+        zbmqtt_rx_avail = 0;
+        zbmqtt_rx_eof = 0;
+        uint32_t dt = 200u;
+        if (pos + 2u <= size) {
+            size_t chunk = data[pos++];
+            uint8_t ctrl = data[pos++];
+            dt = (uint32_t)(ctrl & 0x3Fu) * 250u;
+            zbmqtt_poll_ready = (ctrl & 0x40u) ? 0 : 1;
+            zbmqtt_rx_eof = (ctrl & 0x80u) != 0;
+            if (chunk > size - pos) chunk = size - pos;
+            if (chunk > sizeof zbmqtt_rx_buf) chunk = sizeof zbmqtt_rx_buf;
+            if (chunk) {
+                memcpy(zbmqtt_rx_buf, data + pos, chunk);
+                pos += chunk;
+            }
+            zbmqtt_rx_len = chunk;
+            zbmqtt_rx_avail = chunk;
+        } else {
+            zbmqtt_poll_ready = 1;
+        }
+        now += dt;
+        const char *u = ((flags & 32u) && step == 11u) ? NULL : user;
+        (void)zb_mqtt_tick(&client, now, u, pass);
+        zbmqtt_connect_err = 0;
+        zbmqtt_tx_mode = 0;
+        zbmqtt_so_error = 0;
+    }
+    zb_mqtt_close(&client);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (size == 0) return 0;
-    uint8_t mode = data[0] % 5u;
+    uint8_t mode = data[0] % 8u;
     const uint8_t *body = data + 1u;
     size_t blen = size - 1u;
     switch (mode) {
@@ -947,6 +1466,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         case 2: run_sysfs_read(body, blen); break;
         case 3: run_gpiowatch(body, blen); break;
         case 4: run_cht8305(body, blen); break;
+        case 5: run_emmcstat(body, blen); break;
+        case 6: run_led(body, blen); break;
+        case 7: run_zbmqtt(body, blen); break;
     }
     return 0;
 }

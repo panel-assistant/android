@@ -2,6 +2,7 @@ package io.panelassistant.android.backup
 
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.ByteLimitExceeded
+import io.panelassistant.android.util.isStorageFull
 import io.panelassistant.android.util.withStagedFiles
 import java.io.Closeable
 import java.io.File
@@ -137,7 +138,9 @@ object PanelBackup {
             true
         } catch (error: ByteLimitExceeded) {
             throw error
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // A wrong passphrase and a damaged bundle both fail the cipher's tag check. A full disk is neither.
+            if (error.isStorageFull()) throw error
             false
         }
     }
@@ -211,12 +214,13 @@ object PanelBackup {
 
     /**
      * Extract exactly [targets]. Duplicate, directory, unexpected or oversized entries fail closed.
-     * Every target is removed on failure, including a partially written current entry.
+     * Every target is removed on failure, including a partially written current entry. A full disk is thrown.
      */
     fun extractArchive(
         archive: File,
         targets: List<ArchiveTarget>,
         allowedEntries: Set<String> = targets.map { it.entry }.toSet(),
+        openStaging: (File) -> OutputStream = { it.outputStream() },
     ): Boolean {
         val targetEntries = targets.map { it.entry }.toSet()
         if (targetEntries.size != targets.size ||
@@ -248,14 +252,15 @@ object PanelBackup {
                         val entry = found.getValue(target.entry)
                         val minimum = if (target.allowEmpty) 0L else 1L
                         if (entry.size !in minimum..target.maxBytes) return@use false
-                        target.file.outputStream().use { output ->
+                        openStaging(target.file).use { output ->
                             zip.getInputStream(entry).use { input -> BoundedStreams.copy(input, output, target.maxBytes) }
                         }
                         if (target.file.length() !in minimum..target.maxBytes) return@use false
                     }
                     true
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                if (error.isStorageFull()) throw error
                 false
             }
             if (ok) staged.commit()

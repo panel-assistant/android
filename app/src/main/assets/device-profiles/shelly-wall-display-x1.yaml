@@ -1,15 +1,15 @@
 schema: 2
 id: shelly-wall-display-x1
-version: 1.0.0
+version: 1.0.1
 display_name: Shelly Wall Display X1
-soc_class: Unconfirmed
+soc_class: mt6580
 metadata:
   author: ha-paneld maintainers
   source: https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display
   license: Apache-2.0
   maturity: experimental
   limitations:
-    - Hardware facts are derived from Shelly Wall Display X1 (Stargate, SAWD-0A1XX10EU1) firmware analysis and still need live-hardware confirmation.
+    - Hardware facts (including MediaTek MT6580 SoC from the k400_mt6580_32_n Android 7.0 image) are derived from Shelly Wall Display X1 (Stargate, SAWD-0A1XX10EU1) firmware analysis and still need live-hardware confirmation.
     - One on-board relay is offered directly via /sys/devices/platform/leds/red_enable (falling back to /sys/class/strelay/relay1) only when the app can read and write the node without privilege; relay terminals are inert on USB power.
     - The X1 carries no proximity sensor; proximity probing is suppressed on this profile.
     - Screen-off uses brightness-zero on the legacy Android 7.0 firmware line; Android 7.0 WebView updates cap at Chromium 119.

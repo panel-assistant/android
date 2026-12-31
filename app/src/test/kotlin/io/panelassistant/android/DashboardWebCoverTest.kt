@@ -115,7 +115,7 @@ class DashboardWebCoverTest {
     @Test fun theActivitysScreenFanOutPausesAndWakesTheCover() {
         DashboardRendererRig().use { rig ->
             val cover = cover(screenAwake = { rig.pacer.screenAwake })
-            rig.set("webCover\$delegate", lazyOf(cover))
+            rig.setCover("webCover", cover)
             rig.setPaced("screenAwake", true)
             cover.countUp(hero, nowMs)
 

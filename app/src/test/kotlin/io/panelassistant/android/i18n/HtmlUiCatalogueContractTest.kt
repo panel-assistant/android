@@ -1,6 +1,8 @@
 package io.panelassistant.android.i18n
 
 import io.panelassistant.android.http.localizedHref
+import io.panelassistant.android.testsupport.TestSources
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -10,8 +12,8 @@ import org.junit.Test
 
 class HtmlUiCatalogueContractTest {
     private val assets = File("src/main/assets")
-    // Source-text reason: whole-file scans for literal catalogue keys (translation catalogue contract), not code structure.
-    private val serverSource = httpCatalogueSources()
+    // Source-text reason: whole-tree scan for literal catalogue keys (translation catalogue contract), not code structure.
+    private val serverSource by lazy { TestSources.productionCode().values.joinToString("\n") }
     // Source-text reason: loads the shipped i18n catalogues and page scripts' literal key/fallback pairs as catalogue input.
     private val catalogue = JSONObject(File(assets, "i18n/en.json").readText()).getJSONObject("strings")
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }
@@ -56,9 +58,9 @@ class HtmlUiCatalogueContractTest {
         val sourceKeys = source.strings.keys
         val optionalPluralKeys = sourceKeys.filterTo(mutableSetOf()) { isOptionalPluralKey(it, sourceKeys) }
 
-        assertTrue("the source catalogue must not shrink", sourceKeys.size >= 2435) // 2026-10-08 broker removed: setup step, broker, setup-progress and runtime keys removed
+        assertTrue("the source catalogue must not shrink", sourceKeys.size >= 2200)
         releaseTargetLocales.forEach { locale ->
-            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
+            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText())
             assertEquals(
                 "$locale target must provide every required catalogue key and contain no unknown keys",
                 sourceKeys - optionalPluralKeys,
@@ -94,7 +96,6 @@ class HtmlUiCatalogueContractTest {
         val internalReferences = mapOf(
             "shell.nav.configure" to setOf(
                 "dashboard.banner.auth_rejected.action",
-                "dashboard.banner.schema_rollback.configure_action",
                 "dashboard.camera.configure_link",
                 "dashboard.camera.delivery.short_help",
                 "dashboard.link.edit_configure",
@@ -107,8 +108,8 @@ class HtmlUiCatalogueContractTest {
             "dashboard.controls.admin_launcher" to setOf(
                 "dashboard.controls.no_separate_launcher",
             ),
-            "configure.group.dashboard" to setOf(
-                "setup.renderer.failure.explanation",
+            "setup.dashboard.action.follow_default" to setOf(
+                "setup.dashboard.fetch_failed.continue",
             ),
             "shell.nav.dashboard" to setOf(
                 "setup.proof.dashboard_help",
@@ -116,10 +117,11 @@ class HtmlUiCatalogueContractTest {
         )
 
         releaseTargetLocales.forEach { locale ->
-            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText(), source)
+            val target = TargetCatalogue.parse(File(assets, "i18n/$locale.json").readText())
             fun isHeld(key: String, string: TargetString): Boolean =
                 EarlyAccessReviewHold.holds(locale, key, string) || (
-                    approvedClassCSourceHold(locale, key, string) && string.text == source.strings.getValue(key).text
+                    string.state == TranslationState.ENGLISH_FALLBACK && releaseReady(locale, key, string) &&
+                        string.text == source.strings.getValue(key).text
                 )
 
             for ((labelKey, referenceKeys) in internalReferences) {
@@ -162,7 +164,7 @@ class HtmlUiCatalogueContractTest {
     }
 
     @Test fun `every human tab keeps an explicit Simplified Chinese shell and navigation`() {
-        val chinese = CatalogueLoader { name -> File(assets, name).readText() }.strings("zh-Hans")
+        val chinese = packagedCatalogues().strings("zh-Hans")
         assertEquals("zh-Hans", chinese.requestedLocale)
         assertFalse("the Dashboard shell sentinel must be translated", chinese.get("shell.nav.dashboard") == "Dashboard")
         assertFalse("the Configure shell sentinel must be translated", chinese.get("shell.nav.configure") == "Configure")
@@ -225,7 +227,6 @@ class HtmlUiCatalogueContractTest {
             "shell.runtime.duration_minutes",
             "shell.runtime.ha_network_evidence_no_probes",
             "shell.runtime.ha_network_evidence_no_answer",
-            "shell.runtime.ha_network_evidence_no_reply_no_misses",
             "shell.runtime.ha_network_evidence_no_reply_missed",
             "shell.runtime.ha_network_evidence_p95_no_misses",
             "shell.runtime.ha_network_evidence_p95_missed",

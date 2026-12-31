@@ -11,16 +11,25 @@ import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.device.VendorService
 import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.device.profile.DataDeviceProfile
+import io.panelassistant.android.StartupDashboardLaunch
 import io.panelassistant.android.effectiveScreenOffRoute
 import io.panelassistant.android.effectiveVendorServiceForStartup
 import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.homeHandedBack
+import io.panelassistant.android.preservePreviousHome
+import io.panelassistant.android.shouldOpenDashboardAboveLockedVendorHome
+import io.panelassistant.android.startupDashboardLaunchPolicy
 import io.panelassistant.android.http.handBackHomeDependencies
 import io.panelassistant.android.http.handBackHomeRoutes
 import io.panelassistant.android.http.vendorBrightnessRestorePort
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE
 import io.panelassistant.android.platform.SHELLY_STARGATE_RPC_PORT
+import io.panelassistant.android.platform.stargateConfirmedHomeLockdown
 import io.panelassistant.android.platform.stargateHasHomeLockdown
+import io.panelassistant.android.util.RendererPreparationCoordinator
+import io.panelassistant.android.util.RendererPreparationState
 import java.net.InetSocketAddress
 import java.net.URLDecoder
 import org.junit.Assert.assertEquals
@@ -388,5 +397,325 @@ class ShellyStargateDecouplingTest {
         )
         assertEquals("untouched", deps.restoreVendorBrightness())
         assertEquals("restored:untouched", config.vendorBrightnessCustody().read())
+    }
+
+    @Test fun lockedFirmware287ServiceStartWithShellyHomeWaitsForPort8021RunsOnUpAndOpensDashboardOnce() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        val events = mutableListOf<String>()
+        var nowMs = 0L
+        var vendorStarts = 0
+        var coversAdded = 0
+        var dashboardFrontChecks = 0
+        var dashboardBroughtBack = 0
+        val starter = VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int): Boolean = nowMs >= 5_000L
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover(): Boolean { coversAdded++; return true }
+                override fun removeCover() {}
+                override fun startVendor(service: VendorService) { vendorStarts++ }
+                override fun bringDashboardBack() {
+                    dashboardBroughtBack++
+                    events += "bringDashboardBack"
+                }
+                override fun dashboardInFront(): Boolean {
+                    dashboardFrontChecks++
+                    events += "dashboardInFront:$dashboardFrontChecks"
+                    return dashboardFrontChecks >= 2
+                }
+                override fun now() = nowMs
+                override fun sleep(ms: Long) { nowMs += ms }
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+            onUp = { events += "onUp" },
+            allowLaunch = { candidate -> effectiveVendorServiceForStartup(candidate, "2.8.7-ae4f77ca9") != null },
+            openDashboardOnLockedHome = { candidate ->
+                shouldOpenDashboardAboveLockedVendorHome(
+                    service = candidate,
+                    stargateVersionName = "2.8.7-ae4f77ca9",
+                    defaultHomePackage = SHELLY_STARGATE_PACKAGE,
+                    homeHandedBack = false,
+                )
+            },
+        )
+
+        starter.request(atServiceStart = true)
+        assertEquals("must never start Stargate MainActivity on locked firmware", 0, vendorStarts)
+        assertEquals("must never draw a cover on locked firmware", 0, coversAdded)
+        assertEquals(VendorServiceStarter.State.UP, starter.state)
+        assertEquals(1, dashboardBroughtBack)
+        assertEquals(listOf("onUp", "bringDashboardBack", "dashboardInFront:1", "dashboardInFront:2"), events)
+        assertEquals(5_200L, nowMs)
+
+        // Screen-on must never pull the dashboard back over Shelly's app.
+        starter.request()
+        assertEquals("screen-on must not reopen the dashboard", 1, dashboardBroughtBack)
+        assertEquals(VendorServiceStarter.State.UP, starter.state)
+
+        // Even another service-start call on the same starter instance only opens once.
+        starter.request(atServiceStart = true)
+        assertEquals("must open at most once per service start", 1, dashboardBroughtBack)
+        assertEquals(0, vendorStarts)
+    }
+
+    @Test fun lockedFirmware287OpensDashboardAnywayWhenPort8021NeverOpensWithin60Seconds() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        var nowMs = 0L
+        var vendorStarts = 0
+        var onUpCalls = 0
+        var dashboardBroughtBack = 0
+        var frontChecks = 0
+        val starter = VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int) = false
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover() = true
+                override fun removeCover() {}
+                override fun startVendor(service: VendorService) { vendorStarts++ }
+                override fun bringDashboardBack() { dashboardBroughtBack++ }
+                override fun dashboardInFront(): Boolean {
+                    frontChecks++
+                    return frontChecks >= 1
+                }
+                override fun now() = nowMs
+                override fun sleep(ms: Long) { nowMs += ms }
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+            onUp = { onUpCalls++ },
+            allowLaunch = { candidate -> effectiveVendorServiceForStartup(candidate, "2.8.7-ae4f77ca9") != null },
+            openDashboardOnLockedHome = { candidate ->
+                shouldOpenDashboardAboveLockedVendorHome(
+                    service = candidate,
+                    stargateVersionName = "2.8.7-ae4f77ca9",
+                    defaultHomePackage = SHELLY_STARGATE_PACKAGE,
+                    homeHandedBack = false,
+                )
+            },
+        )
+
+        starter.request(atServiceStart = true)
+        assertEquals(0, vendorStarts)
+        assertEquals("onUp must not run when port 8021 never opened", 0, onUpCalls)
+        assertEquals("must wait at most 60 s before opening dashboard anyway", VendorServiceStarter.LATE_LISTEN_MS, nowMs)
+        assertEquals("dashboard must still open when port 8021 never opens", 1, dashboardBroughtBack)
+        assertEquals(1, frontChecks)
+    }
+
+    @Test fun lockedFirmwareCoexistenceGuardsBlockUnreadableVersionOtherHomeLegacyModelsAndRecordedHandBack() {
+        val x2i = BundledProfileFixtures.profile("shelly-wall-display-x2i")
+        assertTrue(stargateConfirmedHomeLockdown("2.8.6"))
+        assertTrue(stargateConfirmedHomeLockdown("20261208-133308/2.8.6-a461cb29b"))
+        assertTrue(stargateConfirmedHomeLockdown("2.8.7-ae4f77ca9"))
+        assertFalse(stargateConfirmedHomeLockdown("2.8.5-b566114e7"))
+        listOf(null, "", "   ", "unknown").forEach { version ->
+            assertFalse("unreadable version $version must not confirm lockdown", stargateConfirmedHomeLockdown(version))
+            assertFalse(
+                "unreadable version $version must never open dashboard",
+                shouldOpenDashboardAboveLockedVendorHome(x2i.vendorService, version, SHELLY_STARGATE_PACKAGE, homeHandedBack = false),
+            )
+            assertEquals(
+                "unreadable version $version with Stargate home must skip startup launch",
+                StartupDashboardLaunch.SKIP,
+                startupDashboardLaunchPolicy(x2i.vendorService, version, SHELLY_STARGATE_PACKAGE, homeHandedBack = false),
+            )
+        }
+
+        // Only cloud.shelly.stargate as home defers to locked coexistence.
+        listOf("io.panelassistant.android", "com.other.launcher", "android", null).forEach { home ->
+            assertFalse(
+                "home=$home must not open dashboard via locked path",
+                shouldOpenDashboardAboveLockedVendorHome(x2i.vendorService, "2.8.7-ae4f77ca9", home, homeHandedBack = false),
+            )
+            assertEquals(
+                StartupDashboardLaunch.IMMEDIATE,
+                startupDashboardLaunchPolicy(x2i.vendorService, "2.8.7-ae4f77ca9", home, homeHandedBack = false),
+            )
+        }
+        assertEquals(
+            StartupDashboardLaunch.DEFER_TO_LOCKED_VENDOR_HOME,
+            startupDashboardLaunchPolicy(x2i.vendorService, "2.8.7-ae4f77ca9", SHELLY_STARGATE_PACKAGE, homeHandedBack = false),
+        )
+        assertEquals(
+            StartupDashboardLaunch.IMMEDIATE,
+            startupDashboardLaunchPolicy(x2i.vendorService, "2.8.5-b566114e7", SHELLY_STARGATE_PACKAGE, homeHandedBack = false),
+        )
+
+        // Legacy original, X1, and X2 profiles have no vendor_service and never trigger.
+        listOf("shelly-wall-display", "shelly-wall-display-x1", "shelly-wall-display-x2").forEach { id ->
+            val profile = BundledProfileFixtures.profile(id)
+            assertNull("$id must have no vendor_service", profile.vendorService)
+            assertFalse(
+                "$id must never trigger coexistence",
+                shouldOpenDashboardAboveLockedVendorHome(profile.vendorService, "2.8.7-ae4f77ca9", SHELLY_STARGATE_PACKAGE, homeHandedBack = false),
+            )
+        }
+
+        // Recorded hand-back suppresses coexistence until a fresh explicit takeover clears it.
+        val storage = fakePreferences()
+        val config = Config(storage.instance)
+        assertFalse(config.homeHandedBack)
+        assertTrue(config.clearHandBackDesiredState())
+        assertTrue("clearHandBackDesiredState must record hand-back", config.homeHandedBack)
+        assertEquals(
+            StartupDashboardLaunch.SKIP,
+            startupDashboardLaunchPolicy(x2i.vendorService, "2.8.7-ae4f77ca9", SHELLY_STARGATE_PACKAGE, homeHandedBack = config.homeHandedBack),
+        )
+        assertTrue(config.preservePreviousHome(
+            ActivityRef(SHELLY_STARGATE_PACKAGE, "$SHELLY_STARGATE_PACKAGE.activities.SplashActivity"),
+            listOf(ActivityRef(SHELLY_STARGATE_PACKAGE, "$SHELLY_STARGATE_PACKAGE.activities.SplashActivity")),
+            armTakeover = true,
+        ))
+        assertFalse("fresh explicit takeover clears recorded hand-back", config.homeHandedBack)
+
+        // Upgraded panel with prior HandBackHomeRoutes brightness restoration treats HOME as handed back.
+        for (savedCustody in listOf("restored:true", "restored:false", "restored:untouched", "restoring:unknown", "restoring:true")) {
+            val upgraded = Config(fakePreferences(mapOf("device_local_vendor_brightness_custody" to savedCustody)).instance)
+            assertTrue("upgrade with custody=$savedCustody must treat HOME as handed back", upgraded.homeHandedBack)
+            assertEquals(
+                StartupDashboardLaunch.SKIP,
+                startupDashboardLaunchPolicy(x2i.vendorService, "2.8.7-ae4f77ca9", SHELLY_STARGATE_PACKAGE, homeHandedBack = upgraded.homeHandedBack),
+            )
+            upgraded.setDashboardPackage("io.homeassistant.companion.android")
+            assertFalse("changing dashboard clears upgraded hand-back ($savedCustody)", upgraded.homeHandedBack)
+        }
+        for (liveCustody in listOf("pending", "unknown", "active:true", "active:false")) {
+            val live = Config(fakePreferences(mapOf("device_local_vendor_brightness_custody" to liveCustody)).instance)
+            assertFalse("live custody=$liveCustody must not be treated as handed back", live.homeHandedBack)
+        }
+
+        // Single startup decision: reconcileStartup skips launch on locked 2.8.7 (deferring to starter) and on hand-back.
+        var immediateLaunches = 0
+        var ensured = 0
+        val coordinator = RendererPreparationCoordinator(
+            builtinPackage = SystemController.BUILTIN_DASHBOARD,
+            state = { RendererPreparationState(SystemController.BUILTIN_DASHBOARD, "http://ha.example:8123", launchPending = true) },
+            borrow = { error("already configured") },
+            persist = { error("already configured") },
+        )
+        for (policy in listOf(StartupDashboardLaunch.DEFER_TO_LOCKED_VENDOR_HOME, StartupDashboardLaunch.SKIP)) {
+            immediateLaunches = 0
+            ensured = 0
+            val res = coordinator.reconcileStartup(
+                ensureHome = { _, _ -> ensured++ },
+                launchHome = { immediateLaunches++ },
+                shouldLaunch = { policy == StartupDashboardLaunch.IMMEDIATE },
+            )
+            assertEquals(RendererPreparationCoordinator.Result.ALREADY_READY, res)
+            assertEquals(1, ensured)
+            assertEquals("policy=$policy must not launch immediately during reconcileStartup", 0, immediateLaunches)
+        }
+
+        // Recheck after onUp: hand-back during onUp blocks bringDashboardBack.
+        var handedBackDuringOnUp = false
+        var onUpRuns = 0
+        var openedAfterHandBack = 0
+        val recheckStarter = VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int) = true
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover() = true
+                override fun removeCover() {}
+                override fun startVendor(service: VendorService) { error("must not start Stargate") }
+                override fun bringDashboardBack() { openedAfterHandBack++ }
+                override fun dashboardInFront() = true
+                override fun now() = 0L
+                override fun sleep(ms: Long) {}
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+            onUp = { onUpRuns++; handedBackDuringOnUp = true },
+            allowLaunch = { candidate -> effectiveVendorServiceForStartup(candidate, "2.8.7-ae4f77ca9") != null },
+            openDashboardOnLockedHome = { candidate ->
+                shouldOpenDashboardAboveLockedVendorHome(candidate, "2.8.7-ae4f77ca9", SHELLY_STARGATE_PACKAGE, homeHandedBack = handedBackDuringOnUp)
+            },
+        )
+        recheckStarter.request(atServiceStart = true)
+        assertEquals(1, onUpRuns)
+        assertEquals("policy flip during onUp must stop dashboard launch", 0, openedAfterHandBack)
+        assertEquals(VendorServiceStarter.State.NONE, recheckStarter.state)
+
+        // End-to-end starter guards: unreadable version, hand-back, our-home, screen-on, stopping open nothing.
+        for (scenario in listOf("unreadable", "handed-back", "our-home", "screen-on", "stopping")) {
+            var dashboardBroughtBack = 0
+            var vendorStarts = 0
+            var nowMs = 0L
+            var stopping = false
+            val starter = VendorServiceStarter(
+                service = x2i.vendorService,
+                seams = object : VendorServiceStarter.Seams {
+                    override fun listening(port: Int) = false
+                    override fun canDrawOverlays() = true
+                    override fun interactive() = true
+                    override fun addCover() = true
+                    override fun removeCover() {}
+                    override fun startVendor(service: VendorService) { vendorStarts++ }
+                    override fun bringDashboardBack() { dashboardBroughtBack++ }
+                    override fun dashboardInFront() = true
+                    override fun now() = nowMs
+                    override fun sleep(ms: Long) {
+                        nowMs += ms
+                        if (scenario == "stopping" && nowMs >= 2_000L) stopping = true
+                    }
+                    override fun stopping() = stopping
+                },
+                executor = { it.run() },
+                allowLaunch = { candidate ->
+                    effectiveVendorServiceForStartup(candidate, if (scenario == "unreadable") null else "2.8.7-ae4f77ca9") != null
+                },
+                openDashboardOnLockedHome = { candidate ->
+                    shouldOpenDashboardAboveLockedVendorHome(
+                        service = candidate,
+                        stargateVersionName = if (scenario == "unreadable") null else "2.8.7-ae4f77ca9",
+                        defaultHomePackage = if (scenario == "our-home") "io.panelassistant.android" else SHELLY_STARGATE_PACKAGE,
+                        homeHandedBack = scenario == "handed-back",
+                    )
+                },
+            )
+            starter.request(atServiceStart = scenario != "screen-on")
+            assertEquals("scenario=$scenario must never start Stargate", 0, vendorStarts)
+            assertEquals("scenario=$scenario must never open dashboard", 0, dashboardBroughtBack)
+        }
+
+        // An error in onUp must never stop the dashboard from opening on locked firmware.
+        var dashboardOpenedAfterOnUpError = 0
+        VendorServiceStarter(
+            service = x2i.vendorService,
+            seams = object : VendorServiceStarter.Seams {
+                override fun listening(port: Int) = true
+                override fun canDrawOverlays() = true
+                override fun interactive() = true
+                override fun addCover() = true
+                override fun removeCover() {}
+                override fun startVendor(service: VendorService) {}
+                override fun bringDashboardBack() { dashboardOpenedAfterOnUpError++ }
+                override fun dashboardInFront() = true
+                override fun now() = 0L
+                override fun sleep(ms: Long) {}
+                override fun stopping() = false
+            },
+            executor = { it.run() },
+            onUp = { throw IllegalStateException("refused") },
+            allowLaunch = { candidate -> effectiveVendorServiceForStartup(candidate, "2.8.7-ae4f77ca9") != null },
+            openDashboardOnLockedHome = { candidate ->
+                shouldOpenDashboardAboveLockedVendorHome(candidate, "2.8.7-ae4f77ca9", SHELLY_STARGATE_PACKAGE, homeHandedBack = false)
+            },
+        ).request(atServiceStart = true)
+        assertEquals("dashboard must still open when onUp throws", 1, dashboardOpenedAfterOnUpError)
+    }
+
+    @Test fun shellyProfileNotesRecordFirmwareLimitsFor286Lockdown() {
+        for (id in listOf("shelly-wall-display-x2i", "shelly-wall-display-v2")) {
+            val limitations = BundledProfileFixtures.bundledById.getValue(id).document.metadata.limitations.joinToString("\n")
+            assertTrue("$id limitations must document the 2.8.6 firmware limit", "2.8.6" in limitations)
+            assertTrue("$id limitations must document 2.8.5 and earlier boundary", "2.8.5" in limitations)
+        }
     }
 }

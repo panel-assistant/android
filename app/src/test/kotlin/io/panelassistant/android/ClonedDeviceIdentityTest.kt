@@ -1,6 +1,8 @@
 package io.panelassistant.android
 
+import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.config.Validation
 import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.persistence.StateMutation
 import io.panelassistant.android.persistence.StateNamespacePersistence
@@ -101,9 +103,8 @@ class ClonedDeviceIdentityTest {
     }
 
     @Test fun anArchiveCarryingTheMintedIdentityIsRefusedRatherThanApplied() {
-        val decision = PaneldServerAccess.planRestoreSettings(
+        val decision = io.panelassistant.android.http.planRestoreSettings(
             mapOf(Config.DEVICE_UID_PREF to "aaaa1111"),
-            configuredOrigin = null,
         )
 
         assertEquals("a restore must never write a device identity", emptyMap<String, String>(), decision.accepted)
@@ -117,9 +118,8 @@ class ClonedDeviceIdentityTest {
         // Everything an archive is allowed to carry, applied to a second panel.
         val target = panel()
         target.ensureDeviceUid()
-        val restorable = PaneldServerAccess.planRestoreSettings(
+        val restorable = io.panelassistant.android.http.planRestoreSettings(
             mapOf(Config.DEVICE_UID_PREF to source.deviceUid),
-            configuredOrigin = null,
         ).accepted
         restorable.forEach { (key, value) -> error("unexpectedly restorable: $key=$value") }
 
@@ -145,6 +145,24 @@ class ClonedDeviceIdentityTest {
         assertEquals("panel", panelIdSuffix(androidId = "", deviceUid = ""))
     }
 
+    /** A panel whose own id the registry refuses cannot restore its own backup. */
+    @Test fun aGeneratedPanelIdIsOneTheRegistryAccepts() {
+        val spec = SettingsRegistry.spec("panel_id")!!
+        val long = "Wall panel beside the back door ".repeat(4)
+        val generated = mapOf(
+            "example_panel" to generatedPanelId("Example Panel", "PX30", "1111"),
+            "px30_evb_1111" to generatedPanelId("PX30 EVB", "PX30 EVB", "1111"),
+            "ha_paneld_panel_1111" to generatedPanelId(null, "—", "1111"),
+            "wall_panel_beside_the_back_door_wall_panel_beside_the_back_door" to generatedPanelId(long, "PX30", "1111"),
+            "wall_panel_beside_the_back_door_wall_panel_beside_the_back_1111" to generatedPanelId(null, long, "1111"),
+            "a".repeat(62) to generatedPanelId("a".repeat(62) + " b", "PX30", "1111"),
+        )
+        generated.forEach { (expected, actual) ->
+            assertEquals(expected, actual)
+            assertEquals(Validation.Ok(expected), SettingValue.validate(spec, actual))
+        }
+    }
+
     // --- helpers -----------------------------------------------------------------------------------
 
     private fun panel(): Config = config(RestoredState(emptyMap()))
@@ -161,7 +179,6 @@ class ClonedDeviceIdentityTest {
 
         override fun persist(mutation: StateMutation): Boolean {
             if (!durable) return false
-            if (mutation.clear) values.clear()
             mutation.changes.forEach { (key, value) ->
                 if (value == null) values.remove(key) else values[key] = value
             }
@@ -179,9 +196,4 @@ class ClonedDeviceIdentityTest {
     private companion object {
         private val writer = Executors.newSingleThreadExecutor()
     }
-}
-
-private object PaneldServerAccess {
-    fun planRestoreSettings(migrated: Map<String, String>, configuredOrigin: String?) =
-        io.panelassistant.android.http.planRestoreSettings(migrated, configuredOrigin)
 }

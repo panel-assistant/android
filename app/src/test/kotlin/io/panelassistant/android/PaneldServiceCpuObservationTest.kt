@@ -66,17 +66,12 @@ class PaneldServiceCpuObservationTest {
             PaneldService::class.java.getDeclaredField("config")
                 .apply { isAccessible = true }.set(service, config)
 
-            val observation = PaneldService::class.java.getDeclaredMethod(
-                "observeManagementControllers", PrivilegedRouteObservation::class.java,
-            ).apply { isAccessible = true }.invoke(service, PrivilegedRouteObservation(false, true))
-            fun observed(name: String): Any? = observation.javaClass.getDeclaredMethod(name)
-                .apply { isAccessible = true }.invoke(observation)
-            assertEquals("Performance", observed("getCpuTier"))
-            assertEquals(true, observed("getCpuGovernorsAvailable"))
-
-            val liveValues = PaneldService::class.java.getDeclaredMethod("currentConfigLiveValues")
-                .apply { isAccessible = true }.invoke(service) as Map<*, *>
-            assertEquals("Performance", liveValues["cpu_governor"])
+            val projection = PaneldService::class.java.getDeclaredField("projection")
+                .apply { isAccessible = true }.get(service) as ServiceStatusProjection
+            val observation = projection.observeManagementControllers(PrivilegedRouteObservation(false, true))
+            assertEquals("Performance", observation.cpuTier)
+            assertEquals(true, observation.cpuGovernorsAvailable)
+            assertEquals("Performance", projection.currentConfigLiveValues()["cpu_governor"])
             assertTrue(root.ran.isEmpty())
             assertTrue(root.outputRan.isEmpty())
             assertTrue(root.isolatedOutputRan.isEmpty())

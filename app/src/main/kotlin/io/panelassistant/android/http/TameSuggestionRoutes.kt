@@ -25,10 +25,10 @@ internal fun Route.tameSuggestionRoutes(
             suggestionGroups()
         }.getOrDefault(emptyList())
         val frag = if (groups.isEmpty())
-            """<p class="note">${esc(strings.get("install.tame.suggest.none_found"))}</p>"""
+            """<p class="note">${esc(strings.get("install.tame.dialog.list_failed"))}</p>"""
         else groups.joinToString("\n") { g ->
             val items = if (g.items.isEmpty())
-                """<p class="note" style="margin:0 0 4px;color:var(--fg-faint)">${esc(strings.get("install.tame.suggest.none"))}</p>"""
+                """<p class="note" style="margin:0 0 4px;color:var(--dim)">${esc(strings.get("install.tame.suggest.none"))}</p>"""
             else g.items.joinToString("\n") { tameRowHtml(it, strings = strings) }
             """<h4 style="margin:14px 0 1px">${esc(localizedTameGroupTitle(g.title, strings))}</h4>""" +
                 """<p class="note" style="margin:0 0 4px">${esc(localizedTameGroupHint(g.hint, strings))}</p>$items"""

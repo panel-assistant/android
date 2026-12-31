@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Luetaan entiteettejä</string>
     <string name="notice_line_reading_entities_total">Luetaan entiteettejä: %1$s, yhteensä noin %2$s</string>
     <string name="notice_line_building_filter">Kootaan suodatettua entiteettijoukkoa</string>
-    <string name="notice_line_entities_need_decision">Entiteetit odottavat päätöstä ennen kojelaudan avaamista</string>
     <string name="notice_line_sign_in_needed">Mitään ei voi ladata ennen kuin paneeli on kirjautunut Home Assistantiin.</string>
     <string name="notice_line_sign_in_stopped">Tallennettu kirjautuminen lakkasi toimimasta.</string>
     <string name="notice_line_setup_question">Paneelin käyttöönotossa on vielä yksi avoin kysymys</string>
-    <string name="notice_attention_explanation">Home Assistantissa ei ole vikaa. Ennen kojelaudan avaamista paneeli tarvitsee päätöksen siitä, miten entiteettien tarkistuksessa esiin tulleet turvallisuuskysymykset käsitellään.</string>
     <string name="notice_qr_sign_in">Skannaa koodi ja kirjaudu puhelimella</string>
     <string name="notice_qr_sign_in_again">Skannaa koodi ja kirjaudu uudelleen puhelimella</string>
     <string name="notice_qr_set_up">Skannaa koodi ja ota paneeli käyttöön puhelimella</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">”%1$s”</string>
     <string name="network_chip_echoes_lost">%1$d/%2$d Home Assistantin verkkotarkistuksesta jäi ilman vastausta %3$d mittaussarjan aikana</string>
     <string name="network_chip_echo_time">Home Assistantin verkkotarkistusten kesto on %1$s (p95)</string>
+    <string name="notice_line_checks_need_decision">entiteettien tarkistukset edellyttävät päätöstäsi ennen suodatuksen aloittamista</string>
+    <string name="notice_checks_explanation">Home Assistant toimii normaalisti. Entiteettejä lukiessaan paneeli havaitsi turvatarkistuksia, joihin sinun on vastattava ennen suodatusta. Valitse jokin näytön vaihtoehdoista, tai kojelauta avautuu ilman suodatusta kahden minuutin kuluessa.</string>
+    <string name="voice_failed_hint">Paneeli kuuli sinut, mutta vastausta ei tullut. Tarkista ennen uutta pyyntöä, toteutuiko edellinen.</string>
+    <string name="broadcast_from">Kuulutuksen lähettäjä: %1$s</string>
+    <string name="microphone_on">Mikrofoni käytössä</string>
 </resources>

@@ -29,6 +29,7 @@ import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.security.SensitiveOperation
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
@@ -42,6 +43,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -160,8 +162,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
             val exchanges = CopyOnWriteArrayList<String>()
             PaneldServer::class.java.getDeclaredField("haOAuth").apply { isAccessible = true }.set(fixture.server, HaOAuthRuntime(
                 fixture.config,
-                // Source-text reason: exercise the callback's packaged translations through the runtime catalogue reader.
-                { io.panelassistant.android.i18n.CatalogueLoader { name -> java.io.File("src/main/assets", name).readText() } },
+                { packagedCatalogues() },
                 { _, code, client ->
                     exchanges += "$code|$client"
                     io.panelassistant.android.util.HaLink.AuthorizationCodeExchange.Rejected
@@ -193,13 +194,13 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                         suspend fun callback(url: Url, host: String = panelHost) = client.get(
                             "$HA_OAUTH_CALLBACK_PATH?state=${url.parameters["state"]}&code=fixture-code",
                         ) { header(HttpHeaders.Host, host) }
-                        assertTrue(callback(superseded).bodyAsText().contains("expired or was already used"))
+                        assertTrue(callback(superseded).bodyAsText().contains("sign-in link is no longer valid"))
                         assertTrue(callback(current, "wrong-panel.local:8888").bodyAsText().contains("different panel address"))
-                        assertTrue(callback(current).bodyAsText().contains("expired or was already used"))
+                        assertTrue(callback(current).bodyAsText().contains("sign-in link is no longer valid"))
                         assertTrue(exchanges.isEmpty())
                         val usable = start("oauth-usable")
                         assertTrue(callback(usable).bodyAsText().contains("did not accept this sign-in"))
-                        assertTrue(callback(usable).bodyAsText().contains("expired or was already used"))
+                        assertTrue(callback(usable).bodyAsText().contains("sign-in link is no longer valid"))
                         assertEquals(listOf("fixture-code|$panelOrigin/"), exchanges.toList())
                         val direct = client.submitForm("/api/v1/ha/oauth/start", Parameters.build {
                             append("ha_url", "http://ha.example:8123")
@@ -232,6 +233,46 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 val own = session.answer("w2")
                 assertEquals(listOf("refused", "not_commandable"), listOf(own.getString("outcome"), own.getString("code")))
                 assertEquals(listOf("user:$USER"), origins.map { it.approvalKey })
+            }
+        }
+    }
+
+    @Test fun panelAssistantsOwnScreenshotIsAFreshCaptureMovedAsABlob() {
+        val captures = AtomicInteger()
+        var capturing = true
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
+                canSu = true,
+                root = object : io.panelassistant.android.platform.RootShell by io.panelassistant.android.control.FakeRootShell(available = false, runResult = false) {
+                    override fun runBytesBounded(cmd: String, maxBytes: Long) =
+                        if (capturing) "picture ${captures.incrementAndGet()}".toByteArray() else null
+                },
+                daemon = io.panelassistant.android.control.FakeDaemon(available = false),
+            ))
+            testApplication {
+                application { fixture.mount(this) }
+                startApplication()
+                Session({ fixture.door }) { op, args -> fixture.server.managementRequest(op, args, auth) }.use { session ->
+                    fun ask(id: String, args: JSONObject): JSONObject {
+                        session.deliver(manage(id, "screenshot", relayed = false).put("args", args))
+                        return session.answer(id)
+                    }
+                    var cached = ""
+                    for (n in 1..2) {
+                        val token = "screenshot-token-0$n"
+                        val answer = ask("s$n", JSONObject().put("blob_token", token).put("cached", cached))
+                        assertEquals(answer.toString(), "applied", answer.getString("outcome"))
+                        val picture = requireNotNull(received[token])
+                        assertEquals("the picture taken for this request", "picture $n", String(picture))
+                        cached = sha256(picture)
+                        assertEquals(cached, answer.getJSONObject("result").getJSONObject("blob").getString("sha256"))
+                    }
+                    assertEquals("nowhere to put the picture", "failed", ask("s3", JSONObject()).getString("outcome"))
+                    capturing = false
+                    val failed = ask("s4", JSONObject().put("blob_token", "screenshot-token-04"))
+                    assertEquals(listOf("failed", "hardware_unavailable"), listOf(failed.getString("outcome"), failed.getString("code")))
+                    assertNull("no earlier picture instead", received["screenshot-token-04"])
+                }
             }
         }
     }
@@ -550,7 +591,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 application { fixture.mount(this) }
                 startApplication()
                 val backup = """{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Restored from the sidebar"}}"""
-                val reply = relayedBodyRequest(fixture, "restore", backup.toByteArray(), "reader-token-restore1", repeated = true)
+                val reply = relayedBodyRequest(fixture, "restore", backupArchive(backup), "reader-token-restore1", repeated = true)
 
                 assertEquals(reply.toString(), "applied", reply.getString("outcome"))
                 assertTrue(LocalApprovalBroker.instance.pending().isEmpty())
@@ -568,7 +609,7 @@ internal class SidebarRelayTest : io.panelassistant.android.testsupport.PanelRun
                 application { fixture.mount(this) }
                 startApplication()
                 // Over the 256 KiB a frame carries, so the sidebar sends it as a blob.
-                val bundle = """{"kind":"ha-paneld-config","schema":1,"values":{"friendly_name":"Imported from the sidebar"}}""" + " ".repeat(300 * 1024)
+                val bundle = """{"kind":"ha-paneld-config","schema":19,"values":{"friendly_name":"Imported from the sidebar"}}""" + " ".repeat(300 * 1024)
                 val reply = relayedBodyRequest(fixture, "config.import", bundle.toByteArray(), "reader-token-import01")
 
                 assertEquals(reply.toString(), "applied", reply.getString("outcome"))

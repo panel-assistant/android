@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.os.SystemClock
 import io.panelassistant.android.DashboardRendererRig.Companion.HA
 import io.panelassistant.android.control.BuiltinDashboard
 import org.junit.After
@@ -16,7 +17,23 @@ import org.junit.Test
 class DashboardRendererPhaseTest {
     private val rig = DashboardRendererRig()
 
-    @After fun release() = rig.close()
+    @After fun release() {
+        SystemClock.endSensorTest()
+        rig.close()
+    }
+
+    /** What the page was told of the screen, and what was done to its running, without its other scripts. */
+    private val RecordingWebView.pacing get() = calls.filter { it != "evaluateJavascript" }
+
+    /** A connected dashboard whose screen has just gone dark, on a clock the test moves. */
+    private fun darkened(): RecordingWebView {
+        SystemClock.beginSensorTest()
+        val page = RecordingWebView("$HA/lovelace")
+        rig.show(page)
+        rig.phase = RendererPhase.CONNECTED
+        rig.pace("onScreenChanged", false)
+        return page
+    }
 
     /**
      * A connected page froze at screen-off; hours later the memory ceiling reloads it behind the dark
@@ -43,7 +60,7 @@ class DashboardRendererPhaseTest {
      */
     @Test fun aWatchdogFireLeavesTheOnPanelSignInAlone() {
         val signIn = RecordingWebView("http://127.0.0.1:8888/ha-oauth/start")
-        rig.set("signInShownForUrl", HA)
+        rig.signInUrl = HA
         rig.phase = RendererPhase.SIGN_IN
         rig.show(signIn, committed = null)
 
@@ -81,9 +98,9 @@ class DashboardRendererPhaseTest {
         rig.show(page)
         rig.phase = RendererPhase.LOADING
         rig.pace("loadStarted", 25_000L, BuiltinDashboard.reloadRequests())
-        val session = rig.bridge.beginDocument(page, rig.config, rig.get("rendererGeneration") as Long)
+        val session = rig.bridge.beginDocument(page, rig.config, rig.generation)
 
-        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, rig.get("rendererGeneration"), session)
+        rig.loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.CONNECTED, rig.generation, session)
 
         val pending = requireNotNull(BuiltinDashboard.pendingRendererSettings()) { "the renderer publishes a report" }
         assertTrue("the zoom the load carried is on screen: $pending", "dashboard_zoom" !in pending)
@@ -150,15 +167,57 @@ class DashboardRendererPhaseTest {
         assertTrue("the load's timers run: ${page.calls}", "resumeTimers" in page.calls)
     }
 
-    /** A screen-off over a page that connected freezes it: nothing churns behind a dark screen. */
-    @Test fun aScreenOffFreezesAConnectedPage() {
-        val page = RecordingWebView("$HA/lovelace")
-        rig.show(page)
-        rig.phase = RendererPhase.CONNECTED
+    /**
+     * A screen-off over a page that connected freezes it: nothing churns behind a dark screen. Its timers run
+     * on until every camera card has had time to close its stream; frozen at once, a WebRTC card streamed to
+     * the dark panel for hours with its own five-second disconnect still pending.
+     */
+    @Test fun aScreenOffFreezesAConnectedPageOnceItsCardsHaveClosed() {
+        val page = darkened()
 
+        SystemClock.advanceSensorTest(61_000) // Home Assistant's own players waited 60 s, from 2026.9 to 2026.11.2
+        assertEquals("still running", listOf("told hidden"), page.pacing)
+
+        SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS - 61_000)
+        assertEquals(listOf("told hidden", "onPause", "pauseTimers"), page.pacing)
+    }
+
+    /** A wake before the freeze cancels it, or the page would freeze in front of someone. */
+    @Test fun aWakeBeforeTheFreezeCancelsIt() {
+        val page = darkened()
+        SystemClock.advanceSensorTest(5_000)
+        rig.pace("onScreenChanged", true)
+        SystemClock.advanceSensorTest(1_000)
         rig.pace("onScreenChanged", false)
 
-        assertEquals(listOf("onPause", "pauseTimers"), page.calls)
+        SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS - 1_000)
+
+        assertEquals("the second dark spell gets its own full wait", listOf("told hidden", "resumeTimers", "onResume", "told shown", "told hidden"), page.pacing)
+    }
+
+    /** A load sent to a panel just gone dark still gets its whole settle window, then its cards' own wait. */
+    @Test fun aDarkLoadBeforeTheFreezeRunsItsWholeSettleWindow() {
+        val page = darkened()
+        SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS - 1_000)
+        rig.pace("loadStarted", 25_000L, BuiltinDashboard.reloadRequests())
+
+        SystemClock.advanceSensorTest(29_000)
+        assertEquals(listOf("told hidden", "onResume", "resumeTimers"), page.pacing)
+
+        SystemClock.advanceSensorTest(2_000 + DashboardRendererPacer.CARD_CLOSE_MS)
+        assertEquals(listOf("told hidden", "onResume", "resumeTimers", "told hidden", "onPause", "pauseTimers"), page.pacing)
+    }
+
+    /** `pauseTimers()` is process-wide: a replaced activity's pending freeze must not reach its successor. */
+    @Test fun aReplacedRendererNeverFreezesItsSuccessor() {
+        val page = darkened()
+        val replacement = BuiltinDashboard.acquireActivityOwner()
+        try {
+            SystemClock.advanceSensorTest(DashboardRendererPacer.CARD_CLOSE_MS)
+            assertEquals(listOf("told hidden"), page.pacing)
+        } finally {
+            BuiltinDashboard.releaseActivityOwner(replacement)
+        }
     }
 
     /** A screen-off during a load leaves it live, so it can still draw and connect behind the dark screen. */
@@ -191,21 +250,22 @@ class DashboardRendererPhaseTest {
      */
     @Test fun aDarkLoadRunsOnPastConnectingUntilTheSettleWindowFreezesIt() {
         val page = RecordingWebView("$HA/lovelace/0")
+        SystemClock.beginSensorTest()
         rig.show(page)
         rig.phase = RendererPhase.CONNECTED
         rig.setPaced("lastFullLoadAt", -(6 * 60 * 60 * 1000L + 1))
         rig.pace("onScreenChanged", false)
-        val generation = rig.get("rendererGeneration") as Long
+        val generation = rig.generation
         val session = rig.bridge.beginDocument(page, rig.config, generation)
 
-        rig.call("onConnectionStatus", ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)
+        rig.loader.onConnectionStatus(ExternalBusProtocol.ConnectionEvent.CONNECTED, generation, session)
 
-        val loaded = page.calls.filter { it != "evaluateJavascript" }
+        val loaded = page.pacing
         assertEquals("still live once connected", listOf("reload", "onResume", "resumeTimers"), loaded)
 
-        (DashboardRendererPacer::class.java.getDeclaredField("darkSettle").apply { isAccessible = true }.get(rig.pacer) as Runnable).run()
+        SystemClock.advanceSensorTest(31_000 + DashboardRendererPacer.CARD_CLOSE_MS) // two waits, and real time counts between them
 
-        assertEquals("the settle window froze it", listOf("onPause", "pauseTimers"), page.calls.filter { it != "evaluateJavascript" }.drop(loaded.size))
+        assertEquals("the settle window froze it", listOf("told hidden", "onPause", "pauseTimers"), page.pacing.drop(loaded.size))
     }
 
     /**

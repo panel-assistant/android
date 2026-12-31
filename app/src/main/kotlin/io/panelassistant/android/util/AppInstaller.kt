@@ -14,6 +14,8 @@ import io.panelassistant.android.dashboard.DatabaseOwnerState
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.device.WebViewPolicy
 import io.panelassistant.android.persistence.AppState
+import io.panelassistant.android.storage.StorageDatabaseFailureKind
+import io.panelassistant.android.storage.StorageHealthRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,7 +45,16 @@ object AppInstaller {
     private fun panelUpdatePolicy(): PanelAssistantUpdatePolicy? =
         runCatching { livePanelUpdatePolicy?.invoke() }.getOrNull()
     internal const val PROTOCOL_METADATA_NAME = "io.panelassistant.android.PANEL_ASSISTANT_PROTOCOL"
-    internal enum class InstallRoute { SU, DAEMON, CONFIRMED, NONE }
+    /** [apkCopies]: how many copies of an uploaded APK exist at once while this route installs it. */
+    internal enum class InstallRoute(val apkCopies: Int?) {
+        /** The upload, streamed into Android's own session copy. */
+        SU(2),
+        /** The upload, the root helper's stage, and Android's session copy. */
+        DAEMON(3),
+        /** The upload and Android's session copy. */
+        CONFIRMED(2),
+        NONE(null),
+    }
 
     // Pinned signers (public certificate fingerprints — NOT secrets).
     /** This app's own pin: what a self-update candidate must match. */
@@ -52,11 +63,6 @@ object AppInstaller {
 
     /** Android System WebView, which the uninstall route refuses and the removable-app list leaves out. */
     const val WEBVIEW_PKG = InstallPins.WEBVIEW_PACKAGE
-
-    /** Files a build before 0.9.11 kept to roll back an in-app WebView update; nothing reads them now. */
-    internal fun deleteRetiredWebViewRollback(filesDir: File) = listOf(
-        "webview-previous.apk", "webview-previous.json", "webview-rollback-attempted.json", "webview-rollback-diagnostic.txt",
-    ).forEach { File(filesDir, it).delete() }
 
     private const val TAG = "ha-paneld/install"
     private const val MAX_APK_DOWNLOAD_BYTES = 512L * 1024L * 1024L
@@ -111,8 +117,18 @@ object AppInstaller {
             }
         withStagedFiles { staged ->
             staged.stage(apk)
-            if (download(url, apk, downloadLimit) != DownloadResult.Succeeded)
-                return@withStagedFiles retryable("download failed", "install-download-failed", component)
+            var cause = "failed"
+            when (download(url, apk, downloadLimit, cause = { cause = it })) {
+                DownloadResult.Succeeded -> Unit
+                // Below the fixed ceiling, the limit was this panel's free space.
+                DownloadResult.TooLarge -> return@withStagedFiles if (downloadLimit < MAX_APK_DOWNLOAD_BYTES) {
+                    retryable("insufficient storage for this download", "install-insufficient-storage", component)
+                } else retryable("download too large", "install-download-too-large", component)
+                DownloadResult.DiskFull -> return@withStagedFiles retryable(
+                    "insufficient storage (no free space)", "install-insufficient-storage", component,
+                )
+                else -> return@withStagedFiles retryable("download failed ($cause)", "install-download-failed", component)
+            }
             val why = verifyApk(context, apk.absolutePath, pin)
             if (why != null) {
                 Log.w(TAG, "refused install: $why")
@@ -356,13 +372,14 @@ object AppInstaller {
      */
     internal suspend fun installLocalApk(
         context: Context,
+        recordSettings: () -> Boolean,
         apk: File,
         webViewPolicy: () -> WebViewPolicy,
         observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
         observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
         currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
     ): InstallOutcome = installLocalApkAdmitted(
-        context, apk, component = "apk", reviewedUpload = true,
+        context, apk, component = "apk", recordSettings = recordSettings, reviewedUpload = true,
         webViewPolicy = webViewPolicy, observeWebView = observeWebView, observeWebViewPackage = observeWebViewPackage,
         currentWebViewPackage = currentWebViewPackage,
     )
@@ -372,25 +389,38 @@ object AppInstaller {
         context: Context,
         apk: File,
         beforeSubmit: () -> InstallOutcome.Failure?,
+        completionWitness: (() -> Pair<File, String>?)? = null,
     ): InstallOutcome = installLocalApkAdmitted(
-        context, apk, component = "webview", strictUpgrade = true, beforeStrictSubmit = beforeSubmit,
+        context, apk, component = "webview", strictUpgrade = true,
+        beforeStrictSubmit = beforeSubmit, completionWitness = completionWitness,
     )
 
-    internal fun pmInstallCommand(apkBytes: Long, upgradeOnly: Boolean): String =
-        "pm install -S $apkBytes -r ${if (upgradeOnly) "" else "-d "}2>&1"
+    internal fun pmInstallCommand(
+        apkBytes: Long,
+        upgradeOnly: Boolean,
+        witness: Pair<File, String>? = null,
+    ): String {
+        val base = "pm install -S $apkBytes -r ${if (upgradeOnly) "" else "-d "}2>&1"
+        return witness?.let { (file, payload) ->
+            WebViewOwnership.wrapPmInstallWithWitness(base, file, payload)
+        } ?: base
+    }
 
     internal suspend fun installLocalApkAdmitted(
         context: Context,
         apk: File,
         component: String,
+        recordSettings: () -> Boolean = { false }, // runs only before this app replaces itself
         beforeInstall: (() -> Boolean)? = null,
         strictUpgrade: Boolean = false,
         reviewedUpload: Boolean = false,
         beforeStrictSubmit: (() -> InstallOutcome.Failure?)? = null,
+        completionWitness: (() -> Pair<File, String>?)? = null,
         webViewPolicy: () -> WebViewPolicy = { WebViewPolicy.EMPTY },
         observeWebView: () -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context) },
         observeWebViewPackage: (String) -> WebViewObservation? = { AndroidWebViewUpdateIo.observe(context, pkg = it) },
         currentWebViewPackage: () -> String? = AndroidWebViewUpdateIo::currentWebViewPackage,
+        inspectCandidate: (File) -> ApkInfo? = { inspect(context, it.absolutePath) },
         hasSu: () -> Boolean = Su::available,
         hasDaemon: () -> Boolean = HelperClient::available,
         canConfirm: (otherPackage: Boolean) -> Boolean = { otherPackage ->
@@ -415,7 +445,7 @@ object AppInstaller {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) {
             return@withContext guardDbInstallBlocked(component)
         }
-        val info = inspect(context, apk.absolutePath)
+        val info = inspectCandidate(apk)
         // DB_COMPAT_MUTATION_ANCHOR: IN_APP_GATE
         val refusal = localInstallCandidateRefusal(
             info = info,
@@ -490,7 +520,7 @@ object AppInstaller {
             prepare = if (replacingSelf) {
                 {
                     prepareSelfReplace(
-                        snapshot = { ConfigUpgradeBackup.snapshot(context) },
+                        snapshot = recordSettings,
                         quiesce = { AppState.quiesceForSelfReplace(context, SELF_REPLACE_STATE_FLUSH_MS) },
                         warn = { Log.w(TAG, it) },
                     )
@@ -498,11 +528,7 @@ object AppInstaller {
             } else null,
             onDeferred = {
                 deleteInput()
-                retryable(
-                    "install deferred: application state is still being saved",
-                    "install-deferred-saving-state",
-                    component,
-                )
+                stateNotSaved(component, StorageHealthRuntime.snapshot().databaseFailureKind)
             },
             beforeSubmit = { submissionRefusal?.invoke()?.also { deleteInput() } },
         ) { submission ->
@@ -511,7 +537,11 @@ object AppInstaller {
                     // Stream the APK straight into `pm install -S <size>` — no intermediate /data/local/tmp copy
                     // (halves peak disk use). Long-timeout: staging a large stream far exceeds the 5s su bound.
                     runSuInstall(
-                        pmInstallCommand(apk.length(), upgradeOnly = strictUpgrade || info.pkg == AppIdentity.OWN || admittedWebViewUpgrade),
+                        pmInstallCommand(
+                            apk.length(),
+                            upgradeOnly = strictUpgrade || info.pkg == AppIdentity.OWN || admittedWebViewUpgrade,
+                            witness = if (strictUpgrade) completionWitness?.invoke() else null,
+                        ),
                         apk,
                     )
                 } finally {
@@ -534,7 +564,6 @@ object AppInstaller {
             } else if (route == InstallRoute.DAEMON) {
                 HelperInstallTransaction(HelperClient).install(
                     apk,
-                    File(context.filesDir, HelperInstallTransaction.STAGING_DIR),
                     beforeSubmit = submissionRefusal,
                     strictUpgrade = strictUpgrade,
                     replacingSelf = replacingSelf,
@@ -573,6 +602,18 @@ object AppInstaller {
     private fun retryable(message: String, code: String, component: String) =
         InstallOutcome.Retryable(message, presentation(code, component))
 
+    /** Why the app's state could not be saved for its own replacement: waiting never clears a full disk. */
+    internal fun stateNotSaved(component: String, databaseFailure: StorageDatabaseFailureKind?): InstallOutcome.Failure =
+        if (databaseFailure == StorageDatabaseFailureKind.STORAGE_FULL) {
+            InstallOutcome.Retryable("install failed: insufficient storage (no free space)", noSpace(component))
+        } else {
+            retryable(
+                "install deferred: application state is still being saved", "install-deferred-saving-state", component,
+            )
+        }
+
+    private fun noSpace(component: String) = HelperInstallTransaction.FailureReason.NO_SPACE.presentation(component)
+
     private fun rejected(message: String, component: String) =
         InstallOutcome.Rejected(message, presentation("install-durable-rejection", component))
 
@@ -582,7 +623,8 @@ object AppInstaller {
             presentation = AppInstaller.presentation("install-durable-rejection", component),
         )
         is InstallOutcome.Retryable -> if (presentation != null) this else copy(
-            presentation = AppInstaller.presentation("install-retryable-failure", component),
+            presentation = if (noSpace) noSpace(component)
+                else AppInstaller.presentation("install-retryable-failure", component),
         )
     }
 
@@ -599,7 +641,7 @@ object AppInstaller {
         val message = "install failed: ${output.take(120)}"
         val status = PM_FAILURE.matchEntire(output)?.groupValues?.get(1)
         return if (status != null && status in DURABLE_PM_FAILURES) InstallOutcome.Rejected(message)
-        else InstallOutcome.Retryable(message)
+        else InstallOutcome.Retryable(message, noSpace = status == "INSTALL_FAILED_INSUFFICIENT_STORAGE")
     }
 
     /** A missing `su`/`pm` reply is not proof that the package mutation never happened. */
@@ -725,11 +767,11 @@ object AppInstaller {
             if (!actual.equals(expected, ignoreCase = true)) return "APK checksum mismatch"
         }
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-            PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val info = pm.getPackageArchiveInfo(apkPath, flags) ?: return "unreadable APK"
-        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-            info.signingInfo?.apkContentsSigners else info.signatures
+        val info = pm.getPackageArchiveInfo(apkPath, archiveSignatureFlags(Build.VERSION.SDK_INT)) ?: return "unreadable APK"
+        val sigs = archiveSigners(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.signingInfo?.apkContentsSigners else null,
+            info.signatures,
+        )
         val md = MessageDigest.getInstance("SHA-256")
         return pinRefusal(
             info.packageName,
@@ -824,7 +866,7 @@ object AppInstaller {
      * review flow reports them separately, because an administrator fetching an APK from somewhere else
      * on the network needs to know whether the panel was refused, timed out, or hit the size ceiling.
      */
-    internal enum class DownloadResult { Succeeded, TooLarge, TimedOut, Aborted, Failed }
+    internal enum class DownloadResult { Succeeded, TooLarge, TimedOut, Aborted, DiskFull, Failed }
 
     /**
      * Download [url] to [dest], following redirects (GitHub release → CDN).
@@ -941,7 +983,7 @@ object AppInstaller {
     }
 
     /** Why a transfer threw: name resolution, connecting, a stall, the byte ceiling, or anything else. */
-    internal fun failureCause(error: Exception, responded: Boolean): String = when (error) {
+    internal fun failureCause(error: Exception, responded: Boolean): String = if (error.isStorageFull()) "no_space" else when (error) {
         is ByteLimitExceeded -> "too_large"
         is java.net.SocketTimeoutException -> "timed_out"
         is java.net.UnknownHostException -> "unresolved"
@@ -966,7 +1008,7 @@ object AppInstaller {
         }
         else -> {
             Log.w(TAG, "download error", error)
-            DownloadResult.Failed
+            if (error.isStorageFull()) DownloadResult.DiskFull else DownloadResult.Failed
         }
     }
 

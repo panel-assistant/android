@@ -7,6 +7,7 @@ import io.panelassistant.android.sensors.HaAmbientTransport
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
+import io.panelassistant.android.sensors.HaHttpStatusException
 import io.panelassistant.android.sensors.KtorHaAmbientTransport
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.HaTransportFault
@@ -191,6 +192,8 @@ internal class DashboardV2CompatibilityProbe(
             DashboardV2ProbeResult.AuthenticationFailed
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (answered: HaHttpStatusException) {
+            unavailable(answered.message, HaTransportFault.evidenceOfHttpStatus(answered.code))
         } catch (error: Throwable) {
             unavailable(error.message, HaTransportFault.evidenceOf(error))
         }
@@ -352,11 +355,30 @@ internal object HaPaneldV2Protocol {
         data class NotificationCallback(val callback: PanelNotificationCallback, val uri: String?) : Incoming
         /** A held card left before it was ever on screen. */
         data class NotificationUnseen(val id: String) : Incoming
+        /** A held card started or stopped playing a camera. */
+        data class NotificationLive(val live: Boolean) : Incoming
+        /** The camera streams playing on the page now; empty once the last one ends. */
+        data class VideoStreams(val streams: List<io.panelassistant.android.dashboard.VideoCost.Stream>) : Incoming
         data class Launch(val epoch: Long, val loaded: Boolean) : Incoming
         data object EntityFilterSubscriptionModified : Incoming
         data class EntityFilterTrafficMetrics(val payload: String) : Incoming
         data class EntityLearningAccesses(val payload: String) : Incoming
         data class EntityLearningMetrics(val payload: String) : Incoming
+        /** The Broadcast card: can this panel send, a press on its Talk button, and that button let go. */
+        enum class Broadcast : Incoming { QUERY, TALK, STOP }
+        /** A camera card: can this panel talk to a camera, a press on Talk for [camera], and Hang up. */
+        data object TalkQuery : Incoming
+        data class TalkStart(val camera: String) : Incoming
+        data object TalkStop : Incoming
+        /** The Broadcast card's Call button, and the [camera] of the panel that answered. */
+        data object CallStart : Incoming
+        data class CallTalk(val camera: String) : Incoming
+        /** A ringing call's card: it is on the screen and unanswered, and a press on Answer. */
+        data object CallRing : Incoming
+        data object CallRingEnd : Incoming
+        data object CallAnswer : Incoming
+        /** The answer to a request to time the cards on the shown view. */
+        data class CardCosts(val answer: io.panelassistant.android.dashboard.CardCosts.Answer) : Incoming
         data class Unknown(val type: String?) : Incoming
         data class Malformed(val reason: String) : Incoming
     }
@@ -395,8 +417,14 @@ internal object HaPaneldV2Protocol {
             "notificationUnseen" -> envelope.optJSONObject("payload")?.opt("id")
                 ?.let { PanelNotification.plain(it, 128) }?.let(Incoming::NotificationUnseen)
                 ?: Incoming.Malformed("invalid-notification-unseen")
+            "notificationLive" -> (envelope.optJSONObject("payload")?.opt("live") as? Boolean)
+                ?.let(Incoming::NotificationLive) ?: Incoming.Malformed("invalid-notification-live")
+            "videoStreams" -> io.panelassistant.android.dashboard.VideoCost.parse(envelope.optJSONObject("payload"))
+                ?.let(Incoming::VideoStreams) ?: Incoming.Malformed("invalid-video-streams")
             "launchLoaded", "launchRecovery" -> (envelope.opt("epoch") as? String)?.toLongOrNull()
                 ?.let { Incoming.Launch(it, type == "launchLoaded") } ?: Incoming.Malformed("invalid-launch-epoch")
+            "cardCosts" -> io.panelassistant.android.dashboard.CardCosts.parse(envelope.optJSONObject("payload"))
+                ?.let(Incoming::CardCosts) ?: Incoming.Malformed("invalid-card-costs")
             "entityFilterSubscriptionModified" -> Incoming.EntityFilterSubscriptionModified
             "entityFilterTrafficMetrics" -> (envelope.opt("payload") as? String)
                 ?.let(Incoming::EntityFilterTrafficMetrics) ?: Incoming.Malformed("invalid-traffic-payload")
@@ -404,9 +432,23 @@ internal object HaPaneldV2Protocol {
                 ?.let(Incoming::EntityLearningAccesses) ?: Incoming.Malformed("invalid-learning-payload")
             "entityLearningMetrics" -> envelope.optJSONObject("payload")?.toString()
                 ?.let(Incoming::EntityLearningMetrics) ?: Incoming.Malformed("invalid-learning-payload")
+            "broadcastQuery" -> Incoming.Broadcast.QUERY
+            "broadcastTalk" -> Incoming.Broadcast.TALK
+            "broadcastStop" -> Incoming.Broadcast.STOP
+            "talkQuery" -> Incoming.TalkQuery
+            "talkStart" -> camera(envelope)?.let(Incoming::TalkStart) ?: Incoming.Malformed("invalid-talk-camera")
+            "talkStop", "callStop" -> Incoming.TalkStop
+            "callStart" -> Incoming.CallStart
+            "callTalk" -> camera(envelope)?.let(Incoming::CallTalk) ?: Incoming.Malformed("invalid-call-camera")
+            "callRing" -> Incoming.CallRing
+            "callRingEnd" -> Incoming.CallRingEnd
+            "callAnswer" -> Incoming.CallAnswer
             else -> Incoming.Unknown(type.take(128))
         }
     }
+
+    private fun camera(envelope: JSONObject): String? =
+        (envelope.optJSONObject("payload")?.opt("camera") as? String)?.takeIf(PanelNotification.CAMERA::matches)
 
     private val TAP = Regex("^[A-Za-z0-9_-]{1,64}$")
 

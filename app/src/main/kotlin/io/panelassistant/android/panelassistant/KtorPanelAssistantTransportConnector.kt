@@ -37,17 +37,14 @@ internal class KtorPanelAssistantTransportConnector(
             ipv4Only = policy.ipv4Only,
             onRouteConnected = { address, _ -> peer = address },
         )
-        var socket: DefaultClientWebSocketSession? = null
         try {
             val active = withTimeoutOrNull(CONNECT_TIMEOUT_MS) {
                 HaWebSocketClients.open(client, EntityFilterProtocol.upstreamWebSocketUrl(baseUrl), MAX_INBOUND_FRAME_BYTES)
             } ?: throw IOException("Home Assistant WebSocket connect timed out")
-            socket = active
             authenticate(active, accessToken)
             return KtorConnection(client, active, peer)
         } catch (failure: Throwable) {
-            runCatching { socket?.close() }
-            client.close()
+            HaWebSocketClients.abandon(client)
             throw failure
         }
     }
@@ -99,9 +96,9 @@ internal class KtorPanelAssistantTransportConnector(
         }
     }
 
-    private companion object {
-        const val CONNECT_TIMEOUT_MS = 15_000L
-        const val AUTH_TIMEOUT_MS = 15_000L
+    companion object {
+        private const val CONNECT_TIMEOUT_MS = 15_000L
+        private const val AUTH_TIMEOUT_MS = 15_000L
 
         /** Matches the exact-entity stream owner; Panel Assistant sends no large frame in this protocol. */
         const val MAX_INBOUND_FRAME_BYTES = 2L * 1024L * 1024L

@@ -225,6 +225,7 @@ data class ProfilePresentation(
             "backup-restored-selection-staged",
             "backup-selection-restore-failed",
             "backup-import-selection-stage-failed",
+            "backup-selection-profile-unusable",
             "backup-restore-rejected-before-mutation",
             "backup-schema-version-unsupported",
             "backup-revision-limit",
@@ -391,9 +392,19 @@ data class ProfileDriverDescriptor(
 data class ProfileFieldDescriptor(
     val path: String,
     val type: String,
+    /** The field's own block is refused without it; the block itself may be optional. */
     val required: Boolean = false,
     val enumValues: List<String> = emptyList(),
     val description: String,
+    val limits: ProfileFieldLimits = ProfileFieldLimits(),
+)
+
+/** The bounds of one field's own rule; `docs/profiles/schema.json` carries them to Panel Assistant. */
+data class ProfileFieldLimits(
+    val minimum: Number? = null,
+    val maximum: Number? = null,
+    val maximumItems: Int? = null,
+    val pattern: String? = null,
 )
 
 /** Stable, typed metadata used by `/profiles/schema`, authoring tools, and generated documentation. */
@@ -704,6 +715,9 @@ interface ProfileAdmin {
             lastKnownGood = current.lastKnownGood,
         )
     }
+
+    /** What a backup from another installation restores here. */
+    fun backupFromAnotherPanel(payload: ProfileBackup): ProfileBackup = payload
 
     fun planBackupRestore(payload: ProfileBackup): ProfileBackupRestorePlan = ProfileBackupRestorePlan(
         status = status(),

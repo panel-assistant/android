@@ -1,0 +1,360 @@
+{
+  "about": "Every message between the Panel Assistant app and the Home Assistant integration, by example. Both repositories hold this file byte for byte, in the app at app/src/test/resources/panel-assistant-contract and in the integration at tests/fixtures, and each pins its SHA-256. Change both copies together. The first example of a message is its fullest; a field that not every example has is optional. A value is always of a type its examples show, and a whole number may stand where an example has a fraction, never the reverse.",
+  "protocol": {
+    "min": 5,
+    "max": 5
+  },
+  "capabilities": [
+    "state",
+    "commands",
+    "approval",
+    "voice",
+    "media",
+    "voice_stream_session",
+    "management",
+    "local_adb",
+    "local_adb_commands_v1",
+    "ui_subscribe",
+    "ui_bundle",
+    "rest_api_optional",
+    "unknown_state",
+    "logs",
+    "notifications_v2",
+    "notification_rich_v1",
+    "entity_filter"
+  ],
+  "features": ["ha_facts_panels_v1", "ha_trusted_certificates_v1", "notification_camera_v1", "voice_timers_v1", "wake_claim_v1", "talk_back_v1", "calls_v1"],
+  "outcomes": ["applied", "superseded", "pending_approval", "refused", "failed"],
+  "outcome_codes": [
+    "approval_denied",
+    "approval_timeout",
+    "expired",
+    "failed",
+    "hardware_unavailable",
+    "invalid_value",
+    "not_commandable",
+    "refused_hardened",
+    "unknown_channel",
+    "unknown_command"
+  ],
+  "limits": {
+    "capabilities": 17,
+    "session_token_characters": 64,
+    "default_deadline_ms": 10000,
+    "deadline_ms": 60000,
+    "frame_to_panel_bytes": 2097152,
+    "attributes": 32,
+    "attribute_characters": 255,
+    "bluetooth_adverts": 256,
+    "bluetooth_advert_bytes": 255,
+    "bluetooth_advert_age_ms": 60000,
+    "bluetooth_connection_events": 64,
+    "bluetooth_connect_ms": 30000,
+    "bluetooth_operation_ms": 30000,
+    "bluetooth_value_bytes": 512,
+    "log_batch_records": 200,
+    "log_batch_bytes": 262144,
+    "log_message_bytes": 8192,
+    "log_tag_characters": 128,
+    "filter_report_bytes": 66560,
+    "filter_report_ids": 1024,
+    "presence_history_ids": 64,
+    "light_ids": 1024,
+    "voice_stream_frame_bytes": 65535,
+    "upload_bytes": 268435456,
+    "backup_bytes": 67108864
+  },
+  "open_objects": [
+    "command: value",
+    "manage: args",
+    "manage: settings",
+    "voice_colors: colors",
+    "voice_verification: wake_words",
+    "reply to hello: ha.relay_labels",
+    "reply to hello: logs.sources",
+    "reply to ha_read presence_history: transitions"
+  ],
+  "panel_sends": {
+    "filter_context": {"view": "home", "session": "session", "id": 40, "type": "panel_assistant/filter_context", "render_nonce": "3f2b8c1e-5d47-4a90-8b6c-0e1f2a3b4c5d", "dashboard": "lovelace"},
+    "report_event, gesture": {"event_id": 2, "event_type": "swipe_up_2", "session": "session", "channel": "gesture", "action": "dashboard", "id": 6, "type": "panel_assistant/report_event"},
+    "voice_stream_frame": {"session": "session", "text": false, "id": 22, "type": "panel_assistant/voice_stream_frame", "frame": "AQID"},
+    "ha_read, lux_history": {"session": "session", "kind": "lux_history", "id": 34, "entity_id": "sensor.hall_lux", "type": "panel_assistant/ha_read"},
+    "report_state, delta with a refresh": {"session": "session", "observations": [{"channel": "relay1", "state": "unavailable"}, {"channel": "storage_health", "refresh": true, "attributes": {"quick_check": "ok"}, "state": "known", "value": "healthy"}], "id": 4, "type": "panel_assistant/report_state", "sync": "delta"},
+    "ui_update": {"session": "session", "observations": [{"channel": "health", "state": "known", "value": {"ok": true}}], "subscription": "command", "id": 13, "type": "panel_assistant/ui_update"},
+    "report_state, full_begin": {"session": "session", "observations": [{"reason": "waiting", "channel": "illuminance", "state": "unknown"}, {"channel": "storage_health", "attributes": {"quick_check": "ok"}, "state": "known", "value": "healthy"}], "id": 2, "type": "panel_assistant/report_state", "sync": "full_begin"},
+    "ha_read, presence_history": {"session": "session", "kind": "presence_history", "start": 1766000000000, "end": 1766100000000, "id": 35, "entity_ids": ["binary_sensor.hall"], "type": "panel_assistant/ha_read"},
+    "command_result, applied": {"command_id": "command", "session": "session", "id": 7, "type": "panel_assistant/command_result", "outcome": "applied"},
+    "filter_report, mounted cards": {"read": ["light.hall"], "applied": {"stream": "unfiltered", "authority": "panel", "pending": null, "count": 0, "hash": ""}, "session": "session", "dropped": 0, "consumption": {"generation": 1, "library": "b7327b2fcd39f1fb859b60b53c869760d1d762ab4d4e4617b748971f528bd407", "id": "3f2b8c1e-5d47-4a90-8b6c-0e1f2a3b4c5d", "slot": "/views/0/cards/0", "policy": "mounted_auto_entities_v1"}, "type": "panel_assistant/filter_report", "loaded_source": {"version": "pa-lovelace-source-v1", "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}, "lifecycle": {"quiet_ms": 0, "qualified_start": true, "activity_seq": 2, "clean": true, "render_nonce": "3f2b8c1e-5d47-4a90-8b6c-0e1f2a3b4c5d"}, "view": "home", "missing": [], "context": "context", "id": 42, "complete": false, "dashboard": "lovelace"},
+    "filter_report": {"view": "home", "read": ["light.hall"], "applied": {"stream": "unfiltered", "authority": "panel", "pending": null, "count": 0, "hash": ""}, "session": "session", "missing": ["light.gone"], "dropped": 0, "id": 1, "type": "panel_assistant/filter_report", "complete": false, "dashboard": "lovelace"},
+    "voice_run, continued": {"session": "session", "wake_word_id": null, "continued": true, "id": 19, "type": "panel_assistant/voice_run"},
+    "voice_played, reply": {"session": "session", "id": 21, "type": "panel_assistant/voice_played"},
+    "report_event": {"event_id": 1, "event_type": "keycode_home", "session": "session", "channel": "button", "id": 5, "type": "panel_assistant/report_event"},
+    "notification_callback, action": {"tap": "tap", "session": "session", "action": "OPEN", "id": 11, "notification_id": "item", "type": "panel_assistant/notification_callback", "event": "action"},
+    "voice_stream_ready": {"stream_id": "0123456789abcdef0123456789abcdef", "session": "session", "id": 23, "type": "panel_assistant/voice_stream_ready"},
+    "voice_played, announcement stopped": {"announce_id": "announcement", "session": "session", "id": 20, "type": "panel_assistant/voice_played", "outcome": "stopped"},
+    "command_result, relayed and interim": {"result": {"approval_id": "approval"}, "headers": {"x-panel": "1"}, "command_id": "command", "interim": true, "session": "session", "id": 9, "type": "panel_assistant/command_result", "outcome": "pending_approval", "status": 202},
+    "voice_configuration": {"pipelines": {"okay_nabu": "pipeline"}, "central": true, "session": "session", "missing": ["hey_jarvis"], "active": ["okay_nabu"], "id": 16, "type": "panel_assistant/voice_configuration", "wake_words": [{"trained_languages": ["en"], "id": "okay_nabu", "wake_word": "Okay Nabu"}, {"trained_languages": ["en", "de"], "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "id": "own_word", "wake_word": "Own word"}], "microphone": {"check": "no_audio", "detail": "no signal", "presence": "unproven"}, "enabled": true},
+    "hello, nothing offered": {"app": {"version_code": 1100, "version": "1.1.0"}, "features": ["ha_facts_panels_v1", "ha_trusted_certificates_v1", "notification_camera_v1", "voice_timers_v1", "wake_claim_v1", "talk_back_v1", "calls_v1"], "protocol": {"min": 5, "max": 5}, "capabilities": [], "channels": [], "support_report": {"version": 1}, "contract_digest": "57ce1ae9eb29c56421b5dd50675b5a3e89b8b1e43f2622a1c693e04f3334e426", "id": 1, "type": "panel_assistant/hello", "did": null, "http_port": 8888},
+    "report_log": {"records": [{"pid": 123, "source": "system", "tag": "Example", "priority": 5, "message": "a message", "timestamp": "2026-12-01T12:00:00Z"}], "session": "session", "dropped": 0, "id": 37, "type": "panel_assistant/report_log"},
+    "presence": {"session": "session", "id": 26, "type": "panel_assistant/presence", "presence": {"area": null, "sources": ["binary_sensor.hall"], "held": null, "version": 1}},
+    "lights": {"session": "session", "id": 27, "type": "panel_assistant/lights", "lights": {"area": null, "sources": ["light.hall"], "held": null, "version": 1}},
+    "notification_callback, cleared": {"tap": "tap", "session": "session", "id": 12, "notification_id": "item", "type": "panel_assistant/notification_callback", "event": "cleared"},
+    "hello, everything offered": {"addresses": ["192.0.2.7"], "shared_settings": {"id": "shared", "revision": 3}, "support_report": {"version": 1}, "type": "panel_assistant/hello", "wake_clips": 1, "features": ["ha_facts_panels_v1", "ha_trusted_certificates_v1", "notification_camera_v1", "voice_timers_v1", "wake_claim_v1", "talk_back_v1", "calls_v1"], "rest_api_fallback": 1, "protocol": {"min": 5, "max": 5}, "unsupported": ["humidity"], "assist_central": 1, "behaviour_central": 1, "contract_digest": "57ce1ae9eb29c56421b5dd50675b5a3e89b8b1e43f2622a1c693e04f3334e426", "id": 1, "presence": {"area": "Hall", "sources": ["binary_sensor.hall"], "held": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "version": 1}, "logs": {"reliable": 1, "stream": "0123456789abcdef0123456789abcdef", "saved_sink": {"protocol": "udp", "port": 514, "host": "192.0.2.9", "system_enabled": false, "enabled": true}}, "lights": {"area": "Hall", "sources": ["light.hall"], "held": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "version": 1}, "app": {"package": "io.panelassistant.android", "version_code": 1100, "version": "1.1.0"}, "renderer_central": 1, "voice_stream_session": {"client_id": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC", "speaker_ready": true, "playback_receipt": true}, "capabilities": ["state", "commands", "approval", "voice", "media", "voice_stream_session", "management", "local_adb", "local_adb_commands_v1", "ui_subscribe", "ui_bundle", "rest_api_optional", "unknown_state", "logs", "notifications_v2", "notification_rich_v1", "entity_filter"], "http_port": 8888, "screen_access": {"view": true, "control": false}, "channels": [{"entity_category": null, "unique_suffix": "relay1", "max": null, "channel": "relay1", "index": 1, "platform": "switch", "unit": null, "min": null, "options": null, "device_class": null, "translation_key": "relay", "step": null, "enabled_default": true, "state_class": null, "family": "relay", "force_update": false}], "system_central": 1, "bluetooth_central": 1, "restart_times": {"restart": [20000, 60000, 15000]}, "bluetooth": {"source": "AA:BB:CC:DD:EE:01", "version": 1, "gatt": 1}, "notification_audio": true, "managed_profiles": {"version": 1}, "readd_setup_proof": "3f2b8c1e-5d47-4a90-8b6c-0e1f2a3b4c5d", "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "voice_central": 1},
+    "command_result, refused": {"command_id": "command", "code": "approval_timeout", "session": "session", "id": 8, "type": "panel_assistant/command_result", "outcome": "refused"},
+    "send_support_report": {"session": "session", "report": "# Panel Assistant support report\n\n```text\nreport.kind: panel_app\n```", "id": 15, "type": "panel_assistant/send_support_report"},
+    "ha_read, presence_sources": {"session": "session", "kind": "presence_sources", "id": 31, "type": "panel_assistant/ha_read"},
+    "ha_read, light_sources": {"session": "session", "kind": "light_sources", "id": 33, "type": "panel_assistant/ha_read"},
+    "report_wake_clip, uploaded": {"sha256": "28b11ec68c3584996d81bb1d400a25210f7b9aad226745ea8c4bbd7e7ec20df4", "upload": "/api/panel_assistant/blob/ttttttttttttttttttttttttttttttttttttttttttt", "session": "session", "version_code": 7, "type": "panel_assistant/report_wake_clip", "wake_word": "okay_nabu", "command_followed": true, "recorded_at": "2025-12-17T19:33:20.000Z", "score": 0.5, "phrase": "Okay Nabu", "bytes": 1644, "cutoff": 0.25, "id": 39, "clip": "cccccccccccccccccccccccccccccccc"},
+    "voice_configuration, voice off": {"pipelines": {}, "central": false, "session": "session", "missing": [], "active": [], "id": 17, "type": "panel_assistant/voice_configuration", "wake_words": [], "microphone": {"check": "not_run", "presence": "proven"}, "enabled": false},
+    "ha_read, time": {"session": "session", "kind": "time", "id": 30, "type": "panel_assistant/ha_read"},
+    "report_ble": {"adverts": [{"rssi": -50, "address": "AA:BB:CC:DD:EE:01", "age_ms": 2000, "raw": "AgEG"}], "session": "session", "dropped": 0, "id": 36, "type": "panel_assistant/report_ble"},
+    "command_result, Bluetooth connected": {"command_id": "command", "session": "session", "id": 42, "type": "panel_assistant/command_result", "outcome": "applied", "result": {"mtu": 247, "services": [{"uuid": "0000180f-0000-1000-8000-00805f9b34fb", "handle": 1, "characteristics": [{"uuid": "00002a19-0000-1000-8000-00805f9b34fb", "handle": 2, "properties": 18, "descriptors": [{"uuid": "00002902-0000-1000-8000-00805f9b34fb", "handle": 3}, {"uuid": "00002901-0000-1000-8000-00805f9b34fb", "handle": 4}]}]}]}},
+    "report_gatt": {"session": "session", "limit": 2, "allocated": ["AA:BB:CC:DD:EE:02"], "events": [{"conn": "0123456789abcdef", "handle": 2, "value": "Yg=="}], "id": 43, "type": "panel_assistant/report_gatt"},
+    "report_gatt, device gone": {"session": "session", "limit": 2, "allocated": [], "events": [{"conn": "0123456789abcdef", "closed": 19}], "id": 44, "type": "panel_assistant/report_gatt"},
+    "ha_read, lux_sources": {"session": "session", "kind": "lux_sources", "id": 32, "type": "panel_assistant/ha_read"},
+    "restart_notice": {"reason": "settings", "expected_back_ms": 30000, "session": "session", "scope": "app", "id": 10, "type": "panel_assistant/restart_notice"},
+    "report_state, full_end": {"session": "session", "observations": [], "id": 3, "type": "panel_assistant/report_state", "sync": "full_end"},
+    "voice_run, shared wake word": {"wake_claim": {"level": 24.5, "score": 0.98}, "session": "session", "wake_word_id": "okay_nabu", "continued": false, "id": 47, "type": "panel_assistant/voice_run"},
+    "voice_run": {"wake_word_audio_ms": 1000, "session": "session", "wake_word_id": "okay_nabu", "pipeline_id": "pipeline", "continued": false, "id": 18, "type": "panel_assistant/voice_run"},
+    "broadcast_audio": {"session": "session", "id": 46, "type": "panel_assistant/broadcast_audio"},
+    "voice_stream_result": {"stream_id": "0123456789abcdef0123456789abcdef", "session": "session", "id": 43, "type": "panel_assistant/voice_stream_result", "outcome": "played"},
+    "voice_stream_result, silent": {"stream_id": "0123456789abcdef0123456789abcdef", "session": "session", "id": 44, "type": "panel_assistant/voice_stream_result", "outcome": "silent"},
+    "voice_stream_result, failed": {"stream_id": "0123456789abcdef0123456789abcdef", "session": "session", "id": 45, "type": "panel_assistant/voice_stream_result", "outcome": "failed"},
+    "voice_stream_stop": {"stream_id": "0123456789abcdef0123456789abcdef", "session": "session", "id": 24, "type": "panel_assistant/voice_stream_stop"},
+    "report_log, reliable": {"sequence": 1, "drops": {"spool_overflow": 0}, "stream": "0123456789abcdef0123456789abcdef", "records": [{"pid": 123, "source": "system", "tag": "Example", "priority": 5, "message": "a message", "timestamp": "2026-12-01T12:00:00Z"}], "session": "session", "dropped": 0, "id": 37, "type": "panel_assistant/report_log"},
+    "report_wake_clip": {"sha256": "28b11ec68c3584996d81bb1d400a25210f7b9aad226745ea8c4bbd7e7ec20df4", "session": "session", "version_code": 7, "type": "panel_assistant/report_wake_clip", "wake_word": "okay_nabu", "command_followed": true, "recorded_at": "2025-12-17T19:33:20.000Z", "score": 0.5, "phrase": "Okay Nabu", "bytes": 1644, "cutoff": 0.25, "id": 38, "clip": "cccccccccccccccccccccccccccccccc"},
+    "voice_stream_reset": {"session": "session", "id": 25, "type": "panel_assistant/voice_stream_reset"},
+    "area": {"session": "session", "id": 48, "type": "panel_assistant/area", "area_id": "kitchen"},
+    "area, none": {"session": "session", "id": 49, "type": "panel_assistant/area", "area_id": null},
+    "presence, stopped": {"session": "session", "id": 28, "type": "panel_assistant/presence", "presence": null},
+    "lights, stopped": {"session": "session", "id": 29, "type": "panel_assistant/lights", "lights": null},
+    "ui_update, unavailable": {"session": "session", "observations": [{"channel": "health", "state": "unavailable", "value": null}], "subscription": "command", "id": 14, "type": "panel_assistant/ui_update"}
+  },
+  "home_assistant_sends": {
+    "reply to hello": [
+      {"protocol": 5, "session": "ssssssssssssssssssssssssssssssss", "entry_id": "01MAGRA3C5Q08T0N2Z12XWTA3Y", "capabilities": ["approval", "commands", "entity_filter", "local_adb", "local_adb_commands_v1", "logs", "management", "media", "notification_rich_v1", "notifications_v2", "rest_api_optional", "state", "ui_bundle", "ui_subscribe", "unknown_state", "voice", "voice_stream_session"], "integration": {"version": "1.1.0"}, "lifecycle": {"phase": "ready", "reason": "unknown", "elapsed_ms": null, "expected_ms": null}, "update_policy": {"protocolMin": 5, "protocolMax": 5, "prerelease": false}, "connection": {"instance_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "urls": ["http://192.0.2.10:8123"], "local_urls": ["http://homeassistant.local:8123", "http://192.0.2.10:8123"]}, "channels": {"accepted": 3, "unknown": ["later_channel"]}, "area_command": true, "ha": {"device_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "area": {"id": "kitchen", "name": "Kitchen", "admin": true, "areas": [{"area_id": "kitchen", "name": "Kitchen", "icon": "mdi:stove"}]}, "site": {"latitude": 32.87, "longitude": -117.23, "elevation": 0, "time_zone": "US/Pacific"}, "pipelines": {"preferred_pipeline": "01magrshgtk7y9gxtwac81gp0a", "pipelines": [{"id": "01magrshgtk7y9gxtwac81gp0a", "name": "Home Assistant", "tts_language": "en"}]}, "panels": [{"id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "addresses": ["192.0.2.7"], "port": 8888, "self": true}, {"id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", "addresses": ["192.0.2.8"], "port": 8888, "self": false, "name": "Hall"}], "relay_labels": {"1": "Ceiling light"}}, "presence": {"version": 1, "area": {"id": "kitchen", "name": "Kitchen"}, "mode": "area", "sources": [{"entity_id": "binary_sensor.kitchen_motion", "name": "Kitchen motion", "area_name": "Kitchen", "device_class": "motion", "platform": "zha", "available": true, "behaviour": "pulse", "suggested_lease_ms": 1380000}], "missing": [], "failure": null, "digest": "0123456789abcdef0123456789abcdef"}, "lights": {"version": 1, "area": {"id": "kitchen", "name": "Kitchen"}, "mode": "area", "lights": [{"entity_id": "light.kitchen_ceiling", "name": "Kitchen ceiling", "area_name": "Kitchen", "available": true}], "missing": [], "failure": null, "digest": "0123456789abcdef0123456789abcdef"}, "expected_entity_count": 12, "voice_run_pipeline": true, "voice_stream_session": {"server_id": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", "psk": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "speaker_ready": true, "playback_receipt": true}, "logs": {"sources": {"app": 5, "system": 4}, "reliable": 1, "stream": "0123456789abcdef0123456789abcdef"}, "rest_api_fallback_key": "3059301306072a8648ce3d020106082a8648ce3d030107034200048f51ad9da0bcc6d0e6b8c519deace589f4a02794a01dbe37452a5c7c3d24b6a4afcc9eb33c946de712830e42f807c07548f296ad7eaf7b6734afd6573387f9e7", "ha_certificate_recovery": true, "managed_profiles": {"version": 1}, "support_report": {"version": 1}, "wake_clips": 1, "bluetooth": {"version": 1, "source": "AA:BB:CC:DD:EE:01", "gatt": 1}, "broadcast_audio": true},
+      {"protocol": 5, "session": "ssssssssssssssssssssssssssssssss", "entry_id": "01MAGRA3C5Q08T0N2Z12XWTA3Y", "capabilities": ["logs", "voice", "voice_stream_session"], "integration": {"version": "1.1.0"}, "lifecycle": {"phase": "starting", "reason": "restart", "elapsed_ms": 20129, "expected_ms": 30000, "usual_phases_ms": [20000, 60000, 15000], "starting_integrations": ["Local Bridge"]}, "update_policy": {"protocolMin": 5, "protocolMax": 5, "prerelease": false}, "connection": {"instance_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "urls": []}, "channels": {"accepted": 0, "unknown": []}, "area_command": true, "ha": {"area": {"id": null, "name": null, "admin": false, "areas": []}, "site": {"latitude": 32.87, "longitude": -117.23, "elevation": 0, "time_zone": "US/Pacific"}}, "presence": {"version": 1}, "lights": {"version": 1}, "voice_stream_session": {"server_id": "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", "psk": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}, "logs": {"sources": {"app": 5}}, "bluetooth": {"version": 1, "source": "AA:BB:CC:DD:EE:01"}},
+      {"protocol": 5, "session": "ssssssssssssssssssssssssssssssss", "entry_id": "01MAGRA3C5Q08T0N2Z12XWTA3Y", "capabilities": [], "integration": {"version": "1.1.0"}, "lifecycle": {"phase": "ready", "reason": "unknown", "elapsed_ms": null, "expected_ms": null}, "update_policy": {"protocolMin": 5, "protocolMax": 5, "prerelease": false}, "connection": {"instance_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "urls": []}, "channels": {"accepted": 0, "unknown": []}, "area_command": true, "ha": {"area": {"id": null, "name": null, "admin": false, "areas": []}, "site": {"latitude": 32.87, "longitude": -117.23, "elevation": 0, "time_zone": "US/Pacific"}}},
+      {"protocol": 5, "session": "ssssssssssssssssssssssssssssssss", "entry_id": "01MAGRA3C5Q08T0N2Z12XWTA3Y", "capabilities": [], "integration": {"version": "1.1.0"}, "lifecycle": {"phase": "ready", "reason": "unknown", "elapsed_ms": null, "expected_ms": null}, "update_policy": {"protocolMin": 5, "protocolMax": 5, "prerelease": false}, "connection": {"instance_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "user_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "urls": []}, "channels": {"accepted": 0, "unknown": []}, "area_command": true, "ha": {"device_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "area": {"id": "kitchen", "name": "Kitchen", "admin": false, "areas": [{"area_id": "kitchen", "name": "Kitchen", "icon": null}]}, "site": {"latitude": 32.87, "longitude": -117.23, "elevation": 0, "time_zone": "US/Pacific"}, "pipelines": {"preferred_pipeline": "01magrshgtk7y9gxtwac81gp0a", "pipelines": [{"id": "01magrshgtk7y9gxtwac81gp0a", "name": "Home Assistant", "tts_language": null}]}, "panels": [{"id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "addresses": ["192.0.2.7"], "port": null, "self": true}]}, "presence": {"version": 1, "area": null, "mode": "chosen", "sources": [], "missing": ["binary_sensor.gone"], "failure": "history_transport", "digest": "0123456789abcdef0123456789abcdef"}, "lights": {"version": 1, "area": null, "mode": "chosen", "lights": [], "missing": ["light.gone"], "failure": null, "digest": "0123456789abcdef0123456789abcdef"}}
+    ],
+    "reply to report_state": [
+      {"rejected": []},
+      {"rejected": [{"channel": "relay1", "code": "unknown_channel"}]}
+    ],
+    "reply to send_support_report": [
+      {"id": "PA-482913"}
+    ],
+    "reply to voice_run": [
+      {"handler_id": 1}
+    ],
+    "reply to broadcast_audio": [
+      {"handler_id": 1}
+    ],
+    "reply to report_log": [
+      {"accepted": 1, "dropped": 0},
+      {"accepted": 1, "dropped": 0, "stream": "0123456789abcdef0123456789abcdef", "sequence": 1},
+      {"accepted": 0, "dropped": 0, "stream": "0123456789abcdef0123456789abcdef", "sequence": 1, "duplicate": true}
+    ],
+    "reply to report_wake_clip": [
+      {"clip": "cccccccccccccccccccccccccccccccc", "upload": "/api/panel_assistant/blob/ttttttttttttttttttttttttttttttttttttttttttt"},
+      {"clip": "cccccccccccccccccccccccccccccccc", "stored": true},
+      {"clip": "cccccccccccccccccccccccccccccccc", "stored": true, "duplicate": true}
+    ],
+    "reply to filter_context": [
+      {"context": "context", "dashboard": "lovelace", "incarnation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "source": {"version": "pa-lovelace-source-v1", "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "revision": 1}, "generation": 1, "view": "home", "audit_eligible": false, "read_policy": "mounted_auto_entities_v1"},
+      {"context": "context", "dashboard": "lovelace", "incarnation": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "source": {"version": "pa-lovelace-source-v1", "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "revision": 1}, "generation": 1, "view": "home", "audit_eligible": false}
+    ],
+    "reply to filter_report": [
+      {"accepted": 1, "audit": {"status": "incomplete", "reason": "evidence_only"}},
+      {"accepted": 1, "audit": {"status": "incomplete", "reason": "evidence_only"}, "consumption": {"id": "3f2b8c1e-5d47-4a90-8b6c-0e1f2a3b4c5d", "accepted": true}}
+    ],
+    "reply to ha_read time": [
+      {"epoch_ms": 1798006453450, "time_zone": "Asia/Kathmandu"}
+    ],
+    "reply to ha_read presence_sources": [
+      {"sources": [{"entity_id": "binary_sensor.kitchen_occupied", "name": "Kitchen occupied", "area_name": "Kitchen", "device_class": "occupancy", "platform": "template"}]}
+    ],
+    "reply to ha_read lux_sources": [
+      {"sources": [{"entity_id": "sensor.kitchen_light", "name": "Kitchen light", "unit": "lx", "lux": 30.0, "available": true, "last_updated": 1798006410000}]}
+    ],
+    "reply to ha_read light_sources": [
+      {"sources": [{"entity_id": "light.hall_ceiling", "name": "Hall ceiling", "area_name": "Hall"}]}
+    ],
+    "reply to ha_read presence_history": [
+      {"start": 1797999250000, "end": 1798006450000, "transitions": {"binary_sensor.kitchen_occupied": [[1798002850000, "off"]]}}
+    ],
+    "reply to ha_read lux_history": [
+      {"entity_id": "sensor.kitchen_light", "start": 1797401700000, "end": 1798006500000, "minutes": [[29966772, 600000.0, 60000, 10.0, 10.0, 10.0, 1, 143873.71636790223]]}
+    ],
+    "command": [
+      {"kind": "command", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "channel": "screen", "value": {"on": true, "brightness": 128}, "deadline_ms": 10000},
+      {"kind": "command", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "channel": "led", "value": {"on": true, "color": {"r": 1, "g": 2, "b": 3}, "effect": "pulse"}, "deadline_ms": 10000},
+      {"kind": "command", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "channel": "media", "value": {"action": "play", "url": "/api/tts_proxy/reply.mp3", "announce": true, "stream": true, "stream_id": "AAAAAAAAAAAAAAAA", "sender": "Alex"}, "deadline_ms": 10000},
+      {"kind": "command", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "channel": "relay1", "value": true, "deadline_ms": 10000},
+      {"kind": "command", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "channel": "dashboard_zoom", "value": 100.5, "deadline_ms": 10000},
+      {"kind": "command", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "channel": "navigate", "value": "/lovelace/cameras", "deadline_ms": 10000},
+      {"kind": "command", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "channel": "reboot", "value": null, "deadline_ms": 10000, "origin": {"user": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "connection": "connection"}}
+    ],
+    "manage": [
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "snapshot", "deadline_ms": 10000},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "config.values", "deadline_ms": 10000, "args": {"any": "object"}, "origin": {"user": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "connection": "connection"}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "settings", "deadline_ms": 10000, "settings": {"friendly_name": "Lounge"}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.connect", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef", "address": "AA:BB:CC:DD:EE:02", "timeout_ms": 20000}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.gatt", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef", "action": "write", "handle": 2, "value": "AQI=", "response": true}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.gatt", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef", "action": "read", "handle": 2}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.gatt", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef", "action": "notify", "handle": 2}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.gatt", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef", "action": "stop_notify", "handle": 2}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.gatt", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef", "action": "read_descriptor", "handle": 4}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.gatt", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef", "action": "write_descriptor", "handle": 4, "value": "AQA="}},
+      {"kind": "manage", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "op": "bluetooth.disconnect", "deadline_ms": 10000, "args": {"conn": "0123456789abcdef"}}
+    ],
+    "notification": [
+      {"kind": "notification", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "notification": {"id": "cccccccccccccccccccccccccccccccc", "prominence": "passive", "message": "Garage door open", "title": "Garage", "image": "/api/camera_proxy/camera.porch?x=1", "camera": "camera.porch", "timeout": 30, "actions": [{"action": "CLOSE", "title": "Close it"}, {"action": "URI", "title": "Cameras", "uri": "/lovelace/cameras"}]}, "deadline_ms": 10000, "audio": {"type": "chime"}},
+      {"kind": "notification", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "notification": {"id": "cccccccccccccccccccccccccccccccc", "prominence": "passive"}, "deadline_ms": 10000, "audio": {"type": "speech", "path": "/api/tts_proxy/speech.mp3?authSig=aaa.bbb.ccc"}},
+      {"kind": "notification", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "notification": {"id": "cccccccccccccccccccccccccccccccc", "prominence": "passive", "message": "Front door"}, "deadline_ms": 10000},
+      {"kind": "notification", "command_id": "cccccccccccccccccccccccccccccccc", "session": "ssssssssssssssssssssssssssssssss", "notification": {"id": "cccccccccccccccccccccccccccccccc", "prominence": "time-sensitive", "message": "Answer to talk.", "title": "Kitchen is calling", "camera": "camera.kitchen", "timeout": 30, "call": "cccccccccccccccccccccccccccccccc"}, "deadline_ms": 10000}
+    ],
+    "lifecycle": [
+      {"kind": "lifecycle", "phase": "ready", "reason": "restart", "elapsed_ms": 20133, "expected_ms": 25066, "usual_phases_ms": [20000, 60000, 15000]},
+      {"kind": "lifecycle", "phase": "starting", "reason": "unknown", "elapsed_ms": null, "expected_ms": null, "starting_integrations": ["Local Bridge"]}
+    ],
+    "session_closed": [
+      {"kind": "session_closed", "reason": "superseded"}
+    ],
+    "voice_colors": [
+      {"kind": "voice_colors", "colors": {"okay_nabu": "#00FF88"}}
+    ],
+    "voice_timers": [
+      {"kind": "voice_timers", "timers": [{"name": "pasta", "seconds_left": 600}, {"name": null, "seconds_left": 90}]},
+      {"kind": "voice_timers", "timers": []}
+    ],
+    "voice_shared_wake_words": [
+      {"kind": "voice_shared_wake_words", "wake_words": ["okay_nabu"]},
+      {"kind": "voice_shared_wake_words", "wake_words": []}
+    ],
+    "voice_verification": [
+      {"kind": "voice_verification", "wake_words": {"okay_nabu": "Okay Nabu"}},
+      {"kind": "voice_verification", "wake_words": {}}
+    ],
+    "voice_announce": [
+      {"kind": "voice_announce", "announce_id": "AAAAAAAAAAAAAAAA", "url": "/api/tts_proxy/t.mp3", "preannounce_url": "/local/chime.mp3", "message": "Timer done", "listen_after": false, "stream": true, "stream_id": "AAAAAAAAAAAAAAAA"},
+      {"kind": "voice_announce", "announce_id": "AAAAAAAAAAAAAAAA", "url": "/api/tts_proxy/t.mp3", "preannounce_url": null, "message": "", "listen_after": true}
+    ],
+    "voice_stream_progress": [
+      {"kind": "voice_stream_progress", "stream_id": "AAAAAAAAAAAAAAAA"}
+    ],
+    "voice_stream_end": [
+      {"kind": "voice_stream_end", "stream_id": "AAAAAAAAAAAAAAAA", "outcome": "played", "listen_after": false}
+    ],
+    "sendspin": [
+      {"kind": "sendspin", "frame": "AQID", "text": false, "stream_id": "AAAAAAAAAAAAAAAA"},
+      {"kind": "sendspin", "frame": "e30=", "text": true, "stream_id": null}
+    ],
+    "sendspin_closed": [
+      {"kind": "sendspin_closed"}
+    ],
+    "listen_end": [
+      {"kind": "listen_end"}
+    ],
+    "transcript": [
+      {"kind": "transcript", "text": "hi"}
+    ],
+    "reply": [
+      {"kind": "reply", "text": "Turning", "final": false}
+    ],
+    "play": [
+      {"kind": "play", "url": "/api/tts_proxy/reply.mp3", "continue_conversation": true, "stream": true, "stream_id": "AAAAAAAAAAAAAAAA"},
+      {"kind": "play", "url": "/api/tts_proxy/reply.mp3", "continue_conversation": false}
+    ],
+    "error": [
+      {"kind": "error", "code": "stt-no-text-recognized"}
+    ],
+    "end": [
+      {"kind": "end", "continue_conversation": true, "outcome": "error", "code": "no_intent_match"},
+      {"kind": "end"}
+    ]
+  },
+  "manage_operations": [
+    "adb.cmd",
+    "adb.prepare",
+    "adb.ready",
+    "adb.recover",
+    "adb.release",
+    "adb.shell",
+    "backup",
+    "backup.automatic",
+    "backup_reclaim_commit",
+    "backup_reclaim_inventory",
+    "backup_reclaim_preview",
+    "backup_reclaim_read",
+    "bluetooth.connect",
+    "bluetooth.disconnect",
+    "bluetooth.gatt",
+    "bundle",
+    "config.home_dashboards",
+    "config.schema",
+    "config.values",
+    "dashboard.entities",
+    "dashboard.entities.evidence",
+    "dashboard.entities.issues",
+    "dashboard.entity_filter",
+    "entity_filter.apply",
+    "entity_filter.release",
+    "ha_area.refresh",
+    "ha_facts.update",
+    "hand_back_home",
+    "health",
+    "install.apk",
+    "install.apk.commit",
+    "install.apk.discard",
+    "install.status",
+    "lights.update",
+    "local_account.offer",
+    "local_account.probe",
+    "packages",
+    "presence.update",
+    "profiles",
+    "profiles.activate",
+    "profiles.delete",
+    "profiles.import",
+    "profiles.managed_apply",
+    "profiles.managed_status",
+    "profiles.preview",
+    "profiles.report",
+    "profiles.revision",
+    "profiles.rollback",
+    "profiles.schema",
+    "profiles.select",
+    "recovery.observe",
+    "restore",
+    "screenshot",
+    "settings",
+    "shared_settings.apply",
+    "snapshot",
+    "status",
+    "subscribe",
+    "unsubscribe",
+    "voice.wake_words.import",
+    "voice.wake_words.remove",
+    "voice.wake_words.set",
+    "webview.install",
+    "webview.observe"
+  ],
+  "ignored_by_home_assistant": [],
+  "not_read_by_the_panel": [
+    "reply to ha_read presence_history: end",
+    "reply to ha_read presence_history: start",
+    "reply to hello: bluetooth.source",
+    "reply to hello: channels",
+    "reply to hello: channels.accepted",
+    "reply to hello: channels.unknown",
+    "reply to hello: ha.area.admin",
+    "reply to hello: lights.version",
+    "reply to hello: presence.version",
+    "reply to report_log: accepted",
+    "reply to report_log: dropped",
+    "reply to report_log: duplicate",
+    "reply to report_wake_clip: duplicate"
+  ],
+  "read_for_other_versions": ["notification: origin"]
+}

@@ -12,13 +12,19 @@ window.ConfigurePage = {};
   // Settings the dashboard on screen does not show yet (the panel's renderer_pending), as a key set.
   cfg.rendererPending = {};
   // Panel Assistant's central settings as the panel reports them, one block per group (renderer_central,
-  // system_central): null with none. [CENTRAL_GROUPS] names each block's state field and the Reset that clears one
+  // system_central, bluetooth_central): null with none. [CENTRAL_GROUPS] names each block's state field and the Reset that clears one
   // of its keys from the panel's own set.
   cfg.rendererCentral = null;
   cfg.systemCentral = null;
+  cfg.bluetoothCentral = null;
+  cfg.assistCentral = null;
+  cfg.behaviourCentral = null;
   cfg.CENTRAL_GROUPS = [
     { state: "rendererCentral", status: "renderer_central", clear: "renderer_own_clear" },
-    { state: "systemCentral", status: "system_central", clear: "system_own_clear" }
+    { state: "systemCentral", status: "system_central", clear: "system_own_clear" },
+    { state: "bluetoothCentral", status: "bluetooth_central", clear: "bluetooth_own_clear" },
+    { state: "assistCentral", status: "assist_central", clear: "assist_own_clear" },
+    { state: "behaviourCentral", status: "behaviour_central", clear: "behaviour_own_clear" }
   ];
   // The panel's state as last read or pushed; the form shows it for every key it is not holding.
   cfg.panel = {};
@@ -37,12 +43,16 @@ window.ConfigurePage = {};
   // Viewer-local presentation state. None of it is a setting, so none of it is sent to the panel.
   cfg.descriptions = true;
   cfg.revealedGroups = Object.create(null);
+  cfg.linkedKey = null; // the setting a followed link names: drawn even while another setting makes it moot
   cfg.filterText = "";
   cfg.CONFIG_VIEW_STORAGE_KEY = "ha-paneld.configure.view.v1";
   cfg.haSourceItems = [];
+  // The panel's newest answer covering the chosen light sensor, whether the picker or the page asked.
+  cfg.chosenSourceItems = [];
   cfg.homeDashboardItems = [];
   cfg.homeDashboardRequest = 0;
   cfg.homeDashboardQueried = false;
+  cfg.homeDashboardFailed = false;
   // Assist pipeline catalogue for the voice_pipelines picker. null = not fetched yet, false = the
   // endpoint returned an error/503 (degrade to the raw JSON textarea), an array = the fetched catalogue.
   cfg.voicePipelinesCatalog = null;
@@ -73,7 +83,6 @@ window.ConfigurePage = {};
   cfg.haAreaSeed = null;
   cfg.haAreaSeedGeneration = 0;
   cfg.haAreaCatalogRequest = 0;
-  cfg.haAreaUserOverride = false;
   cfg.homeDashboardDefault = { explicit: false, path: "" };
   // Sentinel for the "Custom…" option. Not a reachable path: a real dashboard root must match
   // ^[a-z0-9][a-z0-9_-]*$, which no leading underscore can satisfy, so it can never collide.
@@ -107,6 +116,7 @@ window.ConfigurePage = {};
   cfg.autoBrightHistory = null;
   cfg.autoBrightLoading = false;
   cfg.autoBrightMessage = "";
+  cfg.autoBrightFailure = "";
   cfg.autoBrightHistoryTimer = null;
   cfg.autoBrightRefreshTimer = null;
   cfg.autoBrightTransitionTimer = null;
@@ -121,13 +131,14 @@ window.ConfigurePage = {};
   cfg.autoSleepLoading = false;
   cfg.autoSleepRequest = 0;
   cfg.autoSleepHistory = null;
+  cfg.autoSleepHistoryCurrent = false;
   cfg.autoSleepHistoryLoading = false;
   cfg.autoSleepHistoryError = "";
+  cfg.autoSleepSourceError = "";
   cfg.autoSleepHistoryRequest = 0;
   cfg.autoSleepHistoryHours = 24;
   cfg.autoSleepSourceUpdating = Object.create(null);
   cfg.autoSleepHistoryWaiting = false;
-  cfg.autoSleepHistoryWaitingMessage = "";
   cfg.autoSleepHistoryReadyTimer = null;
   cfg.autoSleepReadinessDelayMs = 1000;
   cfg.autoSleepHistoryRetryDelayMs = 5000;
@@ -139,6 +150,7 @@ window.ConfigurePage = {};
   cfg.haOauthButton = null;
   cfg.haOauthStatus = null;
   cfg.haOauthLinks = null;
+  cfg.haOauthEnterUrl = null;
   cfg.haOauthAuthorizationUrl = "";
   cfg.haOauthTargetUrl = "";
   cfg.haUserStatus = { phase: "unknown" };
@@ -255,6 +267,7 @@ window.ConfigurePage = {};
   function reloadForSavedUiLanguage() {
     storeBrowserLanguage("");
     stripLanguageQuery();
+    if (window.KeepFocus) window.KeepFocus.afterReload("#cfg-ui_language select");
     window.location.reload();
   }
 
@@ -286,6 +299,14 @@ window.ConfigurePage = {};
     return e;
   }
 
+  // Says a result aloud through the page's one live region: a rebuilt card's own text is not announced.
+  // Cleared first, so a message identical to the last one is announced again.
+  function announce(message) {
+    var live = document.getElementById("cfg-msg");
+    live.textContent = "";
+    setTimeout(function () { live.textContent = message; }, 50);
+  }
+
   cfg.wellFormedDashboardPath = wellFormedDashboardPath;
   cfg.dashboardRootOf = dashboardRootOf;
   cfg.i18nText = i18nText;
@@ -296,4 +317,5 @@ window.ConfigurePage = {};
   cfg.reloadForSavedUiLanguage = reloadForSavedUiLanguage;
   cfg.reloadSchemaForHaLanguage = reloadSchemaForHaLanguage;
   cfg.el = el;
+  cfg.announce = announce;
 })(window.ConfigurePage);

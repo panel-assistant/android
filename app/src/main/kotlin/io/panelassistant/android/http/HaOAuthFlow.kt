@@ -38,6 +38,7 @@ internal data class HaOAuthCallbackCopy(
     val transient: String,
     val stale: String,
     val commitFailed: String,
+    val busy: String,
     val configured: String,
     val reloadMayBeNeeded: String,
     val ambientWarning: String,
@@ -45,7 +46,7 @@ internal data class HaOAuthCallbackCopy(
     init {
         require(listOf(
             successHeading, failureHeading, continueAction, backToConfigureAction, backToSetupAction, cancelled,
-            invalidCode, rejected, transient, stale, commitFailed, configured,
+            invalidCode, rejected, transient, stale, commitFailed, busy, configured,
             reloadMayBeNeeded, ambientWarning,
         ).all { it.isNotBlank() && it.length <= MAX_HA_OAUTH_COPY_CHARS })
     }
@@ -57,15 +58,19 @@ internal data class HaOAuthCallbackCopy(
             continueAction = "Continue",
             backToConfigureAction = "Back to Configure",
             backToSetupAction = "Back to Setup",
-            cancelled = "Home Assistant sign-in was cancelled.",
-            invalidCode = "Home Assistant did not return a valid sign-in code.",
+            cancelled = "Home Assistant ended this sign-in before it was complete. Nothing was changed. Start a new sign-in when you are ready.",
+            invalidCode = "Home Assistant did not return a valid sign-in code. Nothing was changed. Start a new sign-in.",
             rejected = "Home Assistant did not accept this sign-in. Start a new sign-in.",
-            transient = "The panel could not complete sign-in. Check its Home Assistant connection and try again.",
-            stale = "Home Assistant settings changed while sign-in was open. Start a new sign-in.",
+            transient = "The panel could not finish signing in with Home Assistant. Nothing was changed. " +
+                "Check that this panel can reach Home Assistant on the network, then start a new sign-in.",
+            stale = "This panel's Home Assistant connection changed, or another sign-in was started, while this one was open. " +
+                "This sign-in was not used. If the panel is still not connected, start a new sign-in.",
             commitFailed = "The panel could not save this sign-in. Start a new sign-in.",
+            busy = "The panel was busy with another change, such as an installation or a restore, so this sign-in was not saved. " +
+                "When that has finished, start a new sign-in.",
             configured = "Home Assistant is configured.",
-            reloadMayBeNeeded = "The dashboard may need a manual reload.",
-            ambientWarning = "Home Assistant is configured, but the selected ambient-light source needs attention.",
+            reloadMayBeNeeded = "If the panel's screen does not update, select Reload on the Dashboard tab.",
+            ambientWarning = "The panel could not get a reading from the chosen light sensor. Check Ambient light source in Configure → Display.",
         )
     }
 }
@@ -174,7 +179,7 @@ internal class HaOAuthFlow(
     }
 
     init {
-        require(ttlMillis in 1..(60 * 60 * 1_000L))
+        require(ttlMillis in 1..MAX_TTL_MS)
     }
 
     @Synchronized
@@ -184,6 +189,7 @@ internal class HaOAuthFlow(
         authority: HaOAuthAttemptAuthority,
         startContext: HaOAuthStartContext = HaOAuthStartContext.LEGACY_ENGLISH_CONFIGURE,
         haBindingOwnerAuthorized: Boolean = false,
+        onPanel: Boolean = false,
     ): HaOAuthStart {
         purgeExpired()
         // Only the most recently requested login remains usable. The config-owned epoch also blocks
@@ -204,7 +210,8 @@ internal class HaOAuthFlow(
             startContext,
             haBindingOwnerAuthorized,
         )
-        pending[state] = Pending(attempt, nowMillis() + ttlMillis)
+        val lifetime = if (onPanel) MAX_TTL_MS else ttlMillis
+        pending[state] = Pending(attempt, nowMillis() + lifetime)
         android.util.Log.i(TAG, "Home Assistant sign-in started; superseded $superseded pending")
         val authorizationUrl = "$haUrl/auth/authorize?" + listOf(
             "client_id" to clientId,
@@ -248,6 +255,7 @@ internal class HaOAuthFlow(
 
     private companion object {
         const val TAG = "HaOAuth"
+        const val MAX_TTL_MS = 60 * 60 * 1_000L
         const val RETIRED_LIMIT = 8
     }
 

@@ -151,6 +151,7 @@ internal class DashboardEntityGate(
     private val main: Handler,
     private val scope: CoroutineScope,
     private val statusScreens: DashboardStatusScreens,
+    private val page: DashboardPage,
     private val host: Host,
     /** How the gate reads settings; JVM tests pass one over in-memory preferences. */
     private val readConfig: () -> Config = { Config(activity) },
@@ -179,8 +180,6 @@ internal class DashboardEntityGate(
     },
 ) {
     interface Host {
-        val activityOwner: Long
-        val destroyed: Boolean
         val screenAwake: Boolean
         fun buildAndLoad(config: Config)
         fun teardownWeb()
@@ -247,7 +246,7 @@ internal class DashboardEntityGate(
     // ([entityHoldDeadline]), so a poll that stops can never make the hold permanent.
     private val entityBootstrapCheck = object : Runnable {
         override fun run() {
-            if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
+            if (!page.held) return
             val readEpoch = ++entityBootstrapReadEpoch
             scope.launch { pollEntityBootstrap(readEpoch) }
         }
@@ -256,7 +255,7 @@ internal class DashboardEntityGate(
     /** One bootstrap poll: keep holding (and re-post [entityBootstrapCheck]), or build the renderer. */
     internal suspend fun pollEntityBootstrap(readEpoch: Long = ++entityBootstrapReadEpoch) {
         val config = readActivityStateOffMain { readConfig() }
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || readEpoch != entityBootstrapReadEpoch) return
+        if (!page.held || readEpoch != entityBootstrapReadEpoch) return
         if (shouldHoldRendererForEntityBootstrap(config)) {
             // The hold is structurally forbidden from being terminal. The enable-time sync has died
             // silently on hardware more than once, each time leaving a happy spinner over a dead
@@ -283,7 +282,7 @@ internal class DashboardEntityGate(
             val now = timers.now()
             val blocking = learner.blockingIssueCount()
             val problem = readActivityStateOffMain { learner.bootstrapProblem() }
-            if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || readEpoch != entityBootstrapReadEpoch) return
+            if (!page.held || readEpoch != entityBootstrapReadEpoch) return
             val action = entityBootstrapWatchdog.tick(
                 nowMs = now,
                 blockingIssues = blocking,
@@ -323,7 +322,7 @@ internal class DashboardEntityGate(
                 // Still on screen: the learning notice counts from when it was last seen, not first.
                 BuiltinDashboard.restartAnnouncements.learningNoticeShown(now)
                 val milestone = readActivityStateOffMain { learner.bootstrapMilestoneState() }
-                if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || readEpoch != entityBootstrapReadEpoch) return
+                if (!page.held || readEpoch != entityBootstrapReadEpoch) return
                 paintEntityLearning(milestone)
             }
             timers.post(entityBootstrapCheck, ENTITY_BOOTSTRAP_CHECK_MS)
@@ -337,7 +336,7 @@ internal class DashboardEntityGate(
         stopLease()
         val filterEpoch = ++filterPreparationEpoch
         val prepared = prepareEntityFilter(config)
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || readEpoch != entityBootstrapReadEpoch) return
+        if (!page.held || readEpoch != entityBootstrapReadEpoch) return
         if (filterEpoch != filterPreparationEpoch) {
             // A relaunch superseded this preparation. It builds only when it finds something to rebuild: a plain
             // return to the foreground (Panel Assistant's post-update return, HOME, a kiosk return) leaves the hold
@@ -363,7 +362,7 @@ internal class DashboardEntityGate(
      */
     private val entityFilterAnswerCheck = object : Runnable {
         override fun run() {
-            if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
+            if (!page.held) return
             val config = readConfig()
             if (setupQuestionHoldsRenderer(config, config.haEffectiveUrl)) {
                 main.postDelayed(this, ENTITY_FILTER_ANSWER_CHECK_MS)
@@ -375,7 +374,7 @@ internal class DashboardEntityGate(
         }
     }
     private val entityFilterRetry = Runnable {
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || !host.screenAwake || entityFilterNativeHold == null) return@Runnable
+        if (!page.held || !host.screenAwake || entityFilterNativeHold == null) return@Runnable
         entityFilterRetryDueAtMs = 0L
         entityFilterRetryPolicy.recordAttempt()
         retryEntityFilter(readConfig())
@@ -514,7 +513,7 @@ internal class DashboardEntityGate(
         val filterEpoch = ++filterPreparationEpoch
         scope.launch {
             val prepared = prepareEntityFilter(config)
-            if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || filterEpoch != filterPreparationEpoch) return@launch
+            if (!page.held || filterEpoch != filterPreparationEpoch) return@launch
             stopLease()
             configureEntityFilter(config, prepared)
             host.buildAndLoad(config)
@@ -613,7 +612,7 @@ internal class DashboardEntityGate(
             entityBootstrapWatchdog.restart(timers.now())
             scope.launch {
                 val started = withContext(Dispatchers.IO) { learner.retryBootstrap() }
-                if (started && !host.destroyed) showWaitingForEntityBootstrap()
+                if (started && !page.destroyed) showWaitingForEntityBootstrap()
             }
         }
     }
@@ -632,7 +631,6 @@ internal class DashboardEntityGate(
 
     private fun localizedEntityFilterHoldDetail(hold: EntityFilterNativeHold): String = when (hold.error) {
         "invalid_configuration" -> activity.getString(R.string.entity_filter_invalid_config)
-        "document_start_unsupported" -> activity.getString(R.string.entity_filter_webview_too_old)
         "document_start_install" -> activity.getString(R.string.entity_filter_setup_failed)
         else -> hold.detail
     }
@@ -655,7 +653,7 @@ internal class DashboardEntityGate(
                     learner.bootstrapMilestoneState(),
                 )
             }
-            if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || readEpoch != entityBootstrapReadEpoch) return@launch
+            if (!page.held || readEpoch != entityBootstrapReadEpoch) return@launch
             renderWaitingForEntityBootstrap(blockingIssues, read.first, read.second, read.third)
         }
     }
@@ -692,7 +690,7 @@ internal class DashboardEntityGate(
             // The happy wait needs an honesty rung of its own: watched live, a stuck first scan held this screen
             // for many minutes with no acknowledgement, indistinguishable from a hang. Text only.
             main.postDelayed({
-                if (!host.destroyed && learning.hint.isAttachedToWindow) learning.hint.text = activity.getString(R.string.entity_scan_taking_longer, BOOTSTRAP_HOLD_HONESTY_MS / 1_000L)
+                if (!page.destroyed && learning.hint.isAttachedToWindow) learning.hint.text = activity.getString(R.string.entity_scan_slow_detail, BOOTSTRAP_HOLD_HONESTY_MS / 1_000L)
             }, BOOTSTRAP_HOLD_HONESTY_MS)
         }
         armEntityHoldDeadline(kind, serverTarget)
@@ -713,7 +711,7 @@ internal class DashboardEntityGate(
         val surface = statusScreens.statusSurface()
         val (rows, learning) = entityHoldRows(
             activity, surface.notice, kind, blockingIssues, filterHold?.let(::localizedEntityFilterHoldDetail),
-            scope, alive = { !host.destroyed }, actions = entityHoldActions,
+            scope, alive = { !page.destroyed }, actions = entityHoldActions,
             serverManaged = readConfig().dashboardEntityServerManaged,
         )
         surface.setBody(activity.getString(kind.pill), *rows.toTypedArray())
@@ -736,7 +734,7 @@ internal class DashboardEntityGate(
     }
 
     private val entityHoldDeadline = Runnable {
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || holdShown == null) return@Runnable
+        if (!page.held || holdShown == null) return@Runnable
         scope.launch { releaseEntityHold() }
     }
 
@@ -749,7 +747,7 @@ internal class DashboardEntityGate(
         val kind = holdShown ?: return
         val armed = RendererEntityHold.snapshot()
         val config = readActivityStateOffMain { readConfig() }
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner) || holdShown != kind) return
+        if (!page.held || holdShown != kind) return
         if (kind == EntityHoldKind.SERVER_SET && waitingForFirstServerSet(config)) {
             val target = firstSetTarget(config)
             val hold = RendererEntityHold.snapshot()
@@ -775,7 +773,7 @@ internal class DashboardEntityGate(
         stopLease()
         val filterEpoch = ++filterPreparationEpoch
         val prepared = prepareEntityFilter(config)
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
+        if (!page.held) return
         if (filterEpoch != filterPreparationEpoch) {
             // Superseded by a relaunch, which builds only when it finds something to rebuild: try again.
             if (!rendererAdmitted) timers.post(entityHoldDeadline, ENTITY_BOOTSTRAP_CHECK_MS)
@@ -787,14 +785,14 @@ internal class DashboardEntityGate(
 
     /** While a hold stands released, learning keeps retrying it, and its clearing rebuilds the dashboard filtered. */
     private val releasedEntityHoldCheck = Runnable {
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return@Runnable
+        if (!page.held) return@Runnable
         scope.launch { pollReleasedEntityHold() }
     }
 
     internal suspend fun pollReleasedEntityHold() {
         val released = RendererEntityHold.released ?: return
         val config = readActivityStateOffMain { readConfig() }
-        if (host.destroyed || !BuiltinDashboard.ownsActivity(host.activityOwner)) return
+        if (!page.held) return
         // A filter hold failed on one allow-list, so only another list, or none, can clear it; a learning hold
         // clears when learning has a list it can vouch for.
         val cleared = if (released.serverTarget != null) {
@@ -850,6 +848,8 @@ internal class DashboardEntityGate(
      */
     fun onRendererAdmitted() {
         timers.cancel(entityBootstrapCheck)
+        main.removeCallbacks(entityFilterAnswerCheck) // still due after an answer that has opened the dashboard
+        SetupWizardResume.clear() // what that check did as well: no question is left to come back for
         timers.cancel(entityHoldDeadline)
         entityBootstrapBlockedCount = -1
         rendererAdmitted = true

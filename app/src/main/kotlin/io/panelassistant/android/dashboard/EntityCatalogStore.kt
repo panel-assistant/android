@@ -2,10 +2,10 @@ package io.panelassistant.android.dashboard
 
 import android.content.Context
 import android.database.Cursor
+import android.database.DatabaseErrorHandler
 import android.database.SQLException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import android.util.Log
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.DashboardIgnoredIssue
@@ -25,8 +25,17 @@ class EntityCatalogStore internal constructor(
     context: Context,
     databaseUsageNowMs: () -> Long,
     measureUsage: (EntityCatalogStore) -> DatabaseUsage,
-) : SQLiteOpenHelper(context, DATABASE_NAME, null, VERSION) {
-    constructor(context: Context) : this(context, Cached.MONOTONIC_MS, { it.measureDatabaseUsage() })
+    private val savesSettings: Boolean = false,
+) : SQLiteOpenHelper(
+    context,
+    DATABASE_NAME,
+    null,
+    VERSION,
+    // Without a handler, Android deletes the database when a query meets damage.
+    DatabaseErrorHandler { EntityCatalogStorePreOpen.keepDamageForNextStart(context.applicationContext ?: context) },
+) {
+    constructor(context: Context, savesSettings: Boolean = false) :
+        this(context, Cached.MONOTONIC_MS, { it.measureDatabaseUsage() }, savesSettings)
 
     /** Held for the config vault: a freshly created database may need configuration restored into it. */
     internal val appContext: Context = context.applicationContext ?: context
@@ -165,6 +174,9 @@ class EntityCatalogStore internal constructor(
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
+        // Newer Android versions sync a WAL commit later by default, so a power cut could lose a saved setting.
+        // The mode belongs to the connection; every write of this pool uses the one configured here.
+        if (savesSettings) db.execSQL("PRAGMA synchronous=FULL")
     }
 
     override fun onCreate(db: SQLiteDatabase) = observedSchemaWrite("database-create") {
@@ -179,30 +191,8 @@ class EntityCatalogStore internal constructor(
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
         observedSchemaWrite("database-upgrade") {
         for (step in EntityCatalogSchema.plan(oldVersion, newVersion)) {
-            for (sql in step.sql) execMigration(db, sql)
+            step.sql.forEach(db::execSQL)
             step.transform?.invoke(db)
-        }
-    }
-
-    /**
-     * Runs one migration statement, tolerating "already exists" / "duplicate column" so a re-upgrade
-     * over a physically-newer database — e.g. after a downgrade left user_version stamped below objects
-     * that are already physically present — cannot throw and take config down. Any other error still
-     * propagates. Inert on a normal first-time upgrade, where no object yet exists.
-     */
-    private fun execMigration(db: SQLiteDatabase, sql: String) {
-        try {
-            db.execSQL(sql)
-        } catch (e: SQLException) {
-            val message = e.message?.lowercase()
-            val normalized = sql.trimStart().uppercase()
-            val duplicateTolerated = normalized.startsWith("CREATE TABLE") ||
-                normalized.startsWith("CREATE INDEX") || normalized.startsWith("ALTER TABLE")
-            if (!duplicateTolerated || message == null ||
-                !(message.contains("already exists") || message.contains("duplicate column"))) {
-                throw e
-            }
-            Log.w("EntityCatalogStore", "migration skipped, object already exists: ${sql.trim().take(80)}")
         }
     }
 
@@ -588,19 +578,6 @@ class EntityCatalogStore internal constructor(
         "SELECT fingerprint FROM dashboard_ignored_issue WHERE instance=? AND path=? ORDER BY fingerprint",
         arrayOf(instance, path),
     ).use { cursor -> buildSet { while (cursor.moveToNext()) add(cursor.getString(0)) } }
-
-    /** All explicit decisions, including dashboards not currently selected, within the archive budget. */
-    internal fun exportIgnoredDashboardIssues(): List<DashboardIgnoredIssue> = readableDatabase.rawQuery(
-        "SELECT instance,path,fingerprint,ignored_at FROM dashboard_ignored_issue " +
-            "ORDER BY instance,path,fingerprint LIMIT ${DashboardIssueBackup.MAX_ROWS + 1}",
-        emptyArray(),
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) add(
-                DashboardIgnoredIssue(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)),
-            )
-        }.also(DashboardIssueBackup::validate)
-    }
 
     /** Recreate only the FK parent on a cleared catalog; normal scanning still owns all derived data. */
     internal fun restoreIgnoredDashboardIssues(rows: List<DashboardIgnoredIssue>): Int {
@@ -1409,4 +1386,17 @@ internal fun planRouteKeyCollapse(
         present -= instance to path
     }
     return plan
+}
+
+/** All explicit decisions, including dashboards not currently selected, within the archive budget. */
+internal fun readIgnoredDashboardIssues(db: SQLiteDatabase): List<DashboardIgnoredIssue> = db.rawQuery(
+    "SELECT instance,path,fingerprint,ignored_at FROM dashboard_ignored_issue " +
+        "ORDER BY instance,path,fingerprint LIMIT ${DashboardIssueBackup.MAX_ROWS + 1}",
+    emptyArray(),
+).use { cursor ->
+    buildList {
+        while (cursor.moveToNext()) add(
+            DashboardIgnoredIssue(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getLong(3)),
+        )
+    }.also(DashboardIssueBackup::validate)
 }

@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -74,6 +75,10 @@ class MainActivity : AppCompatActivity() {
     // The journey most recently applied, kept so a rebuild can restore the presentation immediately
     // rather than waiting for a future poll to report a value that has not changed.
     private var lastJourney: org.json.JSONObject? = null
+    // Tracks an active visit to Android's network settings opened from this standing screen so a
+    // locked kiosk leaves the settings page up until this activity resumes, finishes, or gets a network.
+    private val networkSettingsKioskOwner = Any()
+    private var networkSettingsOpen = false
     private val setupPollExecutor by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     private val setupPoll = object : Runnable {
         override fun run() {
@@ -91,7 +96,18 @@ class MainActivity : AppCompatActivity() {
                 val live = url
                 handler.post {
                     if (generation != introGeneration || presentedIntro == null) return@post
-                    if (live != encodedUrl) rebuildIntro()
+                    if (live != encodedUrl) {
+                        rebuildIntro()
+                        if (live != null && networkSettingsOpen) {
+                            endNetworkSettingsVisit()
+                            runCatching {
+                                startActivity(
+                                    Intent(this@MainActivity, MainActivity::class.java)
+                                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                                )
+                            }
+                        }
+                    }
                     body?.let { runCatching { applySetupStage(org.json.JSONObject(it)) } }
                     updateBluetoothPermissionsVisibility()
                     handler.postDelayed(this, SETUP_POLL_MS)
@@ -104,6 +120,9 @@ class MainActivity : AppCompatActivity() {
      *  can never drift — the hint text tells the user which button to tap, by name. */
     private fun configButtonLabel(compact: Boolean, complete: Boolean = config.setupEverCompleted): String =
         getString(if (!complete) R.string.set_up else if (compact) R.string.configure else R.string.open_configuration)
+
+    private fun noAddressLine(): String =
+        getString(standingFallbackLine(hasAddress = false), getString(R.string.network_settings))
 
     /** Map the journey to the standing screen's one bold line + one hint. The rule: a passer-by always
      *  learns what stage the panel is at AND whether they need to act — "nothing to do here" matters as
@@ -120,26 +139,35 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val needsUser = journey.optBoolean("needs_user", false)
-        val key = "$complete|$next|$rendererDetail|$needsUser"
+        val hasAddress = encodedUrl != null
+        val key = "$complete|$next|$rendererDetail|$needsUser|$hasAddress"
         lastJourney = journey
         if (key == lastStageKey) return
         lastStageKey = key
         val identity = !complete && next == "identity"
-        val stage = setupStageLine(complete, next, rendererDetail)?.let { line ->
-            getString(line.line) to if (identity) getString(line.hint, configButtonLabel(configButtonCompact, complete = false)) else getString(line.hint)
+        val useHintAsLine = identity || !hasAddress
+        val stage = setupStageLine(complete, next, rendererDetail, hasAddress = hasAddress)?.let { line ->
+            val formattedHint = when {
+                !hasAddress -> getString(line.hint, getString(R.string.network_settings))
+                identity -> getString(line.hint, configButtonLabel(configButtonCompact, complete = false))
+                else -> getString(line.hint)
+            }
+            getString(line.line) to formattedHint
         }
         statusSurface?.notice?.setPill(standingNoticePill(stage != null, identity, needsUser, config.setupEverCompleted)?.let(::getString).orEmpty())
-        // Not set up: the pill says so, and the hint is the one line. A later stage: the stage is the line
-        // and its hint the footer. No stage: the panel's description.
+        // Not set up (or no network address): the pill says so, and the hint is the one line. A later stage:
+        // the stage is the line and its hint the footer. No stage: the panel's description (or network prompt).
         stageView?.text = when {
-            stage == null -> getString(R.string.panel_generic_description)
-            identity -> stage.second
+            stage == null -> if (hasAddress) getString(standingFallbackLine(true)) else noAddressLine()
+            useHintAsLine -> stage.second
             else -> stage.first
         }
         hintView?.text = stage?.second.orEmpty()
-        hintView?.visibility = if (stage == null || identity) View.GONE else View.VISIBLE
-        signInRow?.visibility = if (!complete && next == "ha_credentials") View.VISIBLE else View.GONE
+        hintView?.visibility = if (stage == null || useHintAsLine) View.GONE else View.VISIBLE
+        signInRow?.visibility = if (!complete && next == "ha_credentials" && hasAddress) View.VISIBLE else View.GONE
         configButton?.text = configButtonLabel(configButtonCompact, complete)
+        // The description was there from the start, so it is news only once a stage has been read out.
+        statusSurface?.notice?.let { if (stage != null || it.announced != null) it.announce() }
     }
     // --------------------------------------------------------------------------------------------------
 
@@ -159,10 +187,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (maintenanceFence.stop(this)) return
         supportActionBar?.hide()
-        setContentView(TextView(this).apply {
-            text = getString(applicationInfo.labelRes)
-            gravity = android.view.Gravity.CENTER
-        })
+        // A start that goes on to the dashboard must show nothing of its own on the way.
+        holdFirstFrame { presentedIntro != null }
         restoredIntroState = savedInstanceState?.takeIf { it.getBoolean(STATE_INTRO_PRESENTED, false) }?.let {
             SavedLaunchIntroState(
                 explicitAdminEntry = it.getBoolean(STATE_INTRO_EXPLICIT, false),
@@ -213,9 +239,8 @@ class MainActivity : AppCompatActivity() {
         }
         val target = dashboardIntent()
         val explicitAdminEntry = intent?.getBooleanExtra(EXTRA_EXPLICIT_ADMIN_ENTRY, false) == true
-        // ACTION_MAIN/CATEGORY_LAUNCHER cannot distinguish a genuine icon tap from Android restoring the
-        // launcher task after update/boot. The Admin Launcher tile is the deliberately explicit route;
-        // treating every launcher intent as explicit would reopen #31 for routine task restoration.
+        // The Admin Launcher tile is the deliberately explicit route. ACTION_MAIN/CATEGORY_LAUNCHER cannot
+        // distinguish a genuine icon tap from Android restoring the launcher task, so it is not (#31).
         // Do not flash the QR screen while waiting for cold service health. A known crash latch is
         // actionable here; otherwise DashboardActivity owns native network/auth recovery and a foreign
         // renderer owns its own startup surface.
@@ -227,9 +252,12 @@ class MainActivity : AppCompatActivity() {
             dashboardRecoveryBlocked = dashboardRecoveryState() != PanelStatus.DashboardRecoveryState.NONE,
             currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
             lastShownVersionCode = config.lastLaunchScreenVersionCode,
-            explicitAdminEntry = explicitAdminEntry,
+            entry = launchEntry(intent?.categories, explicitAdminEntry),
         )
         if (decision.destination == LaunchDestination.DASHBOARD && target != null) {
+            // Panel Assistant confirms an update with `am start -W`, which on Android 8.1 waits for this page to
+            // draw. It closes without drawing, so say it is done, before the dashboard takes over the wait.
+            reportFullyDrawn()
             val launched = runCatching { startActivity(target) }.isSuccess
             if (launched) {
                 startupChosen = true
@@ -258,7 +286,7 @@ class MainActivity : AppCompatActivity() {
         // Install the recovery/config surface before acknowledging it. A failed durable commit simply
         // shows the intro again next time, which is safer than hiding the only visible recovery route.
         val intro = buildUi()
-        setContentView(intro)
+        setSwipeContentView(intro)
         presentedIntro = intro
         updateKioskAdminVisibility()
         introExplicitAdminEntry = plan.explicitAdminEntry
@@ -419,6 +447,11 @@ class MainActivity : AppCompatActivity() {
         autoReturnNextAttemptMs = 0L
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) cancelAutoReturn() // a keyboard is a person too
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
         if (ev?.action == MotionEvent.ACTION_DOWN) cancelAutoReturn() // user is here on purpose
         return super.dispatchTouchEvent(ev)
@@ -445,6 +478,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        endNetworkSettingsVisit()
         KioskAdminUi.setVisible(this, false)
         cancelAutoReturn()
         handler.removeCallbacks(setupPoll)
@@ -466,6 +500,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         if (maintenanceFence.stop(this)) return
+        endNetworkSettingsVisit()
         // Returning from the dashboard or the config page can arrive after the panel's theme changed,
         // and recomputing the palette only helps views built AFTER that point — the installed screen
         // kept the colours it was born with. Rebuild only when the theme actually moved, so an
@@ -480,9 +515,11 @@ class MainActivity : AppCompatActivity() {
 
     /** Rebuild the standing screen in place: after a theme change, or when the QR's address or path moved. */
     private fun rebuildIntro() {
+        val said = statusSurface?.notice?.announced
         statusSurface = null
         val refreshed = buildUi()
-        setContentView(refreshed)
+        statusSurface?.notice?.announced = said
+        setSwipeContentView(refreshed)
         presentedIntro = refreshed
         // The rebuilt views are blank until the next poll, and the poll returns early while the
         // journey key is unchanged — so at `ha_credentials` the stage stayed hidden, the generic
@@ -497,6 +534,14 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
+    }
+
     private fun updateKioskAdminVisibility() {
         KioskAdminUi.setVisible(this, presentedIntro != null)
     }
@@ -506,24 +551,43 @@ class MainActivity : AppCompatActivity() {
             if (PanelBluetoothProxy.needsPermissionSettings(this, config)) View.VISIBLE else View.GONE
     }
 
+    private fun endNetworkSettingsVisit() {
+        networkSettingsOpen = false
+        KioskAdminUi.setVisible(networkSettingsKioskOwner, false)
+    }
+
+    private fun openNetworkSettings() {
+        cancelAutoReturn()
+        networkSettingsOpen = true
+        KioskAdminUi.setVisible(networkSettingsKioskOwner, true)
+        runCatching { setupPollExecutor.execute { NetworkSettingsRoute.turnWifiOn(this) } }
+        val opened = NetworkSettingsRoute.open { action -> startActivity(Intent(action)) }
+        if (opened == null) endNetworkSettingsVisit()
+        android.util.Log.i("MainActivity", "network settings from standing screen: ${opened ?: "no settings page would start"}")
+    }
+
     private fun buildUi(): View {
         val surface = statusSurface()
         val notice = surface.notice
         // The QR leads; no address is printed, setup is continued from Panel Assistant.
         val u = url
         encodedUrl = u
+        val hasAddress = u != null
         val qr = u?.let { notice.qr(it, getString(R.string.config_qr_description, it), getString(R.string.notice_qr_set_up)) }
         // The line: the live setup stage, the answer to someone walking up to the panel mid-commissioning —
         // what is it doing, and do I need to act? Filled by the loopback journey poll; until it reports, the
-        // panel's description.
-        val line = notice.line(getString(R.string.panel_generic_description))
+        // panel's description (or a prompt to connect to Wi-Fi when there is no address and no QR).
+        val line = notice.line(if (hasAddress) getString(standingFallbackLine(true)) else noAddressLine())
         stageView = line
         val hint = notice.footer("").apply { visibility = View.GONE }
         hintView = hint
+        val networkBtn = if (!hasAddress) {
+            notice.action(getString(R.string.network_settings), primary = true) { openNetworkSettings() }
+        } else null
         // The label follows the journey for the same reason the URL does — on an unfinished panel this opens
         // guided setup, so calling it "configuration" both undersells it and contradicts the hint, which
         // tells the user which button to tap. Updated live by applySetupStage.
-        val cfgBtn = notice.action(configButtonLabel(compact = true), primary = true) { openConfig() }
+        val cfgBtn = notice.action(configButtonLabel(compact = true), primary = hasAddress) { openConfig() }
         configButton = cfgBtn
         configButtonCompact = true
         val recovery = dashboardRecoveryState()
@@ -552,7 +616,7 @@ class MainActivity : AppCompatActivity() {
                 ?.let(::getString).orEmpty(),
             qr,
             line,
-            notice.actions(*listOfNotNull(cfgBtn, haBtn).toTypedArray()),
+            notice.actions(*listOfNotNull(networkBtn, cfgBtn, haBtn).toTypedArray()),
             bluetoothPermissions,
             signIn,
             hint,

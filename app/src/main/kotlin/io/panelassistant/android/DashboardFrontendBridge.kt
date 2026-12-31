@@ -3,6 +3,9 @@ package io.panelassistant.android
 import android.os.Handler
 import android.util.Log
 import androidx.webkit.WebViewFeature
+import io.panelassistant.android.assist.PanelBroadcast
+import io.panelassistant.android.assist.SoundLink
+import io.panelassistant.android.assist.VoiceAttention
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -43,6 +46,7 @@ private data class V2BridgeDocument(
     var committed: Boolean = false,
     var loaded: Boolean = false,
     var recoveryShown: Boolean = false,
+    var assistAdvertised: Boolean = false,
 )
 
 private class ObserverBridgeDocument(
@@ -75,7 +79,7 @@ internal open class ObserverWebView {
 /**
  * The dashboard's half of the Home Assistant frontend bridge: the `externalAppV2` and `haPaneldV2`
  * listeners, the per-document external-bus session, the bounded external-auth queue and the V2
- * handshake gate. [DashboardActivity] owns the renderer and decides what a connection event means;
+ * handshake gate. [DashboardLoader] decides what a connection event means;
  * this owns the wire. Every callback posts on the activity's own [main] Handler, so the activity's
  * `removeCallbacksAndMessages(null)` at destroy still clears all of them.
  */
@@ -106,13 +110,24 @@ internal class DashboardFrontendBridge(
         fun onThemeUpdate(generation: Long, session: ExternalBusController.Session)
         fun onAuthRejected(generation: Long)
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
+        /** Someone is watching a camera or on a call, so the screen stays on. */
+        fun onCameraWatched(watched: Boolean) {}
+        /** Somebody is talking hands-free, so nobody needs to touch the page for it to stay. */
+        fun onConversing() {}
+        /** The screen is lit, as the renderer last saw it. */
+        fun screenAwake(): Boolean = true
         fun openConfigScreen()
+        /** Whether this panel has voice settings to open. */
+        fun hasVoiceSettings(): Boolean = false
+        fun openVoiceSettings() {}
         /** Whether the page being answered was built to hand its Assist button to the panel. */
         fun nativeAssist(): Boolean = false
         /** The dashboard's Assist button was pressed on a page that hands it to the panel. */
         fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) {}
-        /** The frontend answered, or timed out, a bus navigate to [path]. */
-        fun onNavigateCompleted(path: String, success: Boolean) {}
+        /** The panel's own microphone for a broadcast spoken here; null while the service offers none. */
+        fun broadcast(): PanelBroadcast? = null
+        /** The panel's conversations with a camera; null while the service offers none. */
+        fun soundLink(): SoundLink? = null
         /** The bridge itself chose a navigation to [path] (a notification card's link). */
         fun onNavigateChosen(path: String) {}
     }
@@ -127,6 +142,7 @@ internal class DashboardFrontendBridge(
     private var v2BridgeDocument: V2BridgeDocument? = null
         set(document) {
             notificationSetting?.close()
+            setWatched(WatchedCamera.DIALOG, false)
             field = document
             // Observe the document even while HA is disconnected: held cards survive a new snapshot.
             notificationSetting = document?.config?.observeNotificationsOff {
@@ -171,7 +187,7 @@ internal class DashboardFrontendBridge(
     ): ExternalBusController.Session {
         // A late navigation callback cannot certify that document's earlier config load.
         retireObserver()
-        retireNotifications()
+        retirePage()
         clearBusTimeouts()
         authQueue.clear()
         val session = externalBus.beginDocument(generation, config.dashboardNativeKiosk)
@@ -208,7 +224,7 @@ internal class DashboardFrontendBridge(
     fun openDocumentForCreate(config: Config, generation: Long) {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         val session = externalBus.beginDocument(generation, config.dashboardNativeKiosk)
         this.session = session
         v2Handshake.begin(session)
@@ -233,7 +249,7 @@ internal class DashboardFrontendBridge(
     fun abandonCreate() {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -251,7 +267,7 @@ internal class DashboardFrontendBridge(
     /** Local recovery documents never need credentials or the external bus. */
     fun suspend(view: DashboardSurface) {
         retireObserver()
-        retireNotifications()
+        retirePage()
         clearBusTimeouts()
         authQueue.clear()
         externalBus.invalidate()
@@ -263,7 +279,7 @@ internal class DashboardFrontendBridge(
     fun teardown() {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -277,7 +293,7 @@ internal class DashboardFrontendBridge(
     fun invalidateForCrash() {
         retireObserver()
         retireLegacyLearning()
-        retireNotifications()
+        retirePage()
         externalBus.invalidate()
         session = null
         v2BridgeDocument = null
@@ -313,6 +329,11 @@ internal class DashboardFrontendBridge(
     fun navigate(path: String, replace: Boolean = true) {
         val session = session ?: return
         dispatch(externalBus.navigate(session, path, replace))
+    }
+
+    /** Have a page that believes it is connected open a fresh connection to Home Assistant, without a reload. */
+    fun reconnect() {
+        session?.let { session -> dispatch(externalBus.restart(session)) }
     }
 
     fun updateKioskPreference(kiosk: Boolean) {
@@ -362,8 +383,8 @@ internal class DashboardFrontendBridge(
         }
         try {
             view.addMessageListener(HaPaneldV2Protocol.OBJECT_NAME, allowedOrigins) {
-                    callbackView, message, sourceOrigin, isMainFrame, _ ->
-                onPanelMessage(callbackView, message, sourceOrigin.toString(), isMainFrame)
+                    callbackView, message, sourceOrigin, isMainFrame, reply ->
+                onPanelMessage(callbackView, message, sourceOrigin.toString(), isMainFrame) { reply.postMessage(it) }
             }
             v2ListenerView = view
         } catch (error: Throwable) {
@@ -537,12 +558,95 @@ internal class DashboardFrontendBridge(
         }
     }
 
-    internal fun onPanelMessage(callbackView: DashboardSurface, raw: String?, sourceOrigin: String?, isMainFrame: Boolean) {
+    internal fun onPanelMessage(
+        callbackView: DashboardSurface,
+        raw: String?,
+        sourceOrigin: String?,
+        isMainFrame: Boolean,
+        reply: (String) -> Unit = {},
+    ) {
         val document = v2BridgeDocument ?: return
         if (!v2CallbackCurrent(callbackView, document, sourceOrigin, isMainFrame)) return
-        handleHaPaneldV2(
-            HaPaneldV2Protocol.parse(raw), document.config, document.generation, document.session, document.filterLease,
-        )
+        val incoming = HaPaneldV2Protocol.parse(raw)
+        // Posted, so what the page hears keeps the order it was said in from any thread, and only while it is still this page.
+        val page = { text: String ->
+            main.post { if (v2CallbackCurrent(callbackView, document, sourceOrigin, isMainFrame)) runCatching { reply(text) } }
+            Unit
+        }
+        val link = host.soundLink()
+        when (incoming) {
+            is HaPaneldV2Protocol.Incoming.Broadcast -> return handleBroadcast(incoming, page)
+            HaPaneldV2Protocol.Incoming.TalkQuery -> return page(SoundLink.state(link?.offered() == true))
+            is HaPaneldV2Protocol.Incoming.TalkStart -> converse(
+                connected = { page(SoundLink.CONNECTED) }, ended = { page(SoundLink.ended(it)) },
+            ) { start(incoming.camera, hear = true, it) }
+            HaPaneldV2Protocol.Incoming.TalkStop -> link?.close(SoundLink.End.HUNG_UP)
+            HaPaneldV2Protocol.Incoming.CallStart -> converse(
+                connected = { page(SoundLink.CALL_CONNECTED) }, ended = { page(SoundLink.callEnded(it)) },
+            ) { if (dial(it)) page(SoundLink.CALL_READY) }
+            is HaPaneldV2Protocol.Incoming.CallTalk -> link?.reach(incoming.camera)
+            HaPaneldV2Protocol.Incoming.CallRing -> {
+                PanelNotificationRuntime.watched() // the screen stays lit while it rings
+                PanelNotificationRuntime.ring()
+                VoiceAttention.ring(main)
+            }
+            HaPaneldV2Protocol.Incoming.CallRingEnd -> VoiceAttention.stopRinging()
+            HaPaneldV2Protocol.Incoming.CallAnswer -> converse(
+                connected = { page(SoundLink.CONNECTED) }, ended = { page(SoundLink.ended(it)) },
+            ) { answer(it) }
+            else -> Unit
+        }
+        handleHaPaneldV2(incoming, document.config, document.generation, document.session, document.filterLease)
+    }
+
+    private fun handleBroadcast(incoming: HaPaneldV2Protocol.Incoming.Broadcast, page: (String) -> Unit) {
+        val broadcast = host.broadcast()
+        when (incoming) {
+            HaPaneldV2Protocol.Incoming.Broadcast.QUERY -> page(PanelBroadcast.state(broadcast?.room(), calls = host.soundLink()?.offered() == true))
+            HaPaneldV2Protocol.Incoming.Broadcast.TALK -> broadcast?.talk(page) ?: page(PanelBroadcast.refused(PanelBroadcast.UNAVAILABLE))
+            HaPaneldV2Protocol.Incoming.Broadcast.STOP -> broadcast?.close(PanelBroadcast.Cause.LET_GO)
+        }
+    }
+
+    /** What the page asked for and has not ended, for which the screen stays lit; one more while a new one replaces the last. */
+    private val conversations = mutableSetOf<SoundLink.Listener>()
+
+    private fun <T> converse(connected: (String) -> Unit, ended: (SoundLink.End) -> Unit, begin: SoundLink.(SoundLink.Listener) -> T): T? {
+        val link = host.soundLink() ?: return null.also { ended(SoundLink.End.UNAVAILABLE) }
+        val asked = object : SoundLink.Listener {
+            override fun connected(id: String) { main.post { connected(id) } }
+            override fun ended(id: String, end: SoundLink.End) {
+                main.post {
+                    conversations -= this
+                    setWatched(WatchedCamera.CONVERSATION, conversations.isNotEmpty())
+                    ended(end)
+                }
+            }
+        }
+        conversations += asked
+        setWatched(WatchedCamera.CONVERSATION, true)
+        return link.begin(asked)
+    }
+
+    /** The camera dialog's, which Home Assistant can name, to stop it, only once it has connected. */
+    private var dialogConversation: String? = null
+
+    /** The camera dialog plays the camera's sound itself, so its conversation only sends. */
+    private fun startStream(request: ExternalBusProtocol.Incoming.StreamStart, generation: Long, session: ExternalBusController.Session) {
+        fun answer(script: String) {
+            if (current(generation, session)) host.currentWeb()?.evaluate(script, null)
+        }
+        if (request.streamType != "microphone") return answer(ExternalBusProtocol.streamRefused(request.id, "unsupported_stream_type"))
+        val camera = request.camera ?: return answer(ExternalBusProtocol.streamRefused(request.id, SoundLink.End.UNAVAILABLE.code))
+        var stream: String? = null
+        dialogConversation = converse(connected = {
+            stream = it
+            answer(ExternalBusProtocol.streamStarted(request.id, it))
+        }, ended = { end ->
+            val started = stream
+            if (started == null) answer(ExternalBusProtocol.streamRefused(request.id, end.code))
+            else if (end != SoundLink.End.HUNG_UP) dispatch(externalBus.streamStopped(session, started, end.code))
+        }) { start(camera, hear = false, it) }
     }
 
     private fun markV2Observed(session: ExternalBusController.Session) {
@@ -634,6 +738,7 @@ internal class DashboardFrontendBridge(
                     notificationAttachment = PanelNotificationRuntime.attach(credential) { notification, admit ->
                         deliverNotification(notification, config, generation, session, admit)
                     }
+                    tellScreen()
                 }
             }
             is HaPaneldV2Protocol.Incoming.NotificationActions -> {
@@ -648,8 +753,14 @@ internal class DashboardFrontendBridge(
                     navigate(it, replace = false)
                 }
             }
+            is HaPaneldV2Protocol.Incoming.NotificationLive ->
+                if (notificationAttachment != null) setWatched(WatchedCamera.CARD, incoming.live)
+            is HaPaneldV2Protocol.Incoming.VideoStreams ->
+                io.panelassistant.android.dashboard.VideoCost.report(incoming.streams)
             is HaPaneldV2Protocol.Incoming.NotificationUnseen ->
                 Log.w(TAG, "notification not shown: it left before it reached the screen (timeout behind a more prominent card, or too many held)")
+            is HaPaneldV2Protocol.Incoming.CardCosts ->
+                io.panelassistant.android.dashboard.CardCosts.answered(incoming.answer)
             is HaPaneldV2Protocol.Incoming.Launch -> {
                 val document = v2BridgeDocument ?: return
                 if (!document.committed || document.loaded || incoming.epoch != session.documentEpoch) return
@@ -687,6 +798,10 @@ internal class DashboardFrontendBridge(
             is HaPaneldV2Protocol.Incoming.Malformed ->
                 Log.w(TAG, "ignored malformed haPaneldV2 envelope (${incoming.reason})")
             is HaPaneldV2Protocol.Incoming.Unknown -> Unit
+            is HaPaneldV2Protocol.Incoming.Broadcast, HaPaneldV2Protocol.Incoming.TalkQuery,
+            is HaPaneldV2Protocol.Incoming.TalkStart, HaPaneldV2Protocol.Incoming.TalkStop,
+            HaPaneldV2Protocol.Incoming.CallStart, is HaPaneldV2Protocol.Incoming.CallTalk,
+            HaPaneldV2Protocol.Incoming.CallRing, HaPaneldV2Protocol.Incoming.CallRingEnd, HaPaneldV2Protocol.Incoming.CallAnswer -> Unit // answered in [onPanelMessage], which holds the reply
         }
     }
 
@@ -695,7 +810,56 @@ internal class DashboardFrontendBridge(
         host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.clear()", null)
     }
 
+    /** A page loaded in the dark runs visible until it settles, so a card's camera waits to be told the screen is lit. */
+    fun tellScreen() {
+        if (notificationAttachment == null) return
+        host.currentWeb()?.evaluate("window.__panelNotifications && window.__panelNotifications.screen(${host.screenAwake()})", null)
+    }
+
+    /** A camera on a card, in a dialog, in a conversation or in use by the page itself. */
+    private enum class WatchedCamera(val limitMs: Long?) {
+        CARD(CAMERA_WATCH_LIMIT_MS), DIALOG(CAMERA_WATCH_LIMIT_MS), CONVERSATION(SoundLink.CALL_LIMIT_MS + CAMERA_WATCH_LIMIT_MS),
+        PAGE(null)
+    }
+    private val watched = mutableSetOf<WatchedCamera>()
+    private val endWatched = WatchedCamera.entries.associateWith { Runnable { setWatched(it, false) } }
+    /** Renewed rather than held, so nothing has to be undone when the camera goes: the last delay just runs out. */
+    private val renewScreenDelay = object : Runnable {
+        override fun run() {
+            PanelNotificationRuntime.watched()
+            if (WatchedCamera.CONVERSATION in watched) host.onConversing()
+            main.postDelayed(this, SCREEN_DELAY_RENEWAL_MS)
+        }
+    }
+
+    /** Android reports when the page stops capturing, so a call needs no card timeout. */
+    fun watchPageCamera(on: Boolean) = setWatched(WatchedCamera.PAGE, on)
+
+    /** The card ends its own live time and a dialog may stay open for good, so each is held for the limit at most. */
+    private fun setWatched(camera: WatchedCamera, on: Boolean) {
+        camera.limitMs?.let { limit ->
+            val end = endWatched.getValue(camera)
+            main.removeCallbacks(end)
+            if (on) main.postDelayed(end, limit)
+        }
+        val before = watched.isNotEmpty()
+        if (on) watched += camera else watched -= camera
+        val now = watched.isNotEmpty()
+        if (now == before) return
+        if (now) renewScreenDelay.run() else main.removeCallbacks(renewScreenDelay)
+        host.onCameraWatched(now)
+    }
+
+    /** The document is going: nothing it asked the panel for outlives it. */
+    private fun retirePage() {
+        VoiceAttention.stopRinging()
+        retireNotifications()
+        host.broadcast()?.close(PanelBroadcast.Cause.OVER)
+        host.soundLink()?.left()
+    }
+
     private fun retireNotifications() {
+        setWatched(WatchedCamera.CARD, false)
         host.onNotificationActions(null)
         notificationAdmission.revokeAll()
         PanelNotificationRuntime.detach(notificationAttachment)
@@ -711,7 +875,7 @@ internal class DashboardFrontendBridge(
     ): String? = suspendCancellableCoroutine { continuation ->
         main.post {
             if (!continuation.isActive) return@post
-            fun available() = current(generation, session) && config.notificationsEnabled && host.frontendConnected()
+            fun available() = current(generation, session) && (config.notificationsEnabled || notification.call != null) && host.frontendConnected()
             if (!admit()) { continuation.resume("expired"); return@post }
             val view = host.currentWeb()
             if (view == null || !available()) { continuation.resume("hardware_unavailable"); return@post }
@@ -773,12 +937,12 @@ internal class DashboardFrontendBridge(
         val kind = when (completion.kind) {
             is ExternalBusController.CommandKind.Navigate -> "navigate"
             is ExternalBusController.CommandKind.KioskMode -> "kiosk_mode/set"
+            ExternalBusController.CommandKind.Restart -> "restart"
+            is ExternalBusController.CommandKind.StreamStopped -> "webrtc/stream/stopped"
             null -> "unknown"
         }
         val error = completion.error?.let { " error=${it.code.orEmpty()}:${it.message.orEmpty()}" }.orEmpty()
         Log.d(TAG, "bus result command=$kind success=${completion.success}$error")
-        (completion.kind as? ExternalBusController.CommandKind.Navigate)
-            ?.let { host.onNavigateCompleted(it.path, completion.success) }
         dispatch(completion.followUp)
         if (completion.retryKiosk) {
             main.postDelayed(
@@ -795,17 +959,24 @@ internal class DashboardFrontendBridge(
     ) {
         if (!current(generation, session)) return
         when (incoming) {
-            is ExternalBusProtocol.Incoming.ConfigGet ->
-                host.currentWeb()?.evaluate(
+            is ExternalBusProtocol.Incoming.ConfigGet -> {
+                val view = host.currentWeb() ?: return
+                val hasAssist = host.nativeAssist()
+                v2BridgeDocument?.assistAdvertised = hasAssist
+                view.evaluate(
                     ExternalBusProtocol.configResult(
                         incoming.id,
                         appVersion(),
-                        hasAssist = host.nativeAssist(),
+                        hasAssist = hasAssist,
                         hasSplashscreen = host.hasSplashscreen,
+                        hasAssistSettings = host.hasVoiceSettings(),
+                        hasCameraMicrophone = host.soundLink()?.offered() == true,
                     ),
                     null,
                 )
+            }
             ExternalBusProtocol.Incoming.ConfigScreenShow -> runCatching { host.openConfigScreen() }
+            ExternalBusProtocol.Incoming.AssistSettings -> runCatching { host.openVoiceSettings() }
             is ExternalBusProtocol.Incoming.ConnectionStatus ->
                 host.onConnectionStatus(incoming.event, generation, session)
             ExternalBusProtocol.Incoming.FrontendLoaded -> {
@@ -813,8 +984,17 @@ internal class DashboardFrontendBridge(
                 host.onFrontendLoaded(generation, session)
             }
             ExternalBusProtocol.Incoming.ThemeUpdate -> host.onThemeUpdate(generation, session)
+            is ExternalBusProtocol.Incoming.MoreInfo -> {
+                setWatched(WatchedCamera.DIALOG, incoming.entityId?.startsWith("camera.") == true)
+                // The dialog has closed or moved on, so whatever it had asked for is over.
+                dialogConversation?.let { host.soundLink()?.close(SoundLink.End.HUNG_UP, it) }
+            }
             // Only a page told the panel takes the button may hand it a press.
-            is ExternalBusProtocol.Incoming.AssistShow -> if (host.nativeAssist()) host.showAssist(incoming)
+            is ExternalBusProtocol.Incoming.AssistShow ->
+                if (v2BridgeDocument?.assistAdvertised == true && host.nativeAssist()) host.showAssist(incoming)
+            is ExternalBusProtocol.Incoming.StreamStart -> startStream(incoming, generation, session)
+            is ExternalBusProtocol.Incoming.StreamStop ->
+                incoming.sessionId?.let { host.soundLink()?.close(SoundLink.End.HUNG_UP, it) }
             is ExternalBusProtocol.Incoming.Result ->
                 handleBusCompletion(session, externalBus.onResult(session, incoming))
             is ExternalBusProtocol.Incoming.Malformed ->
@@ -827,5 +1007,7 @@ internal class DashboardFrontendBridge(
         const val TAG = DashboardActivity.TAG
         const val V2_MISSING_RELOAD_LIMIT = 2           // live-compatible HA but no V2 envelope after one retry
         const val EXTERNAL_APP_V2 = "externalAppV2"
+        const val CAMERA_WATCH_LIMIT_MS = 130_000L // past the card's own two minutes (LIVE_MS in notifications.js)
+        const val SCREEN_DELAY_RENEWAL_MS = 2_000L      // under the shortest sleep delay, 5 s (auto_sleep_touch_delay_seconds)
     }
 }

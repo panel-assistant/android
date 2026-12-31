@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Az érzékelő nem tudja megbízhatóan megállapítani, hogy itt áll-e, ezért a jelenlétérzékelés kikapcsolva marad. Tartsa lent a kezét.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Az érzékelő nem tudta megbízhatóan megállapítani, hogy a panel használatához megszokott helyen áll-e, ezért a jelenlétérzékelés kikapcsolva marad. Maradjon ott, ahol van, és tartsa lent a kezét. Ezután a kézmozdulatot fogom ellenőrizni.</string>
     <string name="proximity_wizard_review_wave_only">Jelenlétérzékelés nem érhető el.\nKézmozdulat ellenőrizve.</string>
-    <string name="proximity_wizard_review_neither">Sem a jelenlétérzékelést, sem a kézmozdulatot nem sikerült ellenőrizni. A korábbi beállítások megmaradnak.</string>
     <string name="proximity_wizard_saved_wave_only">A kézmozdulat beállításai mentve.\nA jelenlétérzékelés nem érhető el.</string>
     <string name="proximity_wizard_prepare">Készüljön fel</string>
     <string name="proximity_wizard_prepare_hint">A következő lépés automatikusan indul.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">A közelségérzékelés beállításai mentve</string>
     <string name="proximity_wizard_saving">A kalibrálás mentése…</string>
     <string name="proximity_wizard_saving_hint">Várjon, amíg a panel menti a beállításokat.</string>
-    <string name="proximity_wizard_saved_hint">Ha engedélyezve van a kézmozdulattal történő ébresztés, ezeket a beállításokat használja. Az érintéssel történő ébresztés továbbra is elérhető.</string>
-    <string name="proximity_wizard_cancelled">A beállítás megszakítva</string>
+    <string name="proximity_wizard_saved_hint">Ha engedélyezve van a kézmozdulattal történő ébresztés, ezeket a beállításokat használja.</string>
     <string name="proximity_wizard_unchanged">A korábbi közelségérzékelési beállítások megmaradtak.</string>
     <string name="proximity_wizard_timed_out">Lejárt a beállításra rendelkezésre álló idő</string>
-    <string name="proximity_wizard_failed">Az érzékelőt nem sikerült ellenőrizni</string>
     <string name="proximity_wizard_unavailable">A beállítás már nem aktív</string>
-    <string name="proximity_wizard_unavailable_hint">A korábbi beállítások megmaradtak. A konfigurációs oldalon újra elindíthatja a beállítást.</string>
     <string name="proximity_wizard_binary">Ez az érzékelő csak azt jelzi, hogy van-e valami a közelében. Az érzékelési távolsága nem állítható.</string>
     <string name="proximity_wizard_progress">Sikeres ellenőrzések: %1$d / %2$d</string>
     <string name="proximity_wizard_time">%1$d másodperc van hátra</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Mentés</string>
     <string name="proximity_wizard_cancel">Mégse</string>
     <string name="proximity_wizard_done">Kész</string>
-    <string name="proximity_wizard_action_failed">That step could not be completed. Your previous settings are safe.</string>
     <string name="proximity_wizard_speech_waiting">Közelítse a kezét a panelhez, aztán húzza el. Ellenőrzöm, hogy válaszol-e az érzékelő.</string>
     <string name="proximity_wizard_speech_intro">Megtanulom, hogy hol szokott állni, majd ellenőrzöm, hogy a kezét gyorsan a képernyőhöz közelítve felébreszthető-e a panel. A nagy méretben kijelzett nyers érték alapján megállapíthatja az érzékelő hasznos hatótávolságát. Ha készen áll, koppintson az Indítás gombra.</string>
     <string name="proximity_wizard_speech_intro_binary">Ez az érzékelő csak azt jelzi, hogy van-e valami a közelében, ezért az érzékelési távolsága nem állítható. Ellenőrzöm, hogy melyik jelzés jelent közelséget, és hogy az érzékelő megbízhatóan érzékeli-e a jelenlétet és az ébresztő kézmozdulatokat. Ha készen áll, koppintson az Indítás gombra.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">A jelenlétérzékelés és az ébresztő kézmozdulat ellenőrzése is sikerült. A mérési eredmények használatához válassza a Mentés lehetőséget. A korábbi beállítások megtartásához válassza a Mégse lehetőséget.</string>
     <string name="proximity_wizard_speech_review_presence">A jelenlétérzékelés ellenőrzése sikerült, de külön ébresztő kézmozdulatot nem sikerült ellenőrizni. A jelenlétérzékelés használatához válassza a Mentés lehetőséget. A korábbi beállítások megtartásához válassza a Mégse lehetőséget.</string>
     <string name="proximity_wizard_speech_review_wave">Az ébresztő kézmozdulatot sikerült ellenőrizni, a szokásos helyén való jelenlét érzékelését viszont nem. A kézmozdulattal történő ébresztés használatához válassza a Mentés lehetőséget. A korábbi beállítások megtartásához válassza a Mégse lehetőséget.</string>
-    <string name="proximity_wizard_speech_review_neither">Sem a jelenlétérzékelés, sem az ébresztő kézmozdulat megbízhatóságát nem sikerült ellenőriznem. A korábbi beállítások megmaradnak.</string>
-    <string name="proximity_wizard_speech_saved_both">A közelségérzékelés beállításai mentve. A jelenlétérzékelés és a kézmozdulattal történő ébresztés mostantól használhatja ezeket a mérési eredményeket. Az érintéssel történő ébresztés továbbra is elérhető.</string>
-    <string name="proximity_wizard_speech_saved_presence">A jelenlétérzékelés beállításai mentve. Külön ébresztő kézmozdulat nem állt rendelkezésre. Az érintéssel történő ébresztés továbbra is elérhető.</string>
-    <string name="proximity_wizard_speech_saved_wave">Az ébresztő kézmozdulat beállításai mentve. A szokásos helyén való jelenlét érzékelése nem volt elérhető. Az érintéssel történő ébresztés továbbra is elérhető.</string>
-    <string name="proximity_wizard_speech_cancelled">A beállítás megszakadt. A korábbi közelségérzékelési beállítások megmaradtak.</string>
-    <string name="proximity_wizard_speech_timed_out">Lejárt a beállításra rendelkezésre álló idő, mielőtt sikerült volna ellenőrizni az érzékelőt. A korábbi közelségérzékelési beállítások megmaradtak.</string>
-    <string name="proximity_wizard_speech_failed">Nem tudtam megbízhatóan ellenőrizni az érzékelőt. A korábbi közelségérzékelési beállítások megmaradtak.</string>
+    <string name="proximity_wizard_speech_saved_both">A közelségérzékelés beállításai mentve. A jelenlétérzékelés és a kézmozdulattal történő ébresztés mostantól használhatja ezeket a mérési eredményeket.</string>
+    <string name="proximity_wizard_speech_saved_presence">A jelenlétérzékelés beállításai mentve. Külön ébresztő kézmozdulat nem állt rendelkezésre.</string>
+    <string name="proximity_wizard_speech_saved_wave">Az ébresztő kézmozdulat beállításai mentve. A szokásos helyén való jelenlét érzékelése nem volt elérhető.</string>
     <string name="proximity_wizard_raw_label">Élő nyers érték</string>
     <string name="proximity_wizard_raw_waiting">várakozás a mérési értékre</string>
+    <string name="proximity_wizard_review_nothing_to_save">Az érzékelő nem tudta megállapítani, mikor állt itt vagy intett, így nincs mit menteni. A korábbi beállítások megmaradnak. Újabb próbához koppintson a Mégse gombra, majd indítsa újra a folyamatot a Beállítás menüből.</string>
+    <string name="proximity_wizard_stopped">A beállítás leállt</string>
+    <string name="proximity_wizard_not_finished">Nem sikerült befejezni a beállítást</string>
+    <string name="proximity_wizard_run_again_hint">Az újbóli beállításhoz nyissa meg a Beállítás menüt, keresse meg a Jelenlét és ébresztés részt, majd válassza a Közelségérzékelés beállítása a panelen lehetőséget.</string>
+    <string name="proximity_wizard_last_tap_pending">A panel még az utolsó koppintást dolgozza fel. Várjon egy kicsit, és ha semmi sem változik, koppintson újra.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Nem tudtam megállapítani, mikor állt itt vagy intett, így nincs mit menteni. A korábbi beállítások megmaradnak. Újabb próbához válassza a Mégse lehetőséget, majd indítsa újra a beállítást.</string>
+    <string name="proximity_wizard_speech_stopped">A beállítás leállt. A közelségérzékelés korábbi beállításai változatlanok maradtak.</string>
+    <string name="proximity_wizard_speech_took_too_long">A beállítás öt percnél tovább tartott, ezért leállt. A közelségérzékelés korábbi beállításai változatlanok maradtak. Az újrakezdéshez válassza a Próbálja újra lehetőséget.</string>
+    <string name="proximity_wizard_speech_not_finished">Nem sikerült befejezni a beállítást. A közelségérzékelés korábbi beállításai változatlanok maradtak. Újabb próbához válassza a Próbálja újra lehetőséget.</string>
 </resources>

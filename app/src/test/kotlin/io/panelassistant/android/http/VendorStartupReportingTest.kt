@@ -4,15 +4,16 @@ import io.panelassistant.android.panelassistant.LocalAdbAsset
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.test.mock.MockPackageManager
 import io.panelassistant.android.ServiceTeardownBoundary
 import io.panelassistant.android.ServiceVendorSoftware
 import io.panelassistant.android.control.PrivilegedRouteObservation
 import io.panelassistant.android.control.fakeProfile
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.i18n.AppLocale
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.AtomicFactoryCache
 import io.panelassistant.android.persistence.SqliteStatePreferences
@@ -26,12 +27,12 @@ import io.panelassistant.android.platform.VendorSoftwareMonitor
 import io.panelassistant.android.platform.VendorSoftwareState
 import io.panelassistant.android.platform.VendorTransition
 import io.panelassistant.android.sensors.HaApiSessionProvider
-import io.panelassistant.android.testsupport.TestSources
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.Executors
@@ -39,6 +40,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.json.JSONObject
@@ -222,6 +224,37 @@ class VendorStartupReportingTest {
         }
     }
 
+    /** A Shelly update that keeps its version code leaves the recorded name behind; the reported firmware must not follow it. */
+    @Test fun shellyFirmwareIsTheInstalledVersionNotTheRecordedOne() = runBlocking {
+        val shelly = "cloud.shelly.stargate"
+        val profile = object : DeviceProfile by fakeProfile(id = "shelly-x2i") {
+            override val vendorHomePackages = setOf(shelly)
+        }
+        val record = VendorSoftwareLedger.encode(VendorSoftwareState(
+            VendorIdentity(HALL_FINGERPRINT, VendorApp(shelly, VendorApp.ROLE_VENDOR_HOME, "2.8.4", 10L, null)), 200L, emptyList(),
+        ))
+        val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
+        val installed = unsafe.allocateInstance(InstalledShelly::class.java) as PackageManager
+        PaneldServerHttpFixture(statusProfile = profile).use { fixture ->
+            fixture.configureVendorStatus(profile)
+            VendorReportStore(fixture, record, packages = installed).use {
+                for (status in authenticatedStatuses(fixture)) {
+                    val hardware = status.getJSONObject("panel_assistant_hardware")
+                    assertEquals("2.8.4", hardware.getJSONObject("vendor_software").getString("version_name"))
+                    assertEquals("2.8.5", hardware.getString("firmware"))
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    private class InstalledShelly : MockPackageManager() {
+        override fun getPackageInfo(packageName: String, flags: Int): PackageInfo {
+            if (packageName != "cloud.shelly.stargate") throw PackageManager.NameNotFoundException(packageName)
+            return PackageInfo().also { it.versionName = "2.8.5" }
+        }
+    }
+
     @Test fun absentRecordAndFailedReadsKeepOrdinaryPublicBuildAndProfile() {
         assertOrdinaryStartup(
             record = null, hasBaseline = false, profileId = "shelly-x2",
@@ -339,8 +372,7 @@ class VendorStartupReportingTest {
         const val ANDROID_RELEASE = "11"
         const val HALL_FINGERPRINT = "tuya/tpa10/tpa10:11/RD2A.211001.002/2.6.8-beta.33:userdebug/release-keys"
         const val HALL_DISPLAY = "tpa10-userdebug 11 RD2A.211001.002 2.6.8-beta.33 release-keys"
-        // Source-text reason: diagnostics consumes the shipped catalogue as mounted status does.
-        val catalogue = CatalogueLoader { TestSources.asset(it).readText() }
+        val catalogue = packagedCatalogues()
 
         fun withBuildFields(fingerprint: String, display: String, block: () -> Unit) {
             val unsafe = Unsafe::class.java.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null) as Unsafe
@@ -380,6 +412,7 @@ internal class VendorReportStore(
     fixture: PaneldServerHttpFixture,
     record: String? = null,
     cacheDirectory: () -> File = { fixture.directory },
+    packages: PackageManager? = null,
 ) : AutoCloseable {
     val context = object : ContextWrapper(fixture.context) {
         override fun getApplicationContext(): Context = this
@@ -389,7 +422,7 @@ internal class VendorReportStore(
         override fun getCacheDir(): File = cacheDirectory()
         override fun getNoBackupFilesDir(): File = fixture.directory
         override fun getContentResolver(): ContentResolver = object : ContentResolver(null) {}
-        override fun getPackageManager(): PackageManager = error("Android package roster unavailable")
+        override fun getPackageManager(): PackageManager = packages ?: error("Android package roster unavailable")
     }
 
     private val writer = Executors.newSingleThreadExecutor()

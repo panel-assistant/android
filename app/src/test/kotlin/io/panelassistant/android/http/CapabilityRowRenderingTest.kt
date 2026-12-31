@@ -1,6 +1,7 @@
 package io.panelassistant.android.http
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
@@ -21,5 +22,13 @@ class CapabilityRowRenderingTest {
                 assertFalse("$locale $label left a placeholder: $row", placeholder.containsMatchIn(row))
             }
         }
+    }
+
+    @Test fun `a status mark is named only when the note does not already say the status`() {
+        val strings = testCatalogue.strings("en")
+        val available = capRowsHtml(listOf(DiagReader.systemActionsCapability(rootish = true)), strings)
+        assertTrue(available, available.contains("<span aria-hidden=\"true\""))
+        val absent = capRowsHtml(listOf(DiagReader.systemActionsCapability(rootish = false)), strings)
+        assertTrue(absent, absent.contains("<span role=\"img\" aria-label=\"unavailable\""))
     }
 }

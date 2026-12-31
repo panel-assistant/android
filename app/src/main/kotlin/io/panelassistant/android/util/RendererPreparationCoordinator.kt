@@ -104,6 +104,7 @@ class RendererPreparationCoordinator(
     fun reconcileStartup(
         ensureHome: (dashboardPackage: String, builtinReady: Boolean) -> Unit,
         launchHome: (dashboardPackage: String) -> Unit,
+        shouldLaunch: () -> Boolean = { true },
     ): Result = resultTransaction {
         val result = prepareLocked()
         if (result == Result.PERSIST_FAILED || result == Result.CLOSED) return@resultTransaction result
@@ -113,7 +114,7 @@ class RendererPreparationCoordinator(
         val blankBuiltinWithoutLogin = result == Result.NO_BORROWABLE_LOGIN &&
             isBuiltinRenderer(current.dashboardPackage) && current.haUrl.isBlank()
         val configuredRendererReady = !isBuiltinRenderer(current.dashboardPackage) || current.haUrl.isNotBlank()
-        if (!closing && !blankBuiltinWithoutLogin && (configuredRendererReady || current.launchPending)) {
+        if (!closing && !blankBuiltinWithoutLogin && (configuredRendererReady || current.launchPending) && shouldLaunch()) {
             launchHome(current.dashboardPackage)
             return@resultTransaction completePendingLaunch(result)
         }

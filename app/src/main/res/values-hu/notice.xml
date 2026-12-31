@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Az entitások beolvasása</string>
     <string name="notice_line_reading_entities_total">Az entitások beolvasása · %1$s a körülbelül %2$s entitásból</string>
     <string name="notice_line_building_filter">A szűrt entitáskészlet összeállítása</string>
-    <string name="notice_line_entities_need_decision">entitásról kell dönteni az irányítópult megnyitása előtt</string>
     <string name="notice_line_sign_in_needed">Amíg a panel nincs bejelentkezve a Home Assistantba, semmi sem tölthető be.</string>
     <string name="notice_line_sign_in_stopped">A mentett bejelentkezés már nem működik.</string>
     <string name="notice_line_setup_question">Ezen a panelen még egy beállítási kérdésre kell válaszolni</string>
-    <string name="notice_attention_explanation">A Home Assistant működésével nincs gond. Az entitások beolvasása során a panel biztonsági ellenőrzéseket jelölt meg. Ezekkel kapcsolatban döntés szükséges, mielőtt a panel megnyithatja az irányítópultot.</string>
     <string name="notice_qr_sign_in">Olvassa be a kódot, hogy telefonról jelentkezzen be</string>
     <string name="notice_qr_sign_in_again">Olvassa be a kódot, hogy telefonról újra bejelentkezzen</string>
     <string name="notice_qr_set_up">A panel telefonos beállításához olvassa be a kódot</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">„%1$s”</string>
     <string name="network_chip_echoes_lost">A Home Assistant felé végzett hálózati ellenőrzésekből %1$d nem járt válasszal, összesen %2$d ellenőrzés és %3$d sorozat alatt</string>
     <string name="network_chip_echo_time">A Home Assistant felé végzett hálózati ellenőrzések válaszideje: %1$s (p95)</string>
+    <string name="notice_line_checks_need_decision">a szűrés előtt válaszolnia kell az entitások ellenőrzésekor felmerült kérdésekre</string>
+    <string name="notice_checks_explanation">A Home Assistant rendben működik. Az entitások beolvasásakor olyan biztonsági kérdések merültek fel, amelyekre a szűrés előtt válaszolnia kell. Válasszon egy lehetőséget ezen a képernyőn, különben az irányítópult két percen belül szűrés nélkül nyílik meg.</string>
+    <string name="voice_failed_hint">A panel hallotta Önt, de nem érkezett válasz. Mielőtt újra kérné, ellenőrizze, hogy teljesült-e a kérése.</string>
+    <string name="broadcast_from">Bemondás innen: %1$s</string>
+    <string name="microphone_on">A mikrofon bekapcsolva</string>
 </resources>

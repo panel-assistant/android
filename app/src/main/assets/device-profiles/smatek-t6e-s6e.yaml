@@ -1,6 +1,6 @@
 schema: 2
 id: smatek-t6e-s6e
-version: 1.0.0
+version: 1.0.1
 display_name: Smatek T6E / S6E
 soc_class: PX30 / rk3326
 soc:
@@ -37,13 +37,9 @@ metadata:
       sensor sub-board is fitted and stay absent on units without the sensor header.
     - >-
       Zigbee radio on /dev/ttyS5 (Tuya TYZS13 EFR32MG13P732F512GM48, hardware RTS/CTS, stock EmberZNet
-      6.5.0.0 EZSP v7) requires quiescing /oem/ember-host/bin/* and disabling ty_launcher before claiming
-      /dev/ttyS5; stock Gecko Bootloader 1.8.0 may require an initial SWD flash, so never flash unverified
-      .gbl images over /dev/ttyS5.
-    - >-
-      Vendor launcher ty_launcher (system/app/ty_launcher/ty_launcher.apk) is omitted from
-      provisioning.packages until its exact dotted Android package ID is extracted from firmware manifest
-      evidence; TameController acts only on listed package IDs.
+      6.5.0.0 EZSP v7) requires quiescing /oem/ember-host/bin/* and disabling
+      com.tuya.iotgateway.launcher (ty_launcher.apk) before claiming /dev/ttyS5; stock Gecko Bootloader
+      1.8.0 may require an initial SWD flash, so never flash unverified .gbl images over /dev/ttyS5.
     - >-
       Android 8.1 (API 27, arm64-v8a + armeabi-v7a) whitelists com.android.webview only (capped at
       Chromium 138) and ships ISRG Root X1 (6187b673.0) without ISRG Root X2 (8794b4e3.0). Upgrade
@@ -93,6 +89,10 @@ platform:
   su_form: android
   app_can_su: true
   has_recents: true
+  launcher:
+    # Verified from AndroidManifest.xml of system/app/ty_launcher/ty_launcher.apk in SY-PX30-T6E-V1.0.
+    vendor_home_packages:
+      - com.tuya.iotgateway.launcher
 hardware:
   led:
     # Optional keypad LEDs use /sys/class/leds_ctrl/leds (px30-mbi MBI5041, channels 2-13, level 0-100);
@@ -150,10 +150,19 @@ provisioning:
         - com.android.webview
       max_major: 138
   display: {}
-  # Also disable ty_launcher (system/app/ty_launcher/ty_launcher.apk, Tuya cloud launcher + Zigbee owner)
-  # and StressTest (exact package names to be confirmed on live hardware), and quiesce /oem/ember-host/bin/*
-  # before claiming /dev/ttyS5.
+  # Quiesce /oem/ember-host/bin/* and disable com.tuya.iotgateway.launcher before claiming /dev/ttyS5.
+  # Dotted package IDs below are verified from SY-PX30-T6E-V1.0 firmware AndroidManifest.xml evidence.
   packages:
+    - package: com.tuya.iotgateway.launcher
+      desired_state: disabled
+      importance: optional
+      tags:
+        - vendor
+        - launcher
+        - zigbee
+      note: >-
+        Tuya cloud panel launcher (ty_launcher.apk, HOME activity) and Zigbee owner. Disable only while
+        another HOME launcher (ha-paneld) is active and before claiming /dev/ttyS5; kept restore-listed.
     - package: com.smatek.test
       desired_state: disabled
       importance: recommended
@@ -178,4 +187,12 @@ provisioning:
         - test
         - clutter
       note: Factory device-test app left in the firmware image. Diagnostic only; not needed in normal operation.
+    - package: com.cghs.stresstest
+      desired_state: disabled
+      importance: recommended
+      tags:
+        - vendor
+        - test
+        - clutter
+      note: Factory hardware stress-test (StressTest.apk) left in the firmware image. Diagnostic only.
   recipes: []

@@ -20,6 +20,12 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     /** Lights a dark screen the way a touch does; the service sets it while it runs. */
     @Volatile var wake: () -> Unit = {}
 
+    /** Starts Auto sleep's delay again, said repeatedly while a card plays a camera; the service sets it while it runs. */
+    @Volatile var watched: () -> Unit = {}
+
+    /** Sounds the panel's chime once, said repeatedly while a call rings on a card; the service sets it while it runs. */
+    @Volatile var ring: () -> Unit = {}
+
     override fun bindCallbacks(credential: HaAuthOwner, send: (PanelNotificationCallback) -> Boolean): () -> Unit {
         val owned = Route(credential, send)
         synchronized(this) { route = owned }
@@ -41,12 +47,13 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     }
 
     /**
-     * Nobody watches a wall panel, so a card lights a dark screen first. Waking, the dashboard reconnects to Home
-     * Assistant and may reload, and its renderer refuses until it is back, so a refusal is tried again on the
-     * next renderer or after [RETRY_MS]. The caller's deadline bounds the wait.
+     * A dark panel is usually in an empty room, so only an urgent card lights it; any other shows if the screen
+     * comes on in time. Waking, the dashboard reconnects to Home Assistant and may reload, and its renderer refuses
+     * until it is back, so a refusal is tried again on the next renderer or after [RETRY_MS]. The caller's deadline
+     * bounds the wait.
      */
     override suspend fun deliver(notification: PanelNotification, credential: HaAuthOwner, admit: () -> Boolean): String? {
-        wake()
+        if (notification.prominence in LIGHTS_SCREEN) wake()
         while (true) {
             val target = attachment.first { it != null }!!
             if (target.credential != credential) return "hardware_unavailable"
@@ -61,4 +68,5 @@ internal object PanelNotificationRuntime : PanelNotificationSink {
     }
 
     private const val RETRY_MS = 250L
+    private val LIGHTS_SCREEN = setOf("time-sensitive", "critical")
 }

@@ -204,8 +204,9 @@ const PAGE_CALLED = [
   'POST profiles/delete', 'POST profiles/import', 'POST profiles/rollback', 'POST profiles/save', 'POST profiles/select',
   'GET proximity', 'POST proximity/calibration', 'GET radio', 'POST radio/join', 'GET screenshot.png', 'GET sensors', 'GET setup',
   'POST setup/attest', 'POST setup/entity-filter', 'POST setup/home-dashboard', 'POST setup/identity', 'GET status', 'POST tame',
-  'POST tame/record', 'GET tame/suggest', 'POST uninstall', 'POST updates/ignore', 'GET voice/microphone', 'GET voice/pipelines',
+  'POST tame/record', 'GET tame/suggest', 'POST uninstall', 'GET voice/microphone', 'GET voice/pipelines',
   'GET voice/wake-words', 'POST voice/wake-words', 'POST voice/test', 'POST action', 'GET openapi.json',
+  'GET wifi/status', 'POST wifi/scan', 'POST wifi/join', 'POST wifi/forget',
 ];
 
 test('the name table names every route a page calls, and every name follows the 20.3 shape', () => {

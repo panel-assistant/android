@@ -9,6 +9,7 @@ import kotlinx.coroutines.withContext
 internal fun Route.screenshotRoutes(
     screenshots: ScreenshotCache,
     capture: () -> ByteArray?,
+    screenOff: () -> Boolean,
     admitActiveRead: suspend (OpCall) -> Boolean,
 ) = ops {
     // Live panel screenshot via root `screencap` (LAN-only like the rest of this surface).
@@ -20,8 +21,9 @@ internal fun Route.screenshotRoutes(
         if (!admitActiveRead(call)) return@get
         val cachedId = call.request.queryParameters["cached"]
         if (cachedId != null) {
-            call.response.headers.append("Cache-Control", "private, max-age=31536000, immutable")
             val cached = withContext(Dispatchers.IO) { screenshots.read(cachedId) }
+            // A picture never changes under its id, but a missing or damaged one can come back with the next capture.
+            call.response.headers.append("Cache-Control", if (cached != null) "private, max-age=31536000, immutable" else "no-store")
             if (cached != null) call.respondBytes(cached, ContentType.Image.PNG)
             else call.respondText("screenshot-unavailable\n", status = HttpStatusCode.ServiceUnavailable)
             return@get
@@ -34,7 +36,9 @@ internal fun Route.screenshotRoutes(
             }
             call.respondBytes(png, ContentType.Image.PNG)
         } else {
-            call.respondText("screenshot-unavailable\n", status = HttpStatusCode.ServiceUnavailable)
+            // The Dashboard tells its reader about a dark screen; everything else reads the status.
+            val reason = if (screenOff()) "screenshot-screen-off\n" else "screenshot-unavailable\n"
+            call.respondText(reason, status = HttpStatusCode.ServiceUnavailable)
         }
     }
 }

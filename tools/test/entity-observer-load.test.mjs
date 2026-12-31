@@ -158,7 +158,7 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
   const stockRoot = {children: []};
   const grid = Object.assign(new Grid(), {localName: 'hui-grid-card', isConnected: false, parentElement: producer,
     shadowRoot: {getElementById: id => id === 'root' ? stockRoot : null}});
-  const attach = async ({selector = ids, direct = true, configure = {}, mutate = () => {}, beforeMount} = {}) => {
+  const attach = async ({selector = ids, direct = true, configure = {}, mutate = () => {}, beforeMount, overlay = false} = {}) => {
     Object.assign(config.views[0].cards[0], configure);
     f.config = config;
     await f.panel._fetchConfig();
@@ -177,12 +177,14 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
       _elementConfig: recipe, config: recipe};
     f.view._config = f.panel.lovelace.config.views[0];
     f.view._cards = masonry.cards = [wrapper];
-    producer.parentElement = wrapper;
+    // From Home Assistant 2027.1 every card sits in a loading overlay inside its hui-card.
+    const holder = wrapper => overlay ? {localName: 'ha-skeleton-overlay', parentElement: wrapper} : wrapper;
+    producer.parentElement = holder(wrapper);
     producer.card = grid;
     grid._config = {type: 'grid', cards: selected};
     grid._cards = stockRoot.children = selected.map(descriptor => {
       const wrapper = {localName: 'hui-card', isConnected: false, parentElement: stockRoot, config: descriptor, _elementConfig: descriptor};
-      wrapper._element = Object.assign(new f.EntityCard(), {localName: 'hui-entity-card', isConnected: false, parentElement: wrapper,
+      wrapper._element = Object.assign(new f.EntityCard(), {localName: 'hui-entity-card', isConnected: false, parentElement: holder(wrapper),
         _config: {entity: descriptor.entity}, hass: producer.hass});
       return wrapper;
     });
@@ -199,6 +201,16 @@ function gridFixture({policy = 'mounted_auto_entities_v1', enabled = true, ackno
   return {...f, config, ids, producer, grid, cohorts, attach, refresh, originalSelect, originalApply,
     resolve: () => pending.resolve(), reject: error => pending.reject(error)};
 }
+
+test('a grid whose cards sit in Home Assistant 2027.1 loading overlays declares its generation too', async () => {
+  const f = gridFixture({device: 'Workshop multisensor'});
+  const {result, cards} = await f.attach({overlay: true});
+  for (const card of cards) card.render();
+  f.resolve();
+  await result;
+  await tick(); await tick();
+  assert.deepEqual(f.cohorts.map(({ids}) => ids), [f.ids]);
+});
 
 test('the settled direct saved grid declares its complete mounted generation after original raw admission', async () => {
   const rawAcknowledgement = deferred(), callbacks = [];
@@ -485,6 +497,40 @@ test('read-time A ownership is preserved across a B arm and mixed callback is re
     {handle: 'entity-load-2', error: 'unqualified_read_ownership'}]);
 });
 
+test('cards of the old view that draw while a saved dashboard is fetched do not silence the new load', async () => {
+  let f, pending = {accessed: {}, missing: new Set()};
+  const read = (owner, id, present) => {
+    f.port.read(owner, id, present);
+    if (present) pending.accessed[id] = (pending.accessed[id] ?? 0) + 1; else pending.missing.add(id);
+  };
+  // As the collector does: hand over what it holds, if anything.
+  const flush = () => {
+    const {accessed, missing} = pending; pending = {accessed: {}, missing: new Set()};
+    if (Object.keys(accessed).length || missing.size) f.port.flush(raw(accessed, [...missing]));
+  };
+  f = fixture({flush, native: {
+    async begin(input) {
+      if (input.request === 'entity-load-2') read(f.owners[1], 'light.old_view', true);
+      return {...input, handle: input.request, nonce: `nonce-${input.request}`, life: 1};
+    },
+    async capture(input) {
+      if (input.handle === 'entity-load-2') read(f.owners[1], 'light.old_view', true);
+      return {accepted: true, handle: input.handle};
+    },
+  }});
+  await f.panel._fetchConfig();
+  f.config = {title: 'D'}; await f.panel._fetchConfig();
+  for (let batch = 0; batch < 2; batch++) {
+    read(f.owners[1], 'media_player.added', false);
+    flush(); await f.port.settled();
+  }
+  const report = {handle: 'entity-load-2', raw: raw({}, ['media_player.added'])};
+  assert.deepEqual(f.callbacks, [report, report]);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'new_config_load'}]);
+  assert.equal(f.port.losses.callbacks, 1); assert.equal(f.port.losses.accessed, 2); assert.equal(f.port.losses.missing, 0);
+  assert.deepEqual(f.port.losses.last.owners.map(row => row.owner), [null]);
+});
+
 test('a retained old proxy cannot be relabelled as the new load', async () => {
   const f = fixture();
   await f.panel._fetchConfig(); const old = f.owners[0];
@@ -607,11 +653,30 @@ test('late callback acknowledgement cannot transfer activity to a successor sour
   const result = deferred();
   const f = fixture({native: {callback(input) { f.callbacks.push(input); return result.promise; }}});
   await f.panel._fetchConfig();
-  f.port.read(f.owners[0], 'light.a', true); f.port.flush(raw({'light.a': 1})); await tick();
+  const answered = raw({'light.a': 1}), successor = raw({'light.c': 1});
+  f.port.read(f.owners[0], 'light.a', true); f.port.flush(answered); await tick();
+  f.port.read(f.owners[0], 'light.b', true); f.port.flush(raw({'light.b': 1}));
   f.config = {title: 'D'}; await f.panel._fetchConfig();
   result.resolve({accepted: true}); await f.port.settled();
-  assert.equal(f.callbacks.length, 1); assert.equal(f.callbacks[0].handle, 'entity-load-1');
-  assert.equal(f.port.active, false);
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: answered}]);
+  assert.equal(f.port.active, true);
+  f.port.read(f.owners[1], 'light.c', true); f.port.flush(successor); await f.port.settled();
+  assert.deepEqual(f.callbacks, [{handle: 'entity-load-1', raw: answered}, {handle: 'entity-load-2', raw: successor}]);
+  assert.deepEqual(f.retired, [{handle: 'entity-load-1', error: 'new_config_load'}]);
+  f.port.stop();
+});
+
+test('a failed callback of a replaced load, or a late answer to a load that ended without a successor, stops observation', async () => {
+  for (const end of ['failed', 'left']) {
+    const result = deferred();
+    const f = fixture({native: {callback: () => result.promise}});
+    await f.panel._fetchConfig();
+    f.port.read(f.owners[0], 'light.a', true); f.port.flush(raw({'light.a': 1})); await tick();
+    if (end === 'failed') { f.config = {title: 'D'}; await f.panel._fetchConfig(); result.reject(Error('failed')); }
+    else { f.host.location.pathname = '/other'; result.resolve({accepted: true}); }
+    await f.port.settled();
+    assert.equal(f.port.active, false, end);
+  }
 });
 
 test('codec snapshot contract preserves read-time source while hashing asynchronously', async () => {

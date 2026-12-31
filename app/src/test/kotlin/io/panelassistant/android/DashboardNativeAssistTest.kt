@@ -112,14 +112,16 @@ class DashboardNativeAssistTest {
         assertEquals(null, DashboardAssist.notice(VoiceTestTrigger.Result.Accepted))
         assertEquals("the running turn's overlay is on screen", null,
             DashboardAssist.notice(VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.BUSY_REASON)))
-        assertEquals(R.string.dashboard_assist_other_assistant,
+        assertEquals(R.string.dashboard_assist_cannot_choose_assistant,
             DashboardAssist.notice(VoiceTestTrigger.Result.Refused(DashboardAssist.OTHER_ASSISTANT_REASON)))
+        assertEquals(R.string.dashboard_assist_muted,
+            DashboardAssist.notice(VoiceTestTrigger.Result.Unavailable(io.panelassistant.android.assist.VoiceAssistantCoordinator.MUTED_REASON)))
+        assertEquals(R.string.dashboard_assist_page_using_microphone,
+            DashboardAssist.notice(VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.PAGE_REASON)))
         listOf(
-            VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.MUTED_REASON),
-            VoiceTestTrigger.Result.Refused(io.panelassistant.android.assist.VoiceAssistantCoordinator.PAGE_REASON),
             VoiceTestTrigger.Result.Refused("the voice assistant is not listening"),
             VoiceTestTrigger.Result.Unavailable("the voice assistant is not running"),
-        ).forEach { assertEquals("$it says so", R.string.dashboard_assist_unavailable, DashboardAssist.notice(it)) }
+        ).forEach { assertEquals("$it says so", R.string.dashboard_assist_not_started, DashboardAssist.notice(it)) }
     }
 
     // ---- the frontend bus -------------------------------------------------------------------------
@@ -131,10 +133,11 @@ class DashboardNativeAssistTest {
 
     private inner class Bridge(
         val takesAssist: Boolean,
-        config: Config = Config(fakePreferences(DashboardRendererRig.SIGNED_IN).instance),
+        val config: Config = Config(fakePreferences(DashboardRendererRig.SIGNED_IN).instance),
     ) {
         val page = ScriptRecordingWebView()
         val pressed = mutableListOf<ExternalBusProtocol.Incoming.AssistShow>()
+        var settingsOpened = 0
         val bridge = DashboardFrontendBridge(
             DashboardRendererRig.allocate(Handler::class.java), CoroutineScope(Job() + Dispatchers.Unconfined),
             object : DashboardFrontendBridge.Host {
@@ -150,6 +153,8 @@ class DashboardNativeAssistTest {
                 override fun onAuthRejected(generation: Long) = Unit
                 override fun openConfigScreen() = Unit
                 override fun nativeAssist() = takesAssist
+                override fun hasVoiceSettings() = DashboardAssist.hasMicrophone()
+                override fun openVoiceSettings() { settingsOpened++ }
                 override fun showAssist(request: ExternalBusProtocol.Incoming.AssistShow) { pressed += request }
             },
         )
@@ -194,17 +199,44 @@ class DashboardNativeAssistTest {
         }
     }
 
+    @Test fun homeAssistantsVoicePageLinksToThePanelsVoiceSettingsWhereItHasAMicrophone() {
+        for (microphone in listOf(true, false)) {
+            DashboardAssist.serveWith({ false }, hasMicrophone = { microphone }) { VoiceTestTrigger.Result.Accepted }
+            val b = Bridge(takesAssist = false)
+            b.deliver("""{"id":4,"type":"config/get"}""")
+            assertTrue(b.page.scripts.single(), b.page.scripts.single().contains("\"hasAssistSettings\":$microphone"))
+        }
+    }
+
+    @Test fun theVoicePagesButtonOpensThePanelsVoiceSettings() {
+        val b = Bridge(takesAssist = false)
+        b.deliver("""{"type":"assist/settings"}""")
+        assertEquals(1, b.settingsOpened)
+        b.deliver("""{"type":"assist/settings"}""", generation = 2L)
+        assertEquals("a retired page opens nothing", 1, b.settingsOpened)
+    }
+
     @Test fun onlyTheLiveDocumentCanPressTheButton() {
         val b = Bridge(takesAssist = true)
+        b.deliver("""{"id":4,"type":"config/get"}""")
         b.deliver("""{"type":"assist/show","payload":{"pipeline_id":"preferred","start_listening":true}}""")
         assertEquals(listOf(ExternalBusProtocol.Incoming.AssistShow("preferred", true)), b.pressed)
         b.deliver("""{"type":"assist/show"}""", generation = 2L)
-        b.deliver("""{"type":"assist/show"}""", to = ExternalBusController.Session(9, 9))
-        assertEquals("a replaced renderer or document presses nothing", 1, b.pressed.size)
+        // Model the listener already attached to this surface when the pacer reloads it.
+        DashboardFrontendBridge::class.java.getDeclaredField("v2ListenerView")
+            .apply { isAccessible = true }.set(b.bridge, b.page)
+        val next = b.bridge.beginDocument(b.page, b.config, 1L)
+        b.deliver("""{"type":"assist/show"}""")
+        b.deliver("""{"type":"assist/show"}""", to = next)
+        assertEquals("neither the retired page nor a page awaiting config can press", 1, b.pressed.size)
+        b.deliver("""{"id":5,"type":"config/get"}""", to = next)
+        b.deliver("""{"type":"assist/show"}""", to = next)
+        assertEquals(2, b.pressed.size)
     }
 
     @Test fun aPageNotToldThePanelTakesTheButtonCannotPressIt() {
         val b = Bridge(takesAssist = false)
+        b.deliver("""{"id":4,"type":"config/get"}""")
         b.deliver("""{"type":"assist/show","payload":{"start_listening":true}}""")
         assertEquals(emptyList<ExternalBusProtocol.Incoming.AssistShow>(), b.pressed)
     }
@@ -241,22 +273,59 @@ class DashboardNativeAssistTest {
 
     private fun DashboardRendererRig.reconcile() { runCatching { relaunch(null) } }
 
-    @Test fun thePanelTakingTheButtonReplacesAPageBuiltWithout() {
+    @Test fun takingTheButtonRefreshesTheDocumentOnceOnTheConnectedSurface() {
         for (filtering in listOf(false, true)) {
             val (r, page) = connected(built = false, filtering = filtering)
             DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
-            r.reconcile()
-            assertEquals("filtering=$filtering: ${page.calls}", 1, page.calls.count { it == "destroy" })
+            r.relaunch(null)
+            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "countCards", "resumeTimers"), page.calls)
+            assertEquals(RendererPhase.LOADING, r.phase)
+            r.relaunch(null)
+            assertEquals("no second refresh during the handshake", listOf("reload", "countCards", "resumeTimers"), page.calls)
             r.close(); rig = null
             DashboardAssist.reset()
         }
     }
 
-    @Test fun thePanelNoLongerTakingTheButtonReplacesAPageBuiltWithIt() {
-        val (r, page) = connected(built = true, filtering = false)
-        DashboardAssist.reset()
-        r.reconcile()
-        assertEquals("${page.calls}", 1, page.calls.count { it == "destroy" })
+    /** What the activity itself answers a page that asks whether the panel hosts its Assist button. */
+    private fun DashboardRendererRig.pageIsOfferedAssist(): Boolean =
+        (Class.forName("io.panelassistant.android.DashboardActivity\$bridge\$1").declaredConstructors.single()
+            .apply { isAccessible = true }.newInstance(activity) as DashboardFrontendBridge.Host).nativeAssist()
+
+    @Test fun switchingVoiceOffRefreshesTheDocumentOnceAndGivesTheButtonBack() {
+        for (filtering in listOf(false, true)) {
+            val (r, page) = connected(built = true, filtering = filtering)
+            assertTrue(r.pageIsOfferedAssist())
+            DashboardAssist.serveWith({ false }) { VoiceTestTrigger.Result.Accepted }
+            r.relaunch(null)
+            assertEquals("filtering=$filtering: ${page.calls}", listOf("reload", "countCards", "resumeTimers"), page.calls)
+            assertEquals(RendererPhase.LOADING, r.phase)
+            assertFalse("the reloaded page keeps Home Assistant's own dialog", r.pageIsOfferedAssist())
+            r.relaunch(null)
+            assertEquals("no second refresh during the handshake", listOf("reload", "countCards", "resumeTimers"), page.calls)
+            r.close(); rig = null
+            DashboardAssist.reset()
+        }
+    }
+
+    @Test fun switchingVoiceOffStillReplacesAPageInFullScreenOrWithASecondChange() {
+        val seconds = mapOf<String, (DashboardRendererRig) -> Unit>(
+            "full screen" to { it.set("customView", DashboardRendererRig.allocate(android.view.View::class.java)) },
+            "a page that used the microphone" to {
+                it.set("pageCaptureOwner", DashboardRendererRig.allocate(DashboardPageCapture::class.java))
+            },
+            "theme policy" to { it.set("dashboardThemePolicy", "an earlier policy") },
+        )
+        for ((why, arrange) in seconds) {
+            val (r, page) = connected(built = true, filtering = false)
+            arrange(r)
+            DashboardAssist.reset()
+            r.reconcile()
+            assertEquals("$why: ${page.calls}", 0, page.calls.count { it == "reload" })
+            // Ending a page's recording needs a real audio session, so that teardown stops before the page goes.
+            if (why != "a page that used the microphone") assertEquals("$why: ${page.calls}", 1, page.calls.count { it == "destroy" })
+            r.close(); rig = null
+        }
     }
 
     @Test fun anUnchangedAnswerKeepsThePage() {
@@ -264,5 +333,35 @@ class DashboardNativeAssistTest {
         DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
         r.relaunch(null) // nothing to rebuild, so nothing to fail building
         assertEquals(emptyList<String>(), page.calls.filter { it == "destroy" || it == "reload" || it.startsWith("loadUrl ") })
+    }
+
+    // ---- a cold start, before the voice service can answer ----------------------------------------
+
+    /** The process has just started: nothing has served or withdrawn the button yet. */
+    private fun coldProcess() = DashboardAssist::class.java.getDeclaredField("available").run { isAccessible = true; set(DashboardAssist, null) }
+
+    @Test fun aColdStartBuildsItsFirstPageOnTheAnswerTheServiceLastGave() {
+        val (r, page) = connected(built = true, filtering = false)
+        r.config.commitVoiceEnabled(true)
+        DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
+        r.call("rememberAssistAnswer")
+        coldProcess()
+        r.relaunch(null)
+        assertEquals("waiting for the service loads nothing again", emptyList<String>(), page.calls.filter { it == "destroy" || it == "reload" })
+        r.config.commitVoiceEnabled(false)
+        assertFalse("voice switched off is never offered from memory", DashboardAssist.offered(r.config::dashboardAssistRemembered))
+    }
+
+    @Test fun aServiceThatRefusesIsRememberedAndAWithdrawnOneIsNot() {
+        val (r, _) = connected(built = true, filtering = false)
+        r.config.commitVoiceEnabled(true)
+        DashboardAssist.serveWith({ true }) { VoiceTestTrigger.Result.Accepted }
+        r.call("rememberAssistAnswer")
+        DashboardAssist.reset()
+        r.call("rememberAssistAnswer")
+        assertTrue("stopping the service says nothing about the next start", r.config.dashboardAssistRemembered)
+        DashboardAssist.serveWith({ false }) { VoiceTestTrigger.Result.Accepted }
+        r.call("rememberAssistAnswer")
+        assertFalse(r.config.dashboardAssistRemembered)
     }
 }

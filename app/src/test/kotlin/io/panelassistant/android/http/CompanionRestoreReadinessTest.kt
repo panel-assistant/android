@@ -25,7 +25,7 @@ import sun.misc.Unsafe
 
 /** Preview and apply share readiness checks. Only apply may provision the helper. */
 class CompanionRestoreReadinessTest {
-    private val archiveBody = """{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Restored"},"companion":{"pkg":"io.homeassistant.companion.android.minimal","files":[{"rel":"databases/HomeAssistantDB","b64":"c3FsaXRlLWNvbnRlbnQ="}]}}"""
+    private val archiveBody = backupArchive("""{"kind":"ha-paneld-backup","schema":15,"config":{"friendly_name":"Restored"},"companion":{"pkg":"io.homeassistant.companion.android.minimal","files":[{"rel":"databases/HomeAssistantDB","entry":"companion/0","size":14}]}}""", "companion/0" to "sqlite-content".toByteArray())
 
     @Test fun unavailableCompanionRefusesPreviewAndApplyBeforeProvisioning() {
         withRoute(directSu = false, helperReady = false) { fixture, route, helperCalls ->

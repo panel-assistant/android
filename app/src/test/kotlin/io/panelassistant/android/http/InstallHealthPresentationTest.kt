@@ -21,72 +21,31 @@ import io.panelassistant.android.storage.StorageDatabaseFailureKind
 import io.panelassistant.android.storage.StorageHealthSeverity
 import io.panelassistant.android.storage.StorageHealthSnapshot
 import io.panelassistant.android.storage.StorageQuickCheck
-import io.panelassistant.android.util.UpdateChecker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstallHealthPresentationTest {
-    @Test fun companionUpdateFindingReportsTheInstalledVersion() {
-        val update = UpdateChecker.UpdateInfo("a translated name", "0.9.9", "1.0.0", "https://example.test/release", "companion")
-        val finding = HealthAudit.evaluate(false, "", true, true, listOf(update)).single()
-        assertEquals("0.9.9", HealthAudit.presentation(finding, updateComponent = "companion")?.params?.get("current"))
-    }
-
     @Test fun healthAuditUsesStructuredInputsWithoutParsingLegacyDetail() {
         val findings = HealthAudit.evaluate(
             webViewTooOld = true,
             webViewDisplay = "System WebView 107.0",
             hasRenderer = false,
             homeAssistantConfigured = true,
-            updates = emptyList(),
-            schemaRolledBack = true,
-            schemaRollbackDetail = "localized-hostile detail",
         )
 
-        assertEquals(
-            "status-schema-rollback",
-            HealthAudit.presentation(findings[0], fromSchema = 13, toSchema = 11)?.code,
-        )
-        assertEquals(
-            mapOf("from_schema" to "13", "to_schema" to "11"),
-            HealthAudit.presentation(findings[0], fromSchema = 13, toSchema = 11)?.params,
-        )
-        assertNull(HealthAudit.presentation(findings[0]))
         assertEquals(
             mapOf("current_engine" to "System WebView 107.0", "target_chromium" to "120"),
-            HealthAudit.presentation(findings[1], targetChromium = 120)?.params,
+            HealthAudit.presentation(findings[0], targetChromium = 120)?.params,
         )
-        assertEquals("status-webview-old", HealthAudit.presentation(findings[1], targetChromium = 120)?.code)
-        assertNull(HealthAudit.presentation(findings[1]))
-        assertEquals("status-no-renderer", HealthAudit.presentation(findings[2])?.code)
-    }
-
-    @Test fun updatePresentationRequiresTheProducerOwnedComponentToken() {
-        val update = UpdateChecker.UpdateInfo(
-            "arbitrary localized label",
-            "0.9.6",
-            "0.9.7",
-            "https://example.test/release",
-        )
-        val finding = HealthAudit.evaluate(false, "", true, true, listOf(update)).single()
-
-        assertNull(HealthAudit.presentation(finding))
+        assertEquals("status-webview-old", HealthAudit.presentation(findings[0], targetChromium = 120)?.code)
+        assertNull(HealthAudit.presentation(findings[0]))
+        assertEquals("status-no-renderer", HealthAudit.presentation(findings[1])?.code)
         assertEquals(
-            mapOf(
-                "component" to "paneld",
-                "current" to "0.9.6",
-                "latest" to "0.9.7",
-                "release_url" to "https://example.test/release",
-            ),
-            HealthAudit.presentation(finding, updateComponent = "paneld")?.params,
+            "status-dashboard-app-missing",
+            HealthAudit.presentation(findings[1], separateDashboardApp = true)?.code,
         )
-        assertEquals(
-            "status-update-available",
-            HealthAudit.presentation(finding, updateComponent = "paneld")?.code,
-        )
-        assertNull(HealthAudit.presentation(finding, updateComponent = "arbitrary localized label"))
     }
 
     @Test fun storageWarningsExposeOnlyBoundedTypedMetrics() {
@@ -110,36 +69,39 @@ class InstallHealthPresentationTest {
         assertNull(HealthAudit.storage(StorageHealthSnapshot.UNCHECKED).warningPresentation)
     }
 
-    @Test fun everyKnownStorageFailureUsesItsTypedCodeAndSanitizedOperation() {
-        val expected = mapOf(
-            StorageDatabaseFailureKind.STORAGE_FULL to "storage-full",
-            StorageDatabaseFailureKind.IO to "io",
-            StorageDatabaseFailureKind.CORRUPTION to "corruption",
-            StorageDatabaseFailureKind.BUSY to "busy",
-        )
-        expected.forEach { (kind, token) ->
-            val presentation = HealthAudit.storage(
-                storage(
-                    StorageHealthSeverity.DATABASE_FAILURE,
-                    kind,
-                    "catalog-maintenance",
-                ),
-            ).warningPresentation
-            assertEquals("status-storage-database-failure", presentation?.code)
-            assertEquals(token, presentation?.params?.get("failure"))
-            assertEquals("catalog-maintenance", presentation?.params?.get("operation"))
-        }
+    @Test fun pressureFromTheDatabaseLogAloneIsNotReportedAsFullStorage() {
+        fun code(severity: StorageHealthSeverity, usable: Long, total: Long, used: Double?) = HealthAudit.storage(
+            storage(severity).copy(usableBytes = usable, totalBytes = total, usedPercent = used, walBytes = 200L * MIB),
+        ).warningPresentation?.code
+        assertEquals("status-storage-database-large", code(StorageHealthSeverity.CRITICAL, 2L * GIB, 4L * GIB, 50.0))
+        assertEquals("status-storage-database-large", code(StorageHealthSeverity.WARNING, 2L * GIB, 4L * GIB, 50.0))
+        assertEquals("status-storage-database-large", code(StorageHealthSeverity.CRITICAL, -1L, -1L, null))
+        // Free space that has not yet cleared its own limit still explains the notice.
+        assertEquals("status-storage-critical", code(StorageHealthSeverity.CRITICAL, 200L * MIB, 4L * GIB, 93.0))
+        assertEquals("status-storage-warning", code(StorageHealthSeverity.WARNING, 600L * MIB, 4L * GIB, 80.0))
+    }
 
-        assertNull(
-            HealthAudit.storage(
-                storage(StorageHealthSeverity.DATABASE_FAILURE, StorageDatabaseFailureKind.UNKNOWN, "database"),
-            ).warningPresentation,
+    @Test fun everyStorageFailureKindHasANotice() {
+        val expected = mapOf(
+            StorageDatabaseFailureKind.STORAGE_FULL to "status-storage-failure-full",
+            StorageDatabaseFailureKind.IO to "status-storage-failure-access",
+            StorageDatabaseFailureKind.UNKNOWN to "status-storage-failure-access",
+            StorageDatabaseFailureKind.CORRUPTION to "status-storage-failure-corruption",
+            StorageDatabaseFailureKind.BUSY to "status-storage-failure-busy",
         )
-        assertNull(
-            HealthAudit.storage(
-                storage(StorageHealthSeverity.DATABASE_FAILURE, StorageDatabaseFailureKind.IO, null),
-            ).warningPresentation,
+        expected.forEach { (kind, code) ->
+            val failed = storage(StorageHealthSeverity.DATABASE_FAILURE, kind)
+            assertEquals(code, HealthAudit.storage(failed).warningPresentation?.code)
+        }
+    }
+
+    @Test fun aCorruptBackupReadWarnsOfDamageAndIsNamedInTheStatus() {
+        val audit = HealthAudit.storage(
+            storage(StorageHealthSeverity.DATABASE_FAILURE, StorageDatabaseFailureKind.CORRUPTION, "backup-read"),
         )
+
+        assertEquals("status-storage-failure-corruption", audit.warningPresentation?.code)
+        assertEquals("backup-read", org.json.JSONObject(audit.statusJson()).getString("failure_operation"))
     }
 
     @Test fun powerWarningsMapEveryWarningLevelAndNothingElse() {

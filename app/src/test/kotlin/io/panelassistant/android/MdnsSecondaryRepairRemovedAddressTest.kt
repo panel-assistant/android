@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import javax.jmdns.JmDNS
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -20,6 +21,8 @@ import org.junit.Test
  * JmDNS browser. One test per class, so the slow responder tests spread across test forks.
  */
 class MdnsSecondaryRepairRemovedAddressTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     @Test fun queuedSecondaryRepairCannotRestoreRemovedNetworkAddress() {
         val advertiser = MdnsAdvertiser(
             context = ContextWrapper(null),

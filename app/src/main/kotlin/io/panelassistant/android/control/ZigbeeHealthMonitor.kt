@@ -9,6 +9,7 @@ import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.HELPER_ZIGBEE_DIRECTORY
+import io.panelassistant.android.platform.HelperZigbeeCrashes
 import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.platform.zigbeeContain
 import io.panelassistant.android.util.HelperClient
@@ -20,6 +21,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
@@ -90,7 +92,11 @@ data class ZigbeeGatewayObservation(
     val netInfo: ZigbeeNetInfo?,
     val recursiveWatchdogAssignment: Boolean,
     val probeSucceeded: Boolean = true,
+    val crashes: HelperZigbeeCrashes? = null,
 )
+
+private val HelperZigbeeCrashes?.abortLoop: Boolean?
+    get() = this?.aborts10m?.let { it >= ZigbeeHealthPolicy.REQUIRED_PID_CHANGES }
 
 data class ZigbeeHealthSnapshot(
     val state: ZigbeeHealthState = ZigbeeHealthState.UNKNOWN,
@@ -108,6 +114,9 @@ data class ZigbeeHealthSnapshot(
     val recursiveWatchdogAssignment: Boolean = false,
     /** The last explicit Request join; local diagnostics and the Radio page only, never entity attributes. */
     val lastJoin: ZigbeeJoinAttempt? = null,
+    val crashes: HelperZigbeeCrashes? = null,
+    /** A detected loop outside our stop authority must not advertise containment in progress. */
+    val observationOnly: Boolean = false,
 ) {
     fun attributesJson(): String = JSONObject()
         .put("firmware", firmware ?: JSONObject.NULL)
@@ -124,12 +133,18 @@ data class ZigbeeHealthSnapshot(
         .toString()
 
     /** The `[zigbee-health]` line of the diagnostics dump; the last Request join closes it. */
-    fun diagnosticLine(): String =
-        "$ZIGBEE_HEALTH_LINE_PREFIX state=${state.wireValue} layout=$layout package=${packageVersion ?: "-"} " +
+    fun diagnosticLine(): String {
+        val entries = crashes?.entries
+        val max = crashes?.maxEntries
+        val saturated = if (entries != null && max != null) entries >= max else null
+        return "$ZIGBEE_HEALTH_LINE_PREFIX state=${state.wireValue} layout=$layout package=${packageVersion ?: "-"} " +
             "joined=${joined ?: "unknown"} role=${role ?: "-"} gateway_cpu=${gatewayCpu ?: -1} " +
             "guard_cpu=${guardCpu ?: -1} restarts_10m=$restartCount " +
+            "aborts_10m=${crashes?.aborts10m ?: "unknown"} abort_loop=${crashes.abortLoop ?: "unknown"} " +
+            "dropbox=${if (saturated != null) "$entries/$max" else "unknown"} dropbox_saturated=${saturated ?: "unknown"} " +
             "containment=${containment.wireValue} recursive_watchdog=$recursiveWatchdogAssignment " +
             (lastJoin?.diagnosticFields() ?: "join=none")
+    }
 
     fun publicSummary(): String {
         val details = mutableListOf(state.wireValue)
@@ -150,7 +165,7 @@ internal fun zigbeeHealthPresentation(
     snapshot.state == ZigbeeHealthState.CONTAINED -> InstallPresentation("status-zigbee-contained")
     snapshot.state == ZigbeeHealthState.CONTAINMENT_FAILED ->
         InstallPresentation("status-zigbee-containment-incomplete")
-    snapshot.state == ZigbeeHealthState.RUNAWAY -> InstallPresentation("status-zigbee-runaway")
+    snapshot.state == ZigbeeHealthState.RUNAWAY && !snapshot.observationOnly -> InstallPresentation("status-zigbee-runaway")
     // A gateway ha-paneld was not asked to run (vendor or NSPanel Pro Tools) is not its to warn about.
     snapshot.state == ZigbeeHealthState.DEGRADED_HIGH_CPU && configuredOn ->
         InstallPresentation("status-zigbee-high-cpu")
@@ -230,6 +245,7 @@ class ZigbeeHealthPolicy(
 
     private var graceStartedAt = 0L
     private var highCpuSamples = 0
+    private var lastJoined: Boolean? = null
     private var lastRunningPid: Int? = null
     private val pidChanges = ArrayDeque<Long>()
 
@@ -248,72 +264,53 @@ class ZigbeeHealthPolicy(
         }
 
         val running = observation.gatewayPid != null || observation.guardPid != null
+        val inGrace = configuredOn && nowMs - graceStartedAt < startupGraceMs
+        if (inGrace) seedPidTracking(observation.gatewayPid) else updatePidChurn(nowMs, observation.gatewayPid)
+        val restarts = restartCount(nowMs)
         if (!configuredOn && !running) {
             highCpuSamples = 0
-            resetPidChurn()
-            return Decision(ZigbeeHealthState.OFF, null, 0, false)
+            return Decision(ZigbeeHealthState.OFF, null, restarts, false)
         }
 
-        val inGrace = nowMs - graceStartedAt < startupGraceMs
-        val restarts = when {
-            !configuredOn -> {
-                resetPidChurn()
-                0
-            }
-            inGrace -> {
-                seedPidTracking(observation.gatewayPid)
-                0
-            }
-            else -> {
-                updatePidChurn(nowMs, observation.gatewayPid)
-                restartCount(nowMs)
-            }
-        }
         val joined = joinedEvidence(observation)
         val maxCpu = listOfNotNull(observation.gatewayCpu, observation.guardCpu).maxOrNull()
         val highCpu = maxCpu != null && maxCpu > highCpuThreshold
+        // Samples from a busy gateway that was joined are no evidence against an unjoined one.
+        if (joined == false && lastJoined == true) highCpuSamples = 0
+        if (joined != null) lastJoined = joined
         highCpuSamples = if (highCpu) highCpuSamples + 1 else 0
 
-        if (!configuredOn) {
-            return Decision(
-                when {
-                    joined == true && highCpuSamples >= requiredHighCpuSamples -> ZigbeeHealthState.DEGRADED_HIGH_CPU
-                    joined == true -> ZigbeeHealthState.HEALTHY
-                    joined == false -> ZigbeeHealthState.DEGRADED_UNJOINED
-                    else -> ZigbeeHealthState.UNKNOWN
-                },
-                joined,
-                restarts,
-                false,
-            )
-        }
         if (inGrace) {
             highCpuSamples = 0
             return Decision(ZigbeeHealthState.STARTING, joined, 0, false)
         }
-        if (observation.layout == ZigbeeGatewayLayout.UNKNOWN || joined == null) {
-            return Decision(ZigbeeHealthState.UNKNOWN, joined, restarts, false)
-        }
 
+        // A guard can restart and lose its child between every two polls. Crash records establish
+        // the loop independently of PID sampling, but do not grant authority to stop the gateway.
+        val unknownLayout = observation.layout == ZigbeeGatewayLayout.UNKNOWN
+        val canContain = configuredOn && !unknownLayout && joined != null
         val runaway = restarts >= requiredPidChanges ||
-            joined == false && highCpuSamples >= requiredHighCpuSamples
+            (running && observation.crashes.abortLoop == true) ||
+            (canContain && joined == false && highCpuSamples >= requiredHighCpuSamples)
         return Decision(
             state = when {
                 runaway -> ZigbeeHealthState.RUNAWAY
-                joined == true && highCpuSamples >= requiredHighCpuSamples -> ZigbeeHealthState.DEGRADED_HIGH_CPU
-                joined == true -> ZigbeeHealthState.HEALTHY
+                joined == null || (configuredOn && unknownLayout) -> ZigbeeHealthState.UNKNOWN
+                joined && highCpuSamples >= requiredHighCpuSamples -> ZigbeeHealthState.DEGRADED_HIGH_CPU
+                joined -> ZigbeeHealthState.HEALTHY
                 else -> ZigbeeHealthState.DEGRADED_UNJOINED
             },
             joined = joined,
             restartCount = restarts,
-            shouldContain = runaway,
+            shouldContain = runaway && canContain,
         )
     }
 
     private fun joinedEvidence(observation: ZigbeeGatewayObservation): Boolean? {
         observation.netInfo?.let {
             if (it.explicitlyInvalid) return false
-            if (it.explicitlyJoined) return true
+            // The saved network file outlives the gateway, and the guard that restarts it is on no network itself.
+            if (it.explicitlyJoined) return observation.gatewayPid != null
         }
         return when {
             observation.role.equals("Repeater", true) -> true
@@ -323,10 +320,7 @@ class ZigbeeHealthPolicy(
     }
 
     private fun updatePidChurn(nowMs: Long, pid: Int?) {
-        if (pid == null) {
-            restartCount(nowMs)
-            return
-        }
+        if (pid == null) return
         val previous = lastRunningPid
         if (previous != null && pid != previous) {
             // Retaining the last running PID across a down sample counts the common A -> down -> B
@@ -334,7 +328,6 @@ class ZigbeeHealthPolicy(
             pidChanges.addLast(nowMs)
         }
         lastRunningPid = pid
-        restartCount(nowMs)
     }
 
     /** Establish a grace-period baseline without carrying startup churn into containment decisions. */
@@ -374,6 +367,7 @@ class AndroidZigbeeGatewayHealthSource(
     private val controller: ZigbeeController,
     private val root: RootShell = Su,
     private val daemon: Daemon = HelperClient,
+    private val containmentCurrent: () -> Boolean = { true },
     private val productVersion: () -> String? = { SystemProps.get("ro.product.version").ifBlank { null } },
 ) : ZigbeeGatewayHealthSource {
     private var previousTotalJiffies: Long? = null
@@ -396,26 +390,14 @@ class AndroidZigbeeGatewayHealthSource(
             role = sample.gateway?.let { controller.role() },
             netInfo = ZigbeeNetInfoParser.parse(sample.netInfo),
             recursiveWatchdogAssignment = sample.recursiveWatchdogAssignment,
+            crashes = if (sample.state.present) daemon.zigbeeCrashes() else null,
         )
     }
 
     override fun lastJoin(): ZigbeeJoinAttempt? = controller.lastJoin
 
-    override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult {
-        if (layout == ZigbeeGatewayLayout.VENDOR_NATIVE || layout == ZigbeeGatewayLayout.VENDOR_4X) {
-            controller.endJoinLook()
-            return when (daemon.zigbeeContain()) {
-                "OK" -> ZigbeeContainmentResult.COMPLETE
-                "PARTIAL" -> ZigbeeContainmentResult.PARTIAL
-                else -> ZigbeeContainmentResult.FAILED
-            }
-        }
-        if (layout == ZigbeeGatewayLayout.MANAGED) {
-            val stopped = controller.disable() && controller.running() == false
-            return if (stopped) ZigbeeContainmentResult.COMPLETE else ZigbeeContainmentResult.FAILED
-        }
-        return ZigbeeContainmentResult.FAILED
-    }
+    override fun contain(layout: ZigbeeGatewayLayout): ZigbeeContainmentResult =
+        controller.contain(layout, containmentCurrent)
 
     private fun absent(probeSucceeded: Boolean = true) = ZigbeeGatewayObservation(
         false, ZigbeeGatewayLayout.UNKNOWN, null, productVersion(), null, null, null, null,
@@ -458,6 +440,7 @@ class ZigbeeHealthMonitor(
     }
     private val generation = AtomicLong()
     @Volatile private var current = ZigbeeHealthSnapshot()
+    private val gracePending = AtomicBoolean(false)
     private var containmentAttempted = false
     private var lastHeartbeatAt = 0L
 
@@ -471,6 +454,8 @@ class ZigbeeHealthMonitor(
     }
 
     fun explicitRetry() {
+        // The dispatcher can save ON while observe() blocks the queued reset, even for ON -> ON.
+        gracePending.set(true)
         val runGeneration = generation.get()
         try {
             executor.execute {
@@ -479,12 +464,17 @@ class ZigbeeHealthMonitor(
                 // A user-driven retry must sample immediately, whatever the slow-sample backoff says.
                 slowSampleSkips = 0
                 consecutiveSlowSamples = 0
-                policy.resetGrace(nowMs())
+                startPendingGrace(nowMs())
                 transition(current.copy(state = ZigbeeHealthState.STARTING, containment = ZigbeeContainmentResult.NONE), true)
             }
         } catch (_: RejectedExecutionException) {
             // A terminal monitor has already closed its lane; retry must not resurrect its state.
         }
+    }
+
+    // An in-flight sample and the queued retry share a single grace reset on the monitor thread.
+    private fun startPendingGrace(now: Long) {
+        if (gracePending.getAndSet(false)) policy.resetGrace(now)
     }
 
     fun snapshot(): ZigbeeHealthSnapshot = source.lastJoin()?.let { current.copy(lastJoin = it) } ?: current
@@ -521,7 +511,6 @@ class ZigbeeHealthMonitor(
             return false
         }
         try {
-            val now = nowMs()
             val observation = source.observe()
             // A root observation may ignore interruption and outlive stop(). Once this monitor has
             // retired, the obsolete sample must not contain hardware or publish into its replacement.
@@ -529,7 +518,10 @@ class ZigbeeHealthMonitor(
             if (observation.recursiveWatchdogAssignment && !current.recursiveWatchdogAssignment) {
                 Log.w(TAG, "legacy Zigbee watchdog contains the recursive LD_LIBRARY_PATH assignment")
             }
-            val decision = policy.evaluate(now, configuredOn(), observation)
+            val enabled = configuredOn()
+            val now = nowMs()
+            if (enabled) startPendingGrace(now) else gracePending.set(true)
+            val decision = policy.evaluate(now, enabled, observation)
             if (!continueIfCurrent()) return
             var containment = current.containment
             var state = decision.state
@@ -556,7 +548,7 @@ class ZigbeeHealthMonitor(
             val next = ZigbeeHealthSnapshot(
                 state = state,
                 observedAtMs = now,
-                firmware = Build.DISPLAY.takeIf(String::isNotBlank),
+                firmware = Build.DISPLAY?.takeIf(String::isNotBlank),
                 productVersion = observation.productVersion,
                 layout = observation.layout.wireValue,
                 packageVersion = observation.packageVersion,
@@ -565,6 +557,8 @@ class ZigbeeHealthMonitor(
                 gatewayCpu = observation.gatewayCpu?.roundToInt(),
                 guardCpu = observation.guardCpu?.roundToInt(),
                 restartCount = decision.restartCount,
+                crashes = observation.crashes,
+                observationOnly = decision.state == ZigbeeHealthState.RUNAWAY && !decision.shouldContain,
                 containment = containment,
                 recursiveWatchdogAssignment = observation.recursiveWatchdogAssignment,
             )

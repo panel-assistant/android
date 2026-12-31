@@ -16,9 +16,7 @@ import io.panelassistant.android.util.Json
 import io.panelassistant.android.i18n.Strings as AppStrings
 
 internal fun persistedExposureValues(config: Config): Map<String, String> =
-    SettingsRegistry.persistedExposureDefaults().mapValues { (key, default) ->
-        config.haExposed(key.removePrefix(SettingsRegistry.HA_EXPOSE_PREFIX), default).toString()
-    }
+    SettingsRegistry.haCapable().associate { SettingsRegistry.exposureKey(it) to config.haExposed(it.key).toString() }
 
 /** Registry-backed effective values and Configure response projection; owns no mutable state. */
 internal class ConfigValueProjection(
@@ -38,10 +36,13 @@ internal class ConfigValueProjection(
     // The Network ADB switch's state under the lease sample given: su-free, ADB only (no CPU or other probe).
     private val networkAdbPersisted: (managed: Boolean) -> Boolean =
         { managed -> io.panelassistant.android.control.networkAdbPersisted(config, managed) },
+    // The gesture actions this panel can run.
+    private val gestureActions: () -> List<String> =
+        { PanelGestures.performedActions(ownDashboard = true, speaker = true, microphone = true) },
 ) {
     /**
-     * Every central group's status block (`renderer_central`, `system_central`), each followed by a comma, judged on
-     * the capabilities the server last observed.
+     * Every central group's status block (`renderer_central`, `system_central`, `bluetooth_central`), each followed by
+     * a comma, judged on the capabilities the server last observed.
      */
     private fun centralStatusJson(): String =
         io.panelassistant.android.panelassistant.CentralGroup.ALL.joinToString("") { group ->
@@ -49,6 +50,8 @@ internal class ConfigValueProjection(
         }
 
     fun liveValues(): Map<String, String> = configLiveValues()
+
+    fun pendingValues(): Map<String, String> = pendingLiveSettings()
 
     /** A setting's effective current value: controller-sourced live state where it exists, identity
      *  fields resolved (panel_id auto-derives when unset), else the persisted value. */
@@ -77,7 +80,7 @@ internal class ConfigValueProjection(
     /** Per-key HA-exposure flags for every HA-capable setting (for the inline expose pips). */
     fun haExposeJson(): String {
         val parts = SettingsRegistry.SPECS.filter { it.ha != null }.joinToString(",") { spec ->
-            "\"${spec.key}\":${config.haExposed(spec.key, spec.haExposedByDefault)}"
+            "\"${spec.key}\":${config.haExposed(spec.key)}"
         }
         return "{$parts}"
     }
@@ -128,10 +131,9 @@ internal class ConfigValueProjection(
         val adb = adbState()
         val live = configLiveValues()
         return "{\"settings\":${settingsValuesJson(withAdb(live, adb))}," +
-            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
+            "\"gesture_actions\":${jarr(gestureActions())}," +
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
-            "\"ha_area_user_override\":${config.haAreaUserOverride}," +
             centralStatusJson() +
             applyStateJson(adb) + "," +
             "\"renderer_pending\":${rendererPending?.let { jarr(it.sorted()) } ?: "null"}" +
@@ -167,26 +169,7 @@ internal class ConfigValueProjection(
     fun revisionValues(
         values: Map<String, String> = currentValues(),
         state: DashboardEntityBackupState = config.dashboardEntityBackupState(),
-    ): Map<String, String> = LinkedHashMap(values).apply {
-        put("$ENTITY_REVISION_PREFIX.instance_key", state.instanceKey)
-        put("$ENTITY_REVISION_PREFIX.instance_origin", state.instanceOrigin)
-        put("$ENTITY_REVISION_PREFIX.instance_uuid", state.instanceUuid)
-        put("$ENTITY_REVISION_PREFIX.dashboard_path", state.dashboardPath)
-        put("$ENTITY_REVISION_PREFIX.filter_ids", state.filterIds)
-        put("$ENTITY_REVISION_PREFIX.filter_enabled", state.filterEnabled.toString())
-        put("$ENTITY_REVISION_PREFIX.filter_owner", state.filterOwner)
-        put("$ENTITY_REVISION_PREFIX.learning_applied", state.learningApplied.toString())
-        put("$ENTITY_REVISION_PREFIX.applied_owner", state.appliedOwner)
-        put("$ENTITY_REVISION_PREFIX.overrides", state.overrides)
-        put("$ENTITY_REVISION_PREFIX.override_owner", state.overrideOwner)
-        if (state.servedAuthority.isNotEmpty() || state.servedInstance.isNotEmpty() ||
-            state.servedOrigin.isNotEmpty() || state.servedWantedIds.isNotEmpty()) {
-            put("$ENTITY_REVISION_PREFIX.served_authority", state.servedAuthority)
-            put("$ENTITY_REVISION_PREFIX.served_instance", state.servedInstance)
-            put("$ENTITY_REVISION_PREFIX.served_origin", state.servedOrigin)
-            put("$ENTITY_REVISION_PREFIX.served_wanted_ids", state.servedWantedIds)
-        }
-    }
+    ): Map<String, String> = LinkedHashMap(values).apply { putAll(state.revisionValues()) }
 
     fun concurrencyHash(values: Map<String, String> = currentValues()): String =
         io.panelassistant.android.config.ConfigHash.of(configConcurrencyValues(values))
@@ -216,7 +199,6 @@ internal class ConfigValueProjection(
         return "{" +
             mutation +
             "\"panel_id\":${s(config.panelId)}," +
-            "\"ha_area_user_override\":${config.haAreaUserOverride}," +
             "\"friendly_name\":${s(config.friendlyName)}," +
             "\"manufacturer\":${s(config.manufacturer)}," +
             "\"model\":${s(config.model)}," +
@@ -233,7 +215,7 @@ internal class ConfigValueProjection(
             "\"power_safety\":${powerAdvisory}," +
             // Registry-driven current values + per-key HA-exposure flags for the Configure form.
             "\"settings\":${settingsValuesJson(withAdb(renderedLiveValues(), adb))}," +
-            "\"gesture_actions\":${jarr(PanelGestures.performedActions)}," +
+            "\"gesture_actions\":${jarr(gestureActions())}," +
             "\"ha_expose\":${haExposeJson()}," +
             centralStatusJson() +
             haAreaCatalogJson()?.let { "\"ha_area_catalog\":$it," }.orEmpty() +
@@ -300,7 +282,7 @@ internal class ConfigValueProjection(
             val stepJson = spec.step?.toString() ?: nullJson
             val sized = spec.type == SettingType.STRING || spec.type == SettingType.PASSWORD
             val maxLengthJson = if (sized) spec.maxChars.toString() else nullJson
-            val exposed = if (isHa) config.haExposed(spec.key, spec.haExposedByDefault) else false
+            val exposed = isHa && config.haExposed(spec.key)
             val placeholderJson = placeholder?.let { s(it) } ?: nullJson
             val label = strings.resolve(spec.labelKey)
             val helpKey = spec.helpKeyFor(caps)
@@ -348,8 +330,4 @@ internal class ConfigValueProjection(
 
     private fun jarr(items: List<String>): String =
         "[" + items.joinToString(",") { Json.str(it) } + "]"
-
-    companion object {
-        internal const val ENTITY_REVISION_PREFIX = "_local.entity_state"
-    }
 }

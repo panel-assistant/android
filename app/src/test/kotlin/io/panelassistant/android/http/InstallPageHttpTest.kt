@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstallPageHttpTest {
-    @Test fun `install supplies the localized WebView guide action for asynchronous audits`() {
+    @Test fun `install carries the localized texts its script shows later for audits and failed restores`() {
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()
             fixture.enableInstallPage(root = false)
@@ -22,6 +22,7 @@ class InstallPageHttpTest {
                 val bridge = html.substringAfter("<script id=\"ha-i18n\" type=\"application/json\">").substringBefore("</script>")
                 val strings = org.json.JSONObject(bridge).getJSONObject("strings")
                 assertEquals("Wie und warum aktualisieren", strings.optString("dashboard.banner.webview_old.update_action"))
+                assertEquals("Der Profilneustart konnte nicht geplant werden. Versuche es erneut.", strings.optString("profiles.result.profile-restart-unavailable"))
             }
         }
     }
@@ -55,6 +56,10 @@ class InstallPageHttpTest {
                     assertTrue(html.contains("value=\"200\" style=\"width:96px\"${if (root) "" else " disabled"}>"))
                     assertEquals(root, html.contains("id=\"apk-allow\" checked"))
                     assertEquals(root, html.contains("id=\"uninst-pkg\""))
+                    // A display:none file input takes no focus, so its picker could not be opened from a keyboard.
+                    val pickers = Regex("<input type=\"file\"[^>]*>").findAll(html).map { it.value }.toList()
+                    assertEquals(if (root) 3 else 2, pickers.size)
+                    assertFalse(pickers.any { it.contains("display:none") })
                     assertTrue(html.contains("id=\"hand-back-home-button\""))
                     assertTrue(html.contains("href=\"api/v1/config/export\""))
                     assertTrue(html.contains("href=\"api/v1/diag\" data-op=\"diag\" data-relay-only data-file=\"diag.txt\""))

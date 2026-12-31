@@ -3,11 +3,14 @@ package io.panelassistant.android.persistence
 import android.content.Context
 import android.content.SharedPreferences
 import android.database.SQLException
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.util.Log
 import io.panelassistant.android.PreDatabaseSettings
 import io.panelassistant.android.dashboard.EntityCatalogEvidence
 import io.panelassistant.android.dashboard.EntityCatalogStore
+import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.storage.DatabaseBusyRetry
 import io.panelassistant.android.storage.StorageHealthRuntime
 import org.json.JSONArray
@@ -41,7 +44,6 @@ object AppState {
         val process = process(appContext)
         process.stores[namespace]?.let { return it }
         return process.admission.initializeWhenOpen {
-            if (process.legacyStoresSwept.compareAndSet(false, true)) deleteLegacyStores(appContext)
             process.stores.getOrCreate(namespace) {
                 val sqlite = SqliteNamespacePersistence(process.helper, namespace)
                 SqliteStatePreferences(
@@ -53,6 +55,7 @@ object AppState {
                     } else sqlite,
                     process.executor,
                     process.admission,
+                    afterChange = { EntityCatalogStorePreOpen.keepLastSettings(appContext) },
                 )
             }
         }
@@ -118,6 +121,22 @@ object AppState {
     ): Boolean = processes[context.applicationContext.packageName]?.helper
         ?.provesLegacyAutoIdentity(legacy, stable, path, record, ids) == true
 
+    /** The settings the running app holds, over an [older] copy. Reads no database: the caller has just found it damaged. */
+    internal fun inMemory(context: Context, older: SettingsInMemory?): SettingsInMemory {
+        val now = System.currentTimeMillis()
+        val changed = mutableSetOf<Pair<String, String>>()
+        val values = processes[context.packageName]?.stores?.snapshot().orEmpty().flatMap { (namespace, store) ->
+            val (held, changedKeys) = store.valuesAndChanges()
+            changedKeys.mapTo(changed) { namespace to it }
+            held.map { (key, value) ->
+                val (type, text) = encodeStateValue(value)
+                ConfigVault.StateRow(namespace, key, type, text, now)
+            }
+        }
+        return SettingsInMemory(values, changed - values.map { it.name }.toSet())
+            .over(older ?: SettingsInMemory(emptyList()), changed)
+    }
+
     fun quiesceForSelfReplace(context: Context, timeoutMs: Long): StateQuiescence? =
         process(context.applicationContext).quiesce(timeoutMs)
 
@@ -139,7 +158,7 @@ object AppState {
     private fun process(appContext: Context): ProcessState =
         processes.getOrCreate(appContext.packageName) {
             ProcessState(
-                helper = EntityCatalogStore(appContext),
+                helper = EntityCatalogStore(appContext, savesSettings = true),
                 executor = Executors.newSingleThreadExecutor(StateWriterThreadFactory()),
                 admission = StateMutationAdmission(),
             )
@@ -150,7 +169,6 @@ object AppState {
         val executor: ExecutorService,
         val admission: StateMutationAdmission,
         val stores: AtomicFactoryCache<String, SqliteStatePreferences> = AtomicFactoryCache(),
-        val legacyStoresSwept: AtomicBoolean = AtomicBoolean(),
     ) {
         fun quiesce(timeoutMs: Long): StateQuiescence? =
             quiesceStateWrites(admission) { flush(timeoutMs) }
@@ -198,40 +216,14 @@ object AppState {
     }
 
     private val processes = AtomicFactoryCache<String, ProcessState>()
-
-    /**
-     * XML stores builds before 1.0 kept beside SQLite: the per-namespace import sources, the downgrade
-     * journal's marker file and stores whose feature is gone. Every supported upgrade crossed a 0.9.x
-     * build that imported them, so they only hold stale copies, some of a Home Assistant credential.
-     */
-    internal val LEGACY_XML_STORES = listOf(
-        "", // applyRestoredRows opened an unnamed journal for a namespace not yet cached
-        "ha-paneld-auto-brightness-runtime",
-        "ha-paneld-auto-sleep-learning",
-        "ha-paneld-controller-state",
-        "ha-paneld-device-profiles",
-        "ha-paneld-live-setting-journal",
-        "ha-paneld-performance-binding",
-        "ha-paneld-power-safety-acknowledgement",
-        "ha-paneld-profile-calibration",
-        "ha-paneld-shizuku",
-        "ha-paneld-startup-recovery",
-        "ha-paneld-state-bridge",
-        "ha-paneld-wifi-stability",
-    )
-
-    private fun deleteLegacyStores(appContext: Context) {
-        LEGACY_XML_STORES.forEach { name ->
-            runCatching { appContext.deleteSharedPreferences(name) }
-                .onFailure { Log.w("ha-paneld/state", "could not delete legacy preference store", it) }
-        }
-    }
 }
 
 internal class AtomicFactoryCache<K : Any, V : Any> {
     private val values = ConcurrentHashMap<K, V>()
 
     operator fun get(key: K): V? = values[key]
+
+    fun snapshot(): Map<K, V> = values.toMap()
 
     fun snapshotValues(): List<V> = values.values.toList()
 
@@ -261,8 +253,10 @@ internal fun SharedPreferences.commitWithDurableVisibility(
 
 internal class SqliteStatePreferences(
     private val persistence: StateNamespacePersistence,
-    executor: ExecutorService,
+    private val executor: ExecutorService,
     private val admission: StateMutationAdmission = StateMutationAdmission(),
+    /** Runs on [executor], after the write of a change and once the change is in memory. */
+    private val afterChange: (() -> Unit)? = null,
 ) : DurableVisibilityPreferences {
     constructor(
         helper: EntityCatalogStore,
@@ -279,7 +273,12 @@ internal class SqliteStatePreferences(
     private val listeners = CopyOnWriteArraySet<SharedPreferences.OnSharedPreferenceChangeListener>()
     private val stateLock = Any()
     private val values: MutableMap<String, Any> = persistence.initialize().toMutableMap()
+    private val changedKeys = mutableSetOf<String>()
     private val writeQueue = OrderedStateWriteQueue(executor, persistence, values.toMap())
+
+    /** What is held, and every key that was set or removed since it was read. */
+    internal fun valuesAndChanges(): Pair<Map<String, Any>, Set<String>> =
+        synchronized(stateLock) { values.toMap() to changedKeys.toSet() }
 
     override fun getAll(): Map<String, *> = synchronized(stateLock) { values.toMap() }
 
@@ -375,13 +374,14 @@ internal class SqliteStatePreferences(
                 val changed = (before.keys + candidate.keys)
                     .filterTo(linkedSetOf()) { before[it] != candidate[it] }
                 val future = writeQueue.enqueue(
-                    StateMutation(clear, changes.toMap()),
                     candidate.toMap(),
+                    restamped = changes.keys intersect RESTAMPED_BY_EVERY_SAVE,
                     publishedOnlyWhenDurable = deferPublication,
                 )
                 if (!deferPublication) {
                     values.clear()
                     values.putAll(candidate)
+                    changedKeys += changed
                 }
                 PendingStateWrite(
                     changedKeys = changed,
@@ -396,8 +396,10 @@ internal class SqliteStatePreferences(
                 synchronized(stateLock) {
                     values.clear()
                     values.putAll(pending.candidate)
+                    changedKeys += pending.changedKeys
                 }
             }
+            afterChange?.let { runCatching { executor.execute(it) } }
             pending.changedKeys.forEach { key ->
                 listeners.forEach { it.onSharedPreferenceChanged(this@SqliteStatePreferences, key) }
             }
@@ -759,10 +761,16 @@ private fun scalarLong(database: SQLiteDatabase, sql: String, budget: ShutdownPr
     }
 }
 
+/** The keys to write; a null value removes its key. */
 internal data class StateMutation(
-    val clear: Boolean,
     val changes: Map<String, Any?>,
 )
+
+/**
+ * Saving one of these writes it even when unchanged, for the time of its row: `verifyLegacyAutoRows` compares that
+ * time with the scan that last confirmed the entity filter.
+ */
+private val RESTAMPED_BY_EVERY_SAVE = setOf("dashboard_entity_filter_ids")
 
 private data class PendingStateWrite(
     val changedKeys: Set<String>,
@@ -823,7 +831,6 @@ internal class PreDatabaseSettingsPersistence(
 }
 
 private fun MutableMap<String, Any>.applyMutation(mutation: StateMutation): Map<String, Any> = apply {
-    if (mutation.clear) clear()
     mutation.changes.forEach { (key, value) ->
         if (value == null) remove(key) else put(key, value)
     }
@@ -840,16 +847,24 @@ internal class OrderedStateWriteQueue(
 
     // Accessed only by the ordered executor: the namespace as the writes run so far define it. An ordinary write
     // is in memory whether or not its disk write succeeded; a durable-visibility write only once it is durable.
+    // Unless [reconcileRequired], it is also what the disk holds, so only what differs from it needs writing.
     private var prefix: Map<String, Any> = initial
 
     fun enqueue(
-        mutation: StateMutation,
         snapshot: Map<String, Any>,
+        restamped: Set<String> = emptySet(),
         publishedOnlyWhenDurable: Boolean = false,
     ): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
             val succeeded = runCatching {
-                if (reconcileRequired) persistence.replace(snapshot) else persistence.persist(mutation)
+                val changes = (prefix.keys + snapshot.keys)
+                    .filter { it in restamped || prefix[it] != snapshot[it] }
+                    .associateWith { snapshot[it] }
+                when {
+                    reconcileRequired -> persistence.replace(snapshot)
+                    changes.isEmpty() -> true
+                    else -> persistence.persist(StateMutation(changes))
+                }
             }.getOrDefault(false)
             reconcileRequired = !succeeded
             if (succeeded || !publishedOnlyWhenDurable) prefix = snapshot
@@ -858,14 +873,14 @@ internal class OrderedStateWriteQueue(
     }.getOrNull()
 
     /**
-     * Queue a complete snapshot behind all admitted mutations. Replacing even after successful writes
-     * makes shutdown a durability operation rather than only an executor-idle observation. It writes the
+     * Wait behind all admitted mutations and repair a failed one. Every successful write is already synced
+     * to storage ([EntityCatalogStore]'s settings connection), so nothing else is left to write. A repair writes the
      * namespace after exactly the writes queued before it: not memory at submission, which lacks a
      * durable-visibility write still in flight, and not memory when it runs, which holds later writes.
      */
     fun flush(): Future<Boolean>? = runCatching {
         executor.submit<Boolean> {
-            val succeeded = runCatching { persistence.replace(prefix) }.getOrDefault(false)
+            val succeeded = !reconcileRequired || runCatching { persistence.replace(prefix) }.getOrDefault(false)
             reconcileRequired = !succeeded
             succeeded
         }
@@ -896,8 +911,9 @@ private class SqliteNamespacePersistence(
     override fun initialize(): Map<String, Any> {
         require(namespace.isNotBlank()) { "state namespace must not be blank" }
         val values = linkedMapOf<String, Any>()
+        // Through a damaged index, settings can be missing without an error, and the app would store defaults over them.
         helper.readableDatabase.rawQuery(
-            "SELECT state_key,value_type,value_text FROM app_state WHERE namespace=?",
+            "SELECT state_key,value_type,value_text FROM app_state NOT INDEXED WHERE namespace=?",
             arrayOf(namespace),
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -909,21 +925,17 @@ private class SqliteNamespacePersistence(
 
     override fun persist(mutation: StateMutation): Boolean = writeTransaction {
         val revision = insertRevision(this, "app")
-        if (mutation.clear) delete("app_state", "namespace=?", arrayOf(namespace))
         mutation.changes.forEach { (key, value) ->
-            if (value == null) {
-                delete("app_state", "namespace=? AND state_key=?", arrayOf(namespace, key))
-            } else {
-                putValue(this, key, value, revision)
-            }
+            removeRows(this, key)
+            if (value != null) insertValue(this, key, value, revision)
         }
         pruneRevisions(this)
     }
 
     override fun replace(snapshot: Map<String, Any>): Boolean = writeTransaction {
         val revision = insertRevision(this, "app-reconcile")
-        delete("app_state", "namespace=?", arrayOf(namespace))
-        snapshot.forEach { (key, value) -> putValue(this, key, value, revision) }
+        removeRows(this)
+        snapshot.forEach { (key, value) -> insertValue(this, key, value, revision) }
         pruneRevisions(this)
     }
 
@@ -947,6 +959,8 @@ private class SqliteNamespacePersistence(
                 return true
             } catch (failure: Throwable) {
                 if (failure is SQLException && retry.admitRetry(failure, helper::isBusyRetryAbandoned)) continue
+                // The old row is gone before its replacement goes in, so only a damaged index can still hold the name.
+                if (failure is SQLiteConstraintException || failure is SQLiteDatabaseCorruptException) EntityCatalogStorePreOpen.keepDamageForNextStart(helper.appContext)
                 StorageHealthRuntime.recordDatabaseFailure("app_state:$namespace", failure)
                 return false
             }
@@ -964,39 +978,40 @@ private class SqliteNamespacePersistence(
         }
     }
 
-    private fun putValue(db: SQLiteDatabase, key: String, value: Any, revision: Long) {
-        val (type, text) = encode(value)
+    /**
+     * Removes the row of [key], or the whole group. A damaged index can name another setting's row, so the rows are found
+     * by a scan: in SQLite up to at least 3.32 `NOT INDEXED` does not stop a lookup by the whole key, but the `+` does. SQLite
+     * then deletes by row number, and a damaged number can be another setting's too. The right row is still there then.
+     */
+    private fun removeRows(db: SQLiteDatabase, key: String? = null) {
+        val where = if (key == null) "+namespace=?" else "+namespace=? AND +state_key=?"
+        val names = listOfNotNull(namespace, key).toTypedArray()
+        db.delete("app_state NOT INDEXED", where, names)
+        val left = db.rawQuery("SELECT 1 FROM app_state NOT INDEXED WHERE $where LIMIT 1", names).use { it.moveToFirst() }
+        if (left) throw SQLiteDatabaseCorruptException("a setting has the row number of another")
+    }
+
+    private fun insertValue(db: SQLiteDatabase, key: String, value: Any, revision: Long) {
+        val (type, text) = encodeStateValue(value)
         db.execSQL(
-            """INSERT OR REPLACE INTO app_state(
+            """INSERT INTO app_state(
                 namespace,state_key,value_type,value_text,updated_at,revision
             ) VALUES(?,?,?,?,?,?)""",
             arrayOf<Any?>(namespace, key, type, text, clock(), revision),
         )
     }
 
+    /** Groups restored together share a revision, so another group's rows can still need one of this group. */
     private fun pruneRevisions(db: SQLiteDatabase) {
         db.execSQL(
             """DELETE FROM app_state_revision
                WHERE namespace=? AND revision NOT IN (
-                   SELECT revision FROM app_state WHERE namespace=?
+                   SELECT revision FROM app_state NOT INDEXED
                ) AND revision < (
                    SELECT coalesce(max(revision),0)-? FROM app_state_revision WHERE namespace=?
                )""",
-            arrayOf<Any?>(namespace, namespace, REVISION_RETENTION, namespace),
+            arrayOf<Any?>(namespace, REVISION_RETENTION, namespace),
         )
-    }
-
-    private fun encode(value: Any): Pair<String, String> = when (value) {
-        is String -> "string" to value
-        is Int -> "int" to value.toString()
-        is Long -> "long" to value.toString()
-        is Float -> "float" to value.toString()
-        is Boolean -> "boolean" to if (value) "1" else "0"
-        is Set<*> -> {
-            require(value.all { it is String }) { "only string sets are supported" }
-            "string_set" to JSONArray(value.toList()).toString()
-        }
-        else -> error("unsupported state type ${value.javaClass.name}")
     }
 
     private companion object {
@@ -1004,7 +1019,20 @@ private class SqliteNamespacePersistence(
     }
 }
 
-private fun decodeStateValue(type: String, text: String?): Any = when (type) {
+internal fun encodeStateValue(value: Any): Pair<String, String> = when (value) {
+    is String -> "string" to value
+    is Int -> "int" to value.toString()
+    is Long -> "long" to value.toString()
+    is Float -> "float" to value.toString()
+    is Boolean -> "boolean" to if (value) "1" else "0"
+    is Set<*> -> {
+        require(value.all { it is String }) { "only string sets are supported" }
+        "string_set" to JSONArray(value.toList()).toString()
+    }
+    else -> error("unsupported state type ${value.javaClass.name}")
+}
+
+internal fun decodeStateValue(type: String, text: String?): Any = when (type) {
     "string" -> text.orEmpty()
     "int" -> text.orEmpty().toInt()
     "long" -> text.orEmpty().toLong()

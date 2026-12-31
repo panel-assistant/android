@@ -14,10 +14,14 @@ struct Outbound {
     uint32_t transport_id;
     std::vector<uint8_t> data;  // the URL for OPEN, the payload for TEXT and BINARY
 };
-/// The next request for the app's socket, waiting up to [timeout_ms]; false when none arrived.
+/// The next request for the app's socket, waiting up to [timeout_ms]; false when none arrived or wake()
+/// ended the wait.
 bool take(Outbound& out, int timeout_ms);
 /// The app's socket [transport_id] opened (OPEN), received a message (TEXT, BINARY) or closed (CLOSE).
 void deliver(uint32_t transport_id, uint8_t type, const uint8_t* data, size_t len, int64_t receive_time_us);
-/// Drop every queued request and wake a waiting take(); called after the client stops.
+/// End the current take(), or the next one that finds no request.
+void wake();
+/// Drop every queued request and any unanswered wake(), so the next client starts clean. It does not end a
+/// waiting take(); called after the client stops, when none is waiting.
 void reset();
 }  // namespace sendspin_bridge

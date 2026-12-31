@@ -11,6 +11,7 @@ import javax.jmdns.ServiceEvent
 import javax.jmdns.ServiceListener
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -19,6 +20,8 @@ import org.junit.Test
  * reach the network.
  */
 class ServiceTeardownDeadlineTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     @Test fun aRetiringMdnsResponderDoesNotHoldTheServiceStopPastItsDeadline() {
         val browser = JmDNS.create(InetAddress.getByName(LOOPBACK), "teardown-test-browser")
         val seen = CountDownLatch(1)
@@ -32,6 +35,9 @@ class ServiceTeardownDeadlineTest {
             }
             override fun serviceResolved(event: ServiceEvent) = Unit
         })
+        val retiring = CountDownLatch(1)
+        val allowGoodbye = java.util.concurrent.CompletableFuture<Unit>()
+        val released = CountDownLatch(1)
         val locksHeld = AtomicInteger()
         val advertiser = MdnsAdvertiser(
             context = ContextWrapper(null),
@@ -41,8 +47,20 @@ class ServiceTeardownDeadlineTest {
             runtimeHttpPort = 8888,
             acquireMulticastLock = {
                 locksHeld.incrementAndGet()
-                val release: () -> Unit = { locksHeld.decrementAndGet() }
+                val release: () -> Unit = {
+                    locksHeld.decrementAndGet()
+                    released.countDown()
+                }
                 release
+            },
+            createDns = { address, name ->
+                object : MdnsSendRetryDns(address, name) {
+                    override fun unregisterAllServices() {
+                        retiring.countDown()
+                        allowGoodbye.orTimeout(20, TimeUnit.SECONDS).join()
+                        super.unregisterAllServices()
+                    }
+                }
             },
             discoveryId = { "teardown-test-did" },
         )
@@ -51,7 +69,7 @@ class ServiceTeardownDeadlineTest {
             assertTrue("the browser never saw the advertisement", seen.await(10, TimeUnit.SECONDS))
             val service = PaneldService()
             fenceProcessExit(service)
-            installRuntime(service, idleCore(), idleCommands(), advertiser)
+            val runtime = installRuntime(service, idleCore(), idleCommands(), advertiser)
 
             try {
                 service.onDestroy()
@@ -60,13 +78,18 @@ class ServiceTeardownDeadlineTest {
                 // runtime stop cannot run here. On an overrun it is skipped, and nothing throws.
             }
 
-            val runtime = field(service, "runtime") as ServiceRuntimeOwner<*>
-            assertTrue("runtime teardown must finish inside the service deadline", runtime.isStopped())
+            // onDestroy may exhaust its main-thread budget under load. Join the shutdown it
+            // already queued while the responder still cannot send its goodbye.
+            assertTrue("responder retirement never started", retiring.await(10, TimeUnit.SECONDS))
+            assertTrue("runtime shutdown waited for the responder", runtime.shutdown(5_000) {
+                error("onDestroy did not queue shutdown")
+            })
+            assertTrue("service stop blocked until goodbye timed out", allowGoodbye.complete(Unit))
             assertTrue("the goodbye must still reach the network", removed.await(15, TimeUnit.SECONDS))
-            val released = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (locksHeld.get() != 0 && System.nanoTime() < released) Thread.sleep(20)
+            assertTrue("responder did not release its lock", released.await(10, TimeUnit.SECONDS))
             assertEquals("the retired responder must release its multicast lock", 0, locksHeld.get())
         } finally {
+            allowGoodbye.complete(Unit)
             advertiser.stop()
             browser.close()
         }
@@ -98,12 +121,13 @@ class ServiceTeardownDeadlineTest {
         core: PanelStateCore,
         commands: PanelCommandDispatcher,
         mdns: MdnsAdvertiser,
-    ) {
+    ): ServiceRuntimeOwner<Any> {
         val type = Class.forName("${PaneldService::class.java.name}\$NetworkRuntime")
         val pair = type.declaredConstructors.single().apply { isAccessible = true }.newInstance(core, commands, mdns)
         val owner = ServiceRuntimeOwner<Any>(pair, "test-runtime-lane")
-        owner.start { }
+        assertTrue(owner.start { }.get(5, TimeUnit.SECONDS))
         setField(service, "runtime", owner)
+        return owner
     }
 
     /**

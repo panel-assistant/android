@@ -59,7 +59,7 @@ internal class DirectConfigPost(
     private val onEntityTargetChanged: () -> Unit,
     private val setEntityLearningEnabled: (Boolean) -> Boolean,
     private val requestTameReconcileAfterCommit: () -> Boolean,
-    private val onHaAreaCommitted: () -> Unit,
+    private val chooseHaArea: suspend (String) -> Boolean,
     private val snapInvalidate: () -> Unit,
     private val onReconfigure: (Set<String>) -> Unit,
     private val configJson: (String, List<String>, List<String>, List<String>, String) -> String,
@@ -100,7 +100,8 @@ internal class DirectConfigPost(
             directMutationValues() to HaTrustedCertificatesAdmission.Current.of(config)
         }
         val currentHaUrl = certificateBaseline.haUrl
-        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline)
+        // Without the Area, which Home Assistant may state at any moment and this save itself moves below.
+        val admissionBaselineHash = io.panelassistant.android.config.ConfigHash.of(admissionBaseline - "ha_area")
         val offeredHaUrl = normalizedPost["ha_url_handover"]
         // Settle a handed-over Home Assistant URL before anything else looks at `ha_url`: every
         // admission decision below reads the posted parameters, and a handover that verified is an
@@ -160,7 +161,18 @@ internal class DirectConfigPost(
                 append(HaTrustedCertificatesAdmission.KEY, "")
             }
         }
-        val postedValues = p.names().associateWith { p[it].orEmpty() }
+        // The Area is never stored with the rest: Home Assistant moves the device ([chooseHaArea]) and states it back.
+        val postedValues = (p.names() - "ha_area").associateWith { p[it].orEmpty() }
+        val chosenArea = p["ha_area"]?.takeIf { it != config.haArea }
+        // The session is still the previous home's, so the move would reach the panel's device there.
+        if (chosenArea != null && haOriginChanges(currentHaUrl, p["ha_url"])) {
+            call.respondText(
+                """{"ok":false,"error":"ha-area-connection-change","message":"Save the Home Assistant connection first, then choose the area."}""",
+                ContentType.Application.Json,
+                HttpStatusCode.Conflict,
+            )
+            return
+        }
         val writesTrustBinding = "ha_url" in postedValues || "ha_url_handover" in postedValues ||
             HaTrustedCertificatesAdmission.KEY in postedValues
         SettingsRegistry.automaticBrightnessBoundsError(
@@ -192,7 +204,7 @@ internal class DirectConfigPost(
                 )
                 return
             }
-            val prerequisite = autoSleepHttpApi.prerequisite()
+            val prerequisite = autoSleepHttpApi.prerequisite(chosenArea)
             when (prerequisite.phase) {
                 HaPanelAreaPrerequisitePhase.ASSIGNED -> {
                     // A connection that changed during the check fails the admission baseline at commit.
@@ -219,7 +231,18 @@ internal class DirectConfigPost(
                     )
                     return
                 }
-                HaPanelAreaPrerequisitePhase.AUTH_FAILED, HaPanelAreaPrerequisitePhase.UNAVAILABLE -> {
+                HaPanelAreaPrerequisitePhase.AUTH_FAILED -> {
+                    call.respondText(
+                        autoSleepConfigErrorJson(
+                            "auto-sleep-sign-in-refused",
+                            "Home Assistant refused this panel's sign-in. Select Reconnect under Configure → Home Assistant connection.",
+                        ),
+                        ContentType.Application.Json,
+                        status = HttpStatusCode.ServiceUnavailable,
+                    )
+                    return
+                }
+                HaPanelAreaPrerequisitePhase.UNAVAILABLE -> {
                     call.respondText(
                         autoSleepConfigErrorJson(
                             "auto-sleep-prerequisite-unavailable",
@@ -272,7 +295,7 @@ internal class DirectConfigPost(
             )
         ) {
             call.respondText(
-                """{"ok":false,"error":"ha-sign-in-required","message":"Connect Home Assistant with Browser sign-in before selecting the Built-in renderer."}""",
+                """{"ok":false,"error":"ha-sign-in-required","message":"Sign in to Home Assistant before selecting the Built-in renderer."}""",
                 ContentType.Application.Json,
                 HttpStatusCode.Conflict,
             )
@@ -282,10 +305,19 @@ internal class DirectConfigPost(
             !DashboardIdleReturnPolicy.appliesTo(dashboardPackage ?: config.dashboardPackage)
         ) {
             call.respondText(
-                """{"ok":false,"error":"built-in-renderer-required","message":"Idle return is available only for the built-in renderer."}""",
+                """{"ok":false,"error":"built-in-renderer-required","message":"Idle return works only with the built-in renderer. Choose it under Dashboard app first."}""",
                 ContentType.Application.Json,
                 HttpStatusCode.BadRequest,
             )
+            return
+        }
+        // The Server step submits just the address. Leave handovers and established bindings alone.
+        val typedAddress = normalizedPost["ha_url"]
+        if (!certificateBaseline.hasCredentials && normalizedPost.names().size == 1 && !typedAddress.isNullOrBlank() &&
+            onboarding.isPageAddress(typedAddress)
+        ) {
+            val help = requireNotNull(SettingsRegistry.spec("ha_url")).help
+            call.respondText("ha_url: $help\n", status = HttpStatusCode.BadRequest)
             return
         }
         val configMutationTicket = InstallProgress.startConfigMutation()
@@ -302,6 +334,21 @@ internal class DirectConfigPost(
             return
         }
         try {
+        if (chosenArea != null) {
+            if (!call.origin.admitsExecution()) {
+                call.respondText(RestApiGate.OFF_BODY, ContentType.Application.Json, HttpStatusCode.Forbidden)
+                return
+            }
+            // Before anything is stored, so a refused Area refuses the whole save.
+            if (!chooseHaArea(chosenArea)) {
+                call.respondText(
+                    """{"ok":false,"error":"ha-area-refused","message":"Home Assistant did not change this panel's area. Check that the panel is connected to Panel Assistant and that the area still exists."}""",
+                    ContentType.Application.Json,
+                    HttpStatusCode.Conflict,
+                )
+                return
+            }
+        }
         lateinit var mutationPlan: DirectConfigMutationPlan
         // Partial-merge: apply ONLY keys present, so a fleet tool can set one field without clobbering
         // the rest. The UI form sends every key (blank = clear), preserving its full-replace behaviour.
@@ -315,9 +362,10 @@ internal class DirectConfigPost(
         var homeDashboardAppliedEarly = false
         var homeDashboardChangedEarly = false
         var rendererFailure: Throwable? = null
-        val liveApplied = ArrayList<String>()
+        val liveApplied = ArrayList<String>().apply { if (chosenArea != null) add("ha_area") }
         val livePending = ArrayList<String>()
         val liveRejected = ArrayList<String>()
+        var lockFailure: LiveSettingRequestOutcome? = null
         var directAdmissionStale = false
         var executionRefused = false
         var previous: ConfigBundle? = null
@@ -333,7 +381,7 @@ internal class DirectConfigPost(
                     // The effective settings hash omits the pending handover address. Compare the
                     // complete trust binding before using admission or its derived certificate clear.
                     if ((writesTrustBinding && HaTrustedCertificatesAdmission.Current.of(config) != certificateBaseline) ||
-                        io.panelassistant.android.config.ConfigHash.of(currentValues) != admissionBaselineHash ||
+                        io.panelassistant.android.config.ConfigHash.of(currentValues - "ha_area") != admissionBaselineHash ||
                         SettingsRegistry.automaticBrightnessBoundsError(
                             postedValues, config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
                         ) != null
@@ -488,6 +536,7 @@ internal class DirectConfigPost(
                             !io.panelassistant.android.control.liveOwnerDoor(config, key, value) -> null
                             else -> applySetting(key, value)
                         }
+                        if (key == "kiosk_lock" && outcome?.reason != null) lockFailure = outcome
                         if (outcome == null) {
                             liveRejected += key
                             return@dispatchDirectConfigLiveSettings
@@ -501,34 +550,6 @@ internal class DirectConfigPost(
                         )
                     }
                 }
-                val requestedHaArea = mutationPlan.changedLive
-                    .firstOrNull { it.first == "ha_area" }
-                    ?.second
-                    ?.trim()
-                val durableHaArea = requestedHaArea?.takeIf { requested ->
-                    saved && config.haArea == requested &&
-                        config.haAreaUserOverride == requested.isNotBlank()
-                }
-                if (requestedHaArea != null && durableHaArea == null) {
-                    // A pending live journal is not the Area authority: until the atomic Config commit
-                    // publishes both fields, HTTP must not call this saved or start Area-dependent work.
-                    liveApplied.remove("ha_area")
-                    livePending.remove("ha_area")
-                    if ("ha_area" !in liveRejected) liveRejected += "ha_area"
-                }
-                if (durableHaArea != null) {
-                    // commitRaw owns Area + override in one durable transaction. Only the matching
-                    // read-back may admit dependent work; a failed SQLite commit leaves both old values
-                    // visible and the response's live outcome remains rejected for an explicit retry.
-                    autoSleepHttpApi.noteAreaChanged()
-                }
-                if (!durableHaArea.isNullOrBlank()) {
-                    // Requested-area write-back, post-commit and in the background: admin sessions move
-                    // the device now; non-admin attempts fail closed inside and the request simply stands
-                    // (it retries when an admin next reads the ha-area endpoint). Afterwards adopt whatever HA actually reports — for a value HA
-                    // agrees with the override bit retires; a deliberate divergence is KEPT.
-                    onHaAreaCommitted()
-                }
                 saved
             }
         }
@@ -540,7 +561,7 @@ internal class DirectConfigPost(
             respondConfigMutation(
                 call,
                 "configuration-stale",
-                emptyList(),
+                liveApplied,
                 emptyList(),
                 emptyList(),
                 "Settings changed while this request was being checked. Reload and try again.",
@@ -549,10 +570,19 @@ internal class DirectConfigPost(
             return
         }
         if (!committed) {
-            call.respondText("configuration commit failed\n", status = HttpStatusCode.InternalServerError)
+            val notSaved = mutationPlan.changedKeys.toList()
+            respondConfigMutation(
+                call,
+                "commit-failed",
+                liveApplied,
+                emptyList(),
+                notSaved,
+                "Settings could not be durably accepted: ${notSaved.joinToString()}.",
+                HttpStatusCode.InternalServerError,
+            )
             return
         }
-        if (mutationPlan.isNoOp) {
+        if (mutationPlan.isNoOp && chosenArea == null) {
             respondConfigMutation(call, "no-op", emptyList(), emptyList(), emptyList(), null, ignored = ignored)
             return
         }
@@ -597,9 +627,12 @@ internal class DirectConfigPost(
                 liveApplied,
                 livePending,
                 liveRejected,
-                failureMessage,
+                lockFailure?.reason?.let { reason ->
+                    if (nothingSaved && liveRejected.size == 1) reason else "$failureMessage $reason"
+                } ?: failureMessage,
                 HttpStatusCode.InternalServerError,
                 ignored,
+                error = lockFailure?.error,
             )
             return
         }
@@ -729,6 +762,7 @@ internal class DirectConfigPost(
         httpStatus: HttpStatusCode = HttpStatusCode.OK,
         /** Posted keys this save did not write, each refused by [HaTrustedCertificatesAdmission]. */
         ignored: List<String> = emptyList(),
+        error: String? = null,
     ) {
         val resolvedMessage = message ?: when (status) {
             "no-op" -> "No settings changed."
@@ -746,8 +780,12 @@ internal class DirectConfigPost(
         )
         if (jsonResponse) {
             val body = configJson(status, applied, pending, rejected, resolvedMessage)
+            val extra = buildString {
+                if (ignored.isNotEmpty()) append(ignoredJson(ignored)).append(',')
+                if (error != null) append("\"error\":").append(Json.str(error)).append(',')
+            }
             call.respondText(
-                if (ignored.isEmpty()) body else "{" + ignoredJson(ignored) + "," + body.removePrefix("{"),
+                if (extra.isEmpty()) body else "{" + extra + body.removePrefix("{"),
                 ContentType.Application.Json,
                 httpStatus,
             )

@@ -18,9 +18,8 @@ class HaNetworkPathSurfaceContractTest {
     private val buildwatch by lazy { TestSources.asset("buildwatch.js").readText() }
 
     @Test fun theScriptAndTheKotlinPresentationShareOneCopy() {
-        assertTrue(buildwatch.contains("warning: \"${HaNetworkPathPresentation.BANNER_WARNING_PREFIX}\""))
-        assertTrue(buildwatch.contains("severe: \"${HaNetworkPathPresentation.BANNER_SEVERE_PREFIX}\""))
-        assertTrue(buildwatch.contains("\"${HaNetworkPathPresentation.BANNER_ADVICE}\""))
+        assertTrue(buildwatch.contains("\"${HaNetworkPathPresentation.BANNER_WARNING}\""))
+        assertTrue(buildwatch.contains("\"${HaNetworkPathPresentation.BANNER_SEVERE}\""))
         assertTrue(
             buildwatch.contains(
                 "\"${HaNetworkPathPresentation.BANNER_WARNING_SLOW_PREFIX.removePrefix("⚠ ")}. " +

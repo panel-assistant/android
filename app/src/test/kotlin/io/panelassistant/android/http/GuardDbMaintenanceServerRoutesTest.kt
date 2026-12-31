@@ -1,8 +1,10 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.GuardDbMaintenanceService
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import io.panelassistant.android.security.ApprovalBroker
+import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.util.GuardDbAppStaging
 import io.panelassistant.android.util.GuardDbArmManifest
 import io.panelassistant.android.util.GuardDbExactARefusalProof
@@ -16,6 +18,7 @@ import io.panelassistant.android.util.GuardDbSentinelState
 import io.panelassistant.android.util.GuardDbSentinelStore
 import io.panelassistant.android.util.GuardDbSettingsAuthority
 import io.panelassistant.android.util.GuardDbStartupSentinel
+import io.panelassistant.android.util.GuardDbSuccessorAlarm
 import io.ktor.client.request.header
 import io.ktor.client.request.get
 import io.ktor.client.request.post
@@ -33,6 +36,9 @@ import java.io.File
 import java.io.IOException
 import java.security.SecureRandom
 import java.util.ArrayDeque
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -93,6 +99,29 @@ class GuardDbMaintenanceServerRoutesTest {
             listOf("GUARDCANCEL ${fixture.session} 7", "GUARDCANCEL ${fixture.session} 7"),
             fixture.transport.commands.filter { it.startsWith("GUARDCANCEL ") },
         )
+    }
+
+    @Test fun `cancel accepts helper ERR INDETERMINATE cancel reply as indeterminate and settles on EMPTY`() = testApplication {
+        val fixture = fixture(GuardDbSentinelState.BASELINE_READY)
+        assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
+        assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
+        assertTrue(fixture.preparedStore.write(fixture.prepared))
+        install(fixture)
+        val body = generationBody(fixture.session, 7L)
+        suspend fun cancel() = client.post("/api/v1/guard-db/cancel") {
+            header(TEST_PEER_HEADER, DIRECT_PEER)
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        fixture.transport.currentStatus = fixture.staging().replace(" 1 STAGING ", " 7 STAGING ")
+        assertEquals(HttpStatusCode.Accepted, cancel().status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.transport.longResult = DaemonLongResult.Reply("ERR INDETERMINATE cancel")
+        val held = cancel()
+        assertEquals(HttpStatusCode.Accepted, held.status)
+        assertTrue(held.bodyAsText().contains("cancel-indeterminate-poll-status"))
+        assertTrue(fixture.preparedStore.load() is GuardDbPreparedArmLoad.Valid)
+        assertEquals(0, fixture.restartCalls)
     }
 
     @Test fun `cancel restarts once even when the settled reply fails`() = testApplication {
@@ -279,6 +308,80 @@ class GuardDbMaintenanceServerRoutesTest {
         assertTrue(response.bodyAsText().contains("\"outcome\":\"$terminalOutcome\""))
         assertEquals(1, fixture.transport.commands.count { it.startsWith("GUARDACTION ") })
         assertEquals(1, fixture.restartCalls)
+    }
+
+    @Test fun `approved finalize delivers its reply before the service exits`() = testApplication {
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val replyRead = CountDownLatch(1)
+        val exited = CountDownLatch(1)
+        var graceMs = 0L
+        val service = GuardDbMaintenanceService().apply {
+            publishSuccessorAlarm = { events += "alarm" }
+            sleep = {
+                graceMs = it
+                replyRead.await(10, TimeUnit.SECONDS)
+                events += "grace over"
+            }
+            exitProcess = {
+                events += "exit"
+                exited.countDown()
+            }
+        }
+        val fixture = fixture().apply { onFinalized = service::restartAfterReply }
+        application {
+            sendPipeline.intercept(ApplicationSendPipeline.Before) {
+                proceed()
+                events += "reply"
+            }
+        }
+        install(fixture)
+        val body = actionBody(fixture.session, 10L)
+        assertEquals(HttpStatusCode.Accepted, postAction(body, DIRECT_PEER).status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        repeat(2) { fixture.transport.statusReplies.add(fixture.aHealthy()) }
+        fixture.transport.statusReplies.add(fixture.finalized())
+        events.clear()
+
+        val response = postAction(body, DIRECT_PEER)
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("CANARY_PASSED", org.json.JSONObject(response.bodyAsText()).getString("outcome"))
+        assertEquals("the process outlives its reply", listOf("reply", "alarm"), events)
+        replyRead.countDown()
+        assertTrue("the process exits", exited.await(10, TimeUnit.SECONDS))
+        assertEquals("the process waits before it exits", listOf("reply", "alarm", "grace over", "exit"), events)
+        // The alarm starts the successor, which must find this process already gone.
+        assertTrue("grace was $graceMs ms", graceMs in 500L until GuardDbSuccessorAlarm.DELAY_MS)
+    }
+
+    @Test fun `an approved cancel restarts the service that serves it`() = testApplication {
+        val exited = CountDownLatch(1)
+        var alarms = 0
+        val service = GuardDbMaintenanceService().apply {
+            publishSuccessorAlarm = { alarms++ }
+            sleep = {}
+            exitProcess = { exited.countDown() }
+        }
+        val fixture = fixture(GuardDbSentinelState.BASELINE_READY)
+        assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
+        assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
+        assertTrue(fixture.preparedStore.write(fixture.prepared))
+        fixture.transport.currentStatus = fixture.empty()
+        install(fixture, service.maintenanceServer(
+            context = null, fixture.sentinel, GuardDbMaintenanceClient(fixture.transport), fixture.staging,
+            fixture.preparedStore, fixture.sentinelStore, fixture.security, bootstrapExport = null,
+        ))
+        suspend fun cancel() = client.post("/api/v1/guard-db/cancel") {
+            header(TEST_PEER_HEADER, DIRECT_PEER)
+            contentType(ContentType.Application.Json)
+            setBody(generationBody(fixture.session, 0L))
+        }
+        val broker = LocalApprovalBroker.instance.apply { clear() }
+        assertEquals(HttpStatusCode.Accepted, cancel().status)
+        assertEquals("nothing restarts before approval", 0, alarms)
+        assertTrue(broker.approve(broker.pending().single().id))
+        assertEquals(HttpStatusCode.OK, cancel().status)
+        assertEquals("the successor is scheduled", 1, alarms)
+        assertTrue("the process exits", exited.await(10, TimeUnit.SECONDS))
     }
 
     @Test fun `ARM commit revalidates exact custody authority and submits once after approval`() {
@@ -580,13 +683,25 @@ class GuardDbMaintenanceServerRoutesTest {
         }
     }
 
-    private fun ApplicationTestBuilder.install(fixture: Fixture) {
+    @Test fun `an unproven refusal is reported without asking for approval`() = testApplication {
+        val fixture = fixture().apply {
+            transport.currentStatus = waitARefusal()
+            refusalProven = false
+        }
+        install(fixture)
+        val refused = postRefusal(generationBody(fixture.session, 7L), DIRECT_PEER)
+        assertEquals(HttpStatusCode.Conflict, refused.status)
+        assertTrue(refused.bodyAsText().contains("exact-a-refusal-not-proven"))
+        assertTrue(fixture.broker.pending().isEmpty())
+    }
+
+    private fun ApplicationTestBuilder.install(fixture: Fixture, server: GuardDbMaintenanceServer = fixture.server) {
         application {
             intercept(ApplicationCallPipeline.Setup) {
                 context.mutableOriginConnectionPoint.remoteAddress =
                     context.request.headers[TEST_PEER_HEADER] ?: "127.0.0.1"
             }
-            fixture.server.configureGuardDbMaintenanceApplication(this)
+            server.configureGuardDbMaintenanceApplication(this)
         }
     }
 
@@ -635,9 +750,11 @@ class GuardDbMaintenanceServerRoutesTest {
         val broker = ApprovalBroker(monotonicMs = { 1_000L }, random = SecureRandom())
         val security = FakeSecurity()
         var restartCalls = 0
+        var onFinalized: () -> Unit = {}
         var exactFinal = true
         var exactFinalCalls = 0
         var refusalProofCalls = 0
+        var refusalProven = true
         var proof = GuardDbExactARefusalProof(aSha, 568L, bSha, 569L, "8".repeat(64))
         val proofReplies = ArrayDeque<GuardDbExactARefusalProof>()
         var exactManifestCalls = 0
@@ -714,7 +831,7 @@ class GuardDbMaintenanceServerRoutesTest {
             settingsAuthority = settingsAuthority,
             securityAuthorityEpoch = 41L,
         )
-        private val staging = GuardDbAppStaging(
+        val staging = GuardDbAppStaging(
             directory = directory,
             inspect = { null },
             syncDirectory = { true },
@@ -747,7 +864,10 @@ class GuardDbMaintenanceServerRoutesTest {
             sentinelStore = sentinelStore,
             security = security,
             broker = broker,
-            onFinalized = { restartCalls++ },
+            onFinalized = {
+                restartCalls++
+                onFinalized()
+            },
             currentBootNonce = { currentBoot },
             loadPrepared = { if (readStoredProof) preparedStore.load() else GuardDbPreparedArmLoad.Valid(loadedPrepared) },
             exactManifest = {
@@ -764,7 +884,11 @@ class GuardDbMaintenanceServerRoutesTest {
             },
             refusalProof = {
                 refusalProofCalls++
-                if (proofReplies.isEmpty()) proof else proofReplies.removeFirst()
+                when {
+                    !refusalProven -> null
+                    proofReplies.isEmpty() -> proof
+                    else -> proofReplies.removeFirst()
+                }
             },
             exactFinalStatus = { exactFinalCalls++; exactFinal },
         )

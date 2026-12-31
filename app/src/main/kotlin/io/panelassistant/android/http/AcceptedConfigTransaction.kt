@@ -26,6 +26,7 @@ import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.dashboard.EntityLearningManager
+import io.panelassistant.android.gesture.PanelGestures
 import io.panelassistant.android.util.InstallProgress
 import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.ktor.server.application.ApplicationCall
@@ -46,7 +47,7 @@ internal class ConfigLiveApplyRefused(
     val failedKey: String,
     val appliedKeys: List<String>,
     val pendingKeys: List<String> = emptyList(),
-) : IllegalStateException("$failedKey live apply refused")
+) : IllegalStateException("$failedKey: the panel did not accept this value")
 
 /** Ordered accepted-config commit and renderer effects shared by import, OAuth and restore. */
 internal class AcceptedConfigTransaction(
@@ -74,7 +75,7 @@ internal class AcceptedConfigTransaction(
         autoBrightnessHttpApi: AutoBrightnessHttpApi,
         onboarding: DirectConfigOnboarding,
         capabilities: () -> Capabilities,
-        onHaAreaCommitted: () -> Unit,
+        chooseHaArea: suspend (String) -> Boolean,
         pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome = { applySetting("network_adb", "true") },
         clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ ->
             io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
@@ -97,7 +98,7 @@ internal class AcceptedConfigTransaction(
         onEntityTargetChanged = onEntityTargetChanged,
         setEntityLearningEnabled = setEntityLearningEnabled,
         requestTameReconcileAfterCommit = requestTameReconcileAfterCommit,
-        onHaAreaCommitted = onHaAreaCommitted,
+        chooseHaArea = chooseHaArea,
         snapInvalidate = snapInvalidate,
         onReconfigure = onReconfigure,
         configJson = { status, applied, pending, rejected, message ->
@@ -131,13 +132,13 @@ internal class AcceptedConfigTransaction(
     ): ApplyAcceptedResult = withContext(Dispatchers.IO) {
         if (existingOperationTicket != null && !InstallProgress.owns(existingOperationTicket)) {
             return@withContext ApplyAcceptedResult.CompatibilityRefused(
-                "the owning panel operation is no longer active",
+                "The operation ended before the settings were stored. Try again.",
             )
         }
         val configMutationTicket = if (existingOperationTicket == null) {
             InstallProgress.startConfigMutation()
                 ?: return@withContext ApplyAcceptedResult.CompatibilityRefused(
-                    "another panel operation owns configuration admission",
+                    "Another panel operation is running. Try again when it finishes.",
                 )
         } else null
         try {
@@ -170,7 +171,8 @@ internal class AcceptedConfigTransaction(
                     return@synchronizedTransaction
                 }
                 // Another spelling of the stored address is no move: the learned route and sign-in stay.
-                val respelled = requested.withStoredHaUrlSpelling(config.haAuthSnapshot().url)
+                // The Area is Home Assistant's: no import, restore or rollback writes it.
+                val respelled = (requested - "ha_area").withStoredHaUrlSpelling(config.haAuthSnapshot().url)
                 val accepted = if (importCertificateOrigin != null) {
                     // Certificate delivery over the authenticated Home Assistant session can land while this import waits.
                     val current = HaTrustedCertificatesAdmission.Current.of(config)
@@ -288,7 +290,11 @@ internal class AcceptedConfigTransaction(
                     if (!applied.legacyAcknowledged) throw ConfigLiveApplyRefused("home_dashboard", appliedKeys.toList(), pendingKeys.toList())
                 }
                 for ((k, v) in phase.live) if (k != "home_dashboard") {
-                    val applied = applySetting(k, v)
+                    // The wave switch only shows whether the panel's wave does something, and writing it replaces the
+                    // wave's action. The gesture choices just stored, or a switch already so, need no such write.
+                    val applied = if (k == "wake_on_wave" &&
+                        (PanelGestures.OVERRIDES_KEY in accepted || v == config.wakeOnWave.toString())
+                    ) LiveSettingRequestOutcome.APPLIED else applySetting(k, v)
                     if (applied == LiveSettingRequestOutcome.APPLIED) appliedKeys += k
                     else if (applied.legacyAcknowledged) pendingKeys += k
                     publishDurableRevision()
@@ -419,6 +425,7 @@ internal class AcceptedConfigTransaction(
             appContext = appContext,
             config = config,
             currentValues = { transaction().values.currentValues() },
+            pendingValues = { transaction().values.pendingValues() },
             capabilities = capabilities,
             revisionValues = { values, state -> transaction().values.revisionValues(values, state) },
             commitConfig = RestoreConfigCommit { accepted, entityState, expectedRevision,

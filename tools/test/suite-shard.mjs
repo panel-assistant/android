@@ -34,7 +34,6 @@ export const SECONDS = {
   'one-of-several-menus.test.mjs': 53,
   'proximity-sensors-card.test.mjs': 48,
   'configure-embedded-oauth.test.mjs': 46,
-  'sidebar-download-links.test.mjs': 41,
   'entities-search-reachable-browser.test.mjs': 39,
   'configure-voice-microphone.test.mjs': 38,
   'configure-card-badges.test.mjs': 37,
@@ -47,6 +46,7 @@ export const SECONDS = {
   'configure-worthwhile-help.test.mjs': 30,
   'notification-images-browser.test.mjs': 28,
   'configure-connection.test.mjs': 27,
+  'accessibility.test.mjs': 27,
   'page-errors-over-socket.test.mjs': 25,
 };
 const DEFAULT_SECONDS = 5;

@@ -1,35 +1,38 @@
 name: Wake-word prebuilt
 run-name: Wake-word prebuilt · ${{ github.head_ref || github.ref_name }}
 
-# libhapaneld_mww.so is committed prebuilt so the app build does not compile TFLite Micro. This workflow
-# rebuilds it from the vendored sources with the pinned NDK whenever those sources, the build script or
-# the committed libraries change, and fails unless the result is byte-identical. CI's release split
+# libhapaneld_mww.so and libhapaneld_apm.so are committed prebuilt so the app build does not compile TFLite
+# Micro or WebRTC. This workflow rebuilds both from the vendored sources with the pinned NDK whenever those
+# sources, the build scripts or the committed libraries change, and fails unless the result is byte-identical. CI's release split
 # separately verifies that the committed libraries still match the sources recorded in the manifest.
 on:
   pull_request:
     paths:
       - '.github/workflows/wakeword-prebuilt.yml'
       - 'app/src/main/cpp/microwakeword/**'
+      - 'app/src/main/cpp/voiceprocessing/**'
       - 'app/src/main/jniLibs/**'
       - 'tools/wakeword/**'
+      - 'tools/voiceprocessing/**'
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]+.[0-9]+']
     paths:
       - '.github/workflows/wakeword-prebuilt.yml'
       - 'app/src/main/cpp/microwakeword/**'
+      - 'app/src/main/cpp/voiceprocessing/**'
       - 'app/src/main/jniLibs/**'
       - 'tools/wakeword/**'
+      - 'tools/voiceprocessing/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Branch and PR updates supersede their predecessors. Main checks belong to a
-# commit, so later pushes cannot evict a release cut even while it is pending.
-# Tags, manual trials and schedules each retain their own independent run.
+# Keep every release source commit's push checks, even while pending.
+# Only pull requests supersede earlier runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))) && 'latest' || github.run_id }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || github.event_name == 'pull_request' && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   rebuild:
@@ -82,6 +85,9 @@ jobs:
 
       - name: Rebuild and compare with the committed libraries
         run: tools/wakeword/build-prebuilt.sh check
+
+      - name: Rebuild and compare the committed voice processing libraries
+        run: tools/voiceprocessing/build-prebuilt.sh check
 
   # Warns, never fails, when this push to main has taken longer than the workflow's budget in
   # .github/ci-budget.json, or when one of its set-up steps took longer than the per-step budget, so a

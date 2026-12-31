@@ -115,7 +115,7 @@ class ZigbeeControllerTest {
     }
 
     @Test fun runningGatewayReassertsKnownCoordinatorRoleWithoutSpawningAnotherGuard() {
-        val daemon = GatewayDaemon(state(nativeFiles, running = true), "Coordinator")
+        val daemon = GatewayDaemon(state(nativeFiles, running = true, guard = true), "Coordinator")
         val root = FakeRootShell()
         val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
         assertTrue(controller.reconcile(true))
@@ -167,7 +167,7 @@ class ZigbeeControllerTest {
 
     @Test fun otherLayoutsKeepTheRoleOnlyJoin() {
         for (files in listOf(managedZigbeeFiles, nativeFiles)) {
-            val daemon = GatewayDaemon(state(files, running = true), "Coordinator")
+            val daemon = GatewayDaemon(state(files, running = true, guard = true), "Coordinator")
             val root = FakeRootShell()
             assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true, requestJoin = true))
             assertEquals(listOf(repeater), root.ran)
@@ -229,11 +229,26 @@ class ZigbeeControllerTest {
     }
 
     @Test fun explicitOnRetainsBestEffortRepeaterNudgeWhenStartupBrokerIsUnavailable() {
-        val daemon = GatewayDaemon(state(nativeFiles, running = true))
+        val daemon = GatewayDaemon(state(nativeFiles, running = true, guard = true))
         val root = FakeRootShell()
         assertTrue(ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon).reconcile(true))
         assertTrue(root.ran.single().contains("network-role/switch"))
         assertNoZigbeeRootReads(root)
+    }
+
+    @Test fun managedContainmentRequiresBothGuardAndGatewayToStop() {
+        for ((after, result) in listOf(
+            state(guard = true) to ZigbeeContainmentResult.FAILED,
+            state(running = true) to ZigbeeContainmentResult.FAILED,
+            state() to ZigbeeContainmentResult.COMPLETE,
+        )) {
+            val daemon = GatewayDaemon(state(guard = true))
+            val root = FakeRootShell(onRun = { daemon.state = after })
+            val controller = ZigbeeController(fakeProfile(zigbeeGatewayDir = dir), root, daemon)
+            val source = AndroidZigbeeGatewayHealthSource(dir, controller, root, daemon) { null }
+            assertEquals(result, source.contain(ZigbeeGatewayLayout.MANAGED), after.toString())
+            assertEquals(listOf("sh $dir/run_guard_process.sh stop"), root.ran)
+        }
     }
 
     @Test fun unknownReadBackCannotProveManagedContainmentComplete() {

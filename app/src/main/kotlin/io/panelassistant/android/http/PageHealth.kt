@@ -8,11 +8,9 @@ import io.panelassistant.android.control.PowerSafetyAdvisory
 import io.panelassistant.android.control.PowerSafetyAdvisoryPolicy
 import io.panelassistant.android.control.PowerSafetyAssessment
 import io.panelassistant.android.control.PrivilegedRouteObservation
+import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.Config
-import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
-import io.panelassistant.android.dashboard.SchemaReconcileAction
 import io.panelassistant.android.haUrl
-import io.panelassistant.android.util.UpdateChecker
 
 /** Shared health observations and findings for page, setup and status projections. */
 internal class PageHealth(
@@ -56,6 +54,8 @@ internal class PageHealth(
         val webView: PanelInfo.WebViewStatus,
         val hasRenderer: Boolean,
         val homeAssistantConfigured: Boolean,
+        /** The built-in dashboard is in use (chosen or Auto) and has no Home Assistant address to open. */
+        val addressMissing: Boolean = false,
     )
 
     /**
@@ -75,40 +75,19 @@ internal class PageHealth(
         PanelInfo.dashboardRenderers(appContext, config.dashboardPackage, config.haUrl).isNotEmpty(),
         // Set up for Home Assistant: Panel Assistant has reached this panel.
         config.panelAssistantConnectionSeen,
+        config.haUrl.isBlank() && (config.dashboardPackage.isBlank() || config.dashboardPackage == SystemController.BUILTIN_DASHBOARD),
     )
 
-    /** The schema-version detail to warn about when a downgrade reset config to defaults (the last
-     *  reconcile was PRESERVED_FRESH), else null. Stable after boot — the reconcile runs once at store
-     *  construction — so the warning clears only on the next start at the current schema. */
-    fun schemaRollbackVersions(): Pair<Int, Int>? {
-        // Suppressed when the config vault refilled the fresh store: this warning exists to tell an owner
-        // their settings may have reset and to check them, and once they have been recovered that is both
-        // untrue and actionless. A warning demanding no action teaches people to ignore warnings. The
-        // event itself remains visible in diagnostics.
-        if (EntityCatalogStorePreOpen.lastConfigRestore != null) return null
-        return EntityCatalogStorePreOpen.lastSchemaReconcile
-            ?.takeIf { it.action == SchemaReconcileAction.PRESERVED_FRESH }
-            ?.let { it.fromVersion to it.toVersion }
-    }
-
-    private fun schemaRollbackDetail(): String? = schemaRollbackVersions()
-        ?.let { (from, to) -> "schema $from → $to" }
-
     /** HealthAudit findings for a render surface. The shared (WebView-too-old, no-renderer) inputs come from
-     *  the request snapshot; [webViewDisplay] (the version string to show) and [updates] stay per-surface —
-     *  the Install tab passes no updates, GET /api/v1/status the unfiltered list, and the dashboard banner
-     *  the ignore-filtered list. */
+     *  the request snapshot; [webViewDisplay] (the version string to show) stays per-surface. */
     fun healthFindings(
         h: Inputs,
         webViewDisplay: String,
-        updates: List<UpdateChecker.UpdateInfo>,
     ): List<HealthAudit.Finding> = HealthAudit.evaluate(
         webViewTooOld = h.webView.tooOld,
         webViewDisplay = webViewDisplay,
         hasRenderer = h.hasRenderer,
         homeAssistantConfigured = h.homeAssistantConfigured,
-        updates = updates,
-        schemaRolledBack = schemaRollbackDetail() != null,
-        schemaRollbackDetail = schemaRollbackDetail() ?: "",
+        addressMissing = h.addressMissing,
     )
 }

@@ -102,7 +102,7 @@ class TouchSoundOriginTest {
         assertEquals(TouchSoundResolution(true, TouchSoundOrigin.ADOPTED), resolved)
         // Nothing about resolving touched the store, so an older build reading `active` still finds it.
         assertEquals(true, store.active)
-        assertEquals(listOf("retire-legacy-stream"), store.writes)
+        assertEquals(emptyList<String>(), store.writes)
     }
 
     @Test fun anUnresolvedPanelHasNoRecordToReport() {
@@ -122,10 +122,6 @@ class TouchSoundOriginTest {
         override fun saveDisabledAndClearPrior(): Boolean {
             writes += "save-disabled"
             active = false
-            return true
-        }
-        override fun retireLegacyStreamState(): Boolean {
-            writes += "retire-legacy-stream"
             return true
         }
     }

@@ -3,6 +3,8 @@ package io.panelassistant.android.persistence
 import android.content.Context
 import io.panelassistant.android.DashboardEntityBackupState
 import io.panelassistant.android.dashboard.EntityCatalogStore
+import io.panelassistant.android.dashboard.readIgnoredDashboardIssues
+import io.panelassistant.android.dashboard.readLiveCatalog
 import io.panelassistant.android.dashboard.readThenClose
 import io.panelassistant.android.util.DashboardPath
 import io.panelassistant.android.util.Json
@@ -25,9 +27,7 @@ internal interface DashboardIssueCustody {
 }
 
 internal class CatalogDashboardIssueCustody(private val context: Context) : DashboardIssueCustody {
-    override fun export() = readThenClose(EntityCatalogStore(context), { it.close() }) {
-        it.exportIgnoredDashboardIssues()
-    }
+    override fun export() = readLiveCatalog(context, ::readIgnoredDashboardIssues)
 
     override fun restore(rows: List<DashboardIgnoredIssue>) =
         readThenClose(EntityCatalogStore(context), { it.close() }) { it.restoreIgnoredDashboardIssues(rows) }

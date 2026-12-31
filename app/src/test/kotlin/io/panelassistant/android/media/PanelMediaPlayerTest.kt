@@ -118,6 +118,25 @@ class PanelMediaPlayerTest {
         assertEquals("playing", h.state())
     }
 
+    @Test fun theGestureTogglesTheMediaAndWithNoneDoesNothing() {
+        val h = Harness()
+        h.player.playPause()
+        assertEquals("idle", h.state())
+        h.player.command(PanelMediaCommand.Play(url, announce = false))
+        h.last().onPrepared()
+        h.player.playPause()
+        assertEquals("paused", h.state())
+        h.player.playPause()
+        assertEquals("playing", h.state())
+        // Pressed while a voice turn holds the media: it stays paused once the turn is over.
+        h.player.hold(PanelMediaPlayer.Hold.VOICE, true)
+        h.player.playPause()
+        h.player.hold(PanelMediaPlayer.Hold.VOICE, false)
+        assertEquals("paused", h.state())
+        h.player.playPause()
+        assertEquals("playing", h.state())
+    }
+
     @Test fun mediaPreparedDuringAHoldWaitsForItToEnd() {
         val h = Harness()
         h.player.command(PanelMediaCommand.Play(url, announce = false))
@@ -180,6 +199,19 @@ class PanelMediaPlayerTest {
         assertTrue(h.player.command(PanelMediaCommand.Play(url, announce = true)))
         assertEquals("the streamed one reaches the lane with its stream id", listOf("s1", null), h.streamed)
         assertTrue("a streamed announcement opens no media stream", h.streams.isEmpty())
+    }
+
+    @Test fun aBroadcastSenderIsReadAndABadOneOnlyLosesTheName() {
+        fun sender(value: String?): String? {
+            val sent = if (value == null) "" else ""","sender":$value"""
+            val play = PanelMediaCommand.parse(JSONObject("""{"action":"play","url":"$url","announce":true,"stream":true,"stream_id":"s1"$sent}"""))
+            assertEquals("the sound still plays", "s1", (play as PanelMediaCommand.Play).stream)
+            return play.sender
+        }
+        assertEquals("Alex", sender("\"Alex\""))
+        assertEquals("x".repeat(64), sender("\"${"x".repeat(64)}\""))
+        assertEquals("a character is not a UTF-16 unit", "\uD83C\uDFE0".repeat(64), sender("\"${"\uD83C\uDFE0".repeat(64)}\""))
+        for (bad in listOf(null, "null", "7", "true", "{}", "\"\"", "\" \"", "\"${"x".repeat(65)}\"")) assertNull("$bad", sender(bad))
     }
 
     @Test fun commandsParseExactlyTheSection18Shapes() {

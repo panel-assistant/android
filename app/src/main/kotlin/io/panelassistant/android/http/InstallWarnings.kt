@@ -33,17 +33,12 @@ internal fun installWarning(
         f.detail, strings, manageInstall = false, profileId = profileId(), webViewPolicy = webViewPolicy(),
     )
     HealthAudit.Kind.NO_RENDERER -> noRendererNotice(
-        strings,
+        f, strings,
         action = if (canInstallCompanion) """<button class="pbtn" onclick="installComp('companion','update',this)">${esc(strings.get("install.warning.no_renderer.install_companion"))}</button> <span class="muted">${esc(strings.get("install.warning.no_renderer.progress"))}</span>""" else "",
     )
-    HealthAudit.Kind.UPDATE -> "" // shown in the Managed-components card, not as a top warning
-    HealthAudit.Kind.SCHEMA_ROLLED_BACK -> schemaRollbackNotice(f.detail, strings)
 }
 
 /** Visible "this needs root" notice for a root-gated card/control group — shown (never hidden) so a
  *  no-root user sees the feature and what root would unlock, next to controls rendered disabled. */
 internal fun rootLockBanner(unlocks: String, strings: AppStrings, attrs: String = ""): String =
     titled(NoticeSeverity.UNAVAILABLE, formattedString(strings, "install.lock.root_required", "detail" to unlocks), attrs = attrs).html(strings)
-
-internal fun privilegedLockBanner(unlocks: String, strings: AppStrings): String =
-    titled(NoticeSeverity.UNAVAILABLE, formattedString(strings, "install.lock.privileged_required", "detail" to unlocks)).html(strings)

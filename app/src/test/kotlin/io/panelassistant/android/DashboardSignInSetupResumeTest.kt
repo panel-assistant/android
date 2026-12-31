@@ -24,7 +24,7 @@ class DashboardSignInSetupResumeTest {
     }
 
     private fun signInPageShowing() {
-        rig.set("signInShownForUrl", DashboardRendererRig.HA)
+        rig.signInUrl = DashboardRendererRig.HA
         rig.show(RecordingWebView("http://192.0.2.10:8888/api/v1/ha/oauth/panel-start"), committed = null)
         rig.phase = RendererPhase.SIGN_IN
     }

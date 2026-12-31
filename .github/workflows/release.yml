@@ -46,10 +46,17 @@ jobs:
           fetch-depth: 0
 
       - name: Validate release tag and source commit
-        run: |
+        run: &validate-source |
           if [ "${#RELEASE_TAG}" -gt 64 ] || [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(rc|preview)[1-9][0-9]*)?$ ]]; then
             echo "::error::Release tag is not an accepted vX.Y.Z, vX.Y.Z-previewN or vX.Y.Z-rcN version: $RELEASE_TAG"
             exit 1
+          fi
+          major=${BASH_REMATCH[1]}
+          minor=${BASH_REMATCH[2]}
+          source_branch=main
+          # Compare canonical decimal components without overflowing shell arithmetic.
+          if [[ -n ${BASH_REMATCH[4]} && $major != 0 && ! ( $major == 1 && $minor == [01] ) ]]; then
+            source_branch="release/$major.$minor"
           fi
           if ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
             echo "::error::Candidate release tag is not a valid Git tag ref: $RELEASE_TAG"
@@ -62,13 +69,14 @@ jobs:
           fi
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             git fetch --no-tags origin \
-              '+refs/heads/main:refs/remotes/origin/main'
-            if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main; then
-              echo "::error::Release tag $RELEASE_TAG points to $source_commit, which is not on origin/main."
+              "+refs/heads/$source_branch:refs/remotes/origin/$source_branch"
+            if ! git merge-base --is-ancestor "$source_commit" "refs/remotes/origin/$source_branch"; then
+              echo "::error::Release tag $RELEASE_TAG points to $source_commit, which is not on origin/$source_branch."
               exit 1
             fi
           fi
           echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"
+          echo "SOURCE_BRANCH=$source_branch" >> "$GITHUB_ENV"
 
       - name: Validate release catalogue provenance
         run: |
@@ -135,11 +143,11 @@ jobs:
         run: tools/tests/release_workflow_test.sh
 
       # Expensive app, lint, host, dependency-integrity and security analysis run when the exact source
-      # lands on main. The tag workflow consumes their latest results instead of rerunning them, while
+      # lands on the selected branch. The tag workflow consumes their latest results instead of rerunning them, while
       # the package jobs independently create release inputs from a clean checkout of the exact tag. They
       # restore, read-only, the release Gradle home that CI writes on main for the same build files.
-      # The tag may be pushed together with main, so the package jobs build while main's checks still
-      # run. Besides the named checks, every workflow the main push started for this commit must pass,
+      # The tag may be pushed together with the branch, so the package jobs build while checks still
+      # run. Besides the named checks, every workflow the branch push started for this commit must pass,
       # including path-filtered ones such as instrumentation and UI layout that have no fixed name here.
       - name: Require clean integrated checks for the source commit
         env:
@@ -161,18 +169,21 @@ jobs:
           max_attempts=150
           sleep_seconds=10
           for ((attempt = 1; attempt <= max_attempts; attempt++)); do
-            # Every page: nightly runs add check-runs, so a commit's push lint success can sit past the first 100.
-            checks="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SOURCE_COMMIT/check-runs?per_page=100" --jq '.check_runs[]' \
-              | jq -cs '{check_runs: .}')"
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SOURCE_COMMIT&event=push&branch=$SOURCE_BRANCH&per_page=100")"
+            latest_runs="$(jq -c --arg branch "$SOURCE_BRANCH" --arg source "$SOURCE_COMMIT" \
+              '[.workflow_runs[] | select(.head_sha == $source and .head_branch == $branch and .event == "push")]
+               | group_by(.workflow_id) | map(max_by(.id))' <<<"$runs")"
+            # A commit can have checks on multiple branches and nightly runs. Only the latest
+            # push suites for this branch can supply the required checks.
+            checks="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SOURCE_COMMIT/check-runs?filter=all&per_page=100" --jq '.check_runs[]' \
+              | jq -cs --argjson runs "$latest_runs" '
+                  ($runs | map(.check_suite_id | numbers)) as $suites
+                  | map(select(.check_suite.id as $id | $suites | index($id)))')"
             pending=()
             for name in "${required_checks[@]}"; do
-              # Android lint also runs nightly on the same commit. Any exact-source success counts for it, so a
-              # later nightly that timed out cannot refuse a commit whose push lint passed; the main push Lint
-              # run itself must still pass in the workflow-run check below. Every other check is judged latest.
               latest="$(jq -c --arg name "$name" --arg source "$SOURCE_COMMIT" \
-                '[.check_runs[] | select(.name == $name and .head_sha == $source and .app.slug == "github-actions")]
-                 | (if $name == "Android lint" then map(select(.status == "completed" and .conclusion == "success")) | max_by(.id) else null end)
-                   // max_by(.id) // {}' <<<"$checks")"
+                'map(select(.name == $name and .head_sha == $source and .app.slug == "github-actions"))
+                 | max_by(.id) // {}' <<<"$checks")"
               status="$(jq -r '.status // "pending"' <<<"$latest")"
               conclusion="$(jq -r '.conclusion // "pending"' <<<"$latest")"
               if [ "$status" = completed ]; then
@@ -184,14 +195,10 @@ jobs:
                 pending+=("$name ($status)")
               fi
             done
-            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SOURCE_COMMIT&event=push&branch=main&per_page=100")"
-            latest_runs="$(jq -c --arg source "$SOURCE_COMMIT" \
-              '[.workflow_runs[] | select(.head_sha == $source and .head_branch == "main" and .event == "push")]
-               | group_by(.workflow_id) | map(max_by(.id))' <<<"$runs")"
             failed="$(jq -r '.[] | select(.status == "completed" and ((.conclusion == "success" or .conclusion == "skipped") | not))
               | "\(.name) completed as \(.conclusion) (\(.html_url))"' <<<"$latest_runs")"
             if [ -n "$failed" ]; then
-              echo "::error::A main push workflow for $SOURCE_COMMIT did not pass: ${failed//$'\n'/; }"
+              echo "::error::A $SOURCE_BRANCH push workflow for $SOURCE_COMMIT did not pass: ${failed//$'\n'/; }"
               exit 1
             fi
             while IFS= read -r line; do
@@ -228,29 +235,7 @@ jobs:
           fetch-depth: 0
 
       - name: Validate release tag and source commit
-        run: |
-          if [ "${#RELEASE_TAG}" -gt 64 ] || [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(rc|preview)[1-9][0-9]*)?$ ]]; then
-            echo "::error::Release tag is not an accepted vX.Y.Z, vX.Y.Z-previewN or vX.Y.Z-rcN version: $RELEASE_TAG"
-            exit 1
-          fi
-          if ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
-            echo "::error::Candidate release tag is not a valid Git tag ref: $RELEASE_TAG"
-            exit 1
-          fi
-          source_commit=$(git rev-parse HEAD)
-          if [[ ! "$source_commit" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Checked-out source did not resolve to one commit."
-            exit 1
-          fi
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            git fetch --no-tags origin \
-              '+refs/heads/main:refs/remotes/origin/main'
-            if ! git merge-base --is-ancestor "$source_commit" refs/remotes/origin/main; then
-              echo "::error::Release tag $RELEASE_TAG points to $source_commit, which is not on origin/main."
-              exit 1
-            fi
-          fi
-          echo "SOURCE_COMMIT=$source_commit" >> "$GITHUB_ENV"
+        run: *validate-source
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -279,20 +264,6 @@ jobs:
 
       - name: Restore the release Gradle home
         uses: ./.github/actions/release-gradle-home
-
-      - name: Set up Node.js 22.23.2
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22.23.2
-
-      - name: Verify profile-editor dependency graph and bundle
-        working-directory: tools/profile-editor
-        run: |
-          expected_npm=$(node -p 'require("./package.json").packageManager.split("@").at(-1)')
-          test "$(npm --version)" = "$expected_npm"
-          npm ci --ignore-scripts --audit=false --fund=false
-          npm run check
-          npm run sbom -- --output ../../release-input/profile-editor-runtime.cdx.json
 
       - name: Build root helper release assets
         run: |
@@ -429,7 +400,7 @@ jobs:
       - name: Restore the release Gradle home
         uses: ./.github/actions/release-gradle-home
 
-      # The fatal-only release lint pass is skipped: the Lint workflow lints this exact commit on main,
+      # The fatal-only release lint pass is skipped: the Lint workflow lints this exact commit on its source branch,
       # and the verify job refuses to publish unless that check passed.
       - name: Build release APK
         if: matrix.target == 'webview'
@@ -545,7 +516,6 @@ jobs:
             gecko-arm64-v8a.apk gecko-arm64-v8a.cdx.json gecko-armeabi-v7a.apk gecko-armeabi-v7a.cdx.json \
             generate_install_descriptor.py \
             panel-assistant-unsigned.apk \
-            profile-editor-runtime.cdx.json \
             release-body.md)
           actual=$(find release-input -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
           if [ "$actual" != "$expected" ]; then
@@ -555,7 +525,7 @@ jobs:
           fi
           (
             cd release-input
-            sha256sum android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk profile-editor-runtime.cdx.json release-body.md gecko-arm64-v8a.apk gecko-arm64-v8a.cdx.json gecko-armeabi-v7a.apk gecko-armeabi-v7a.cdx.json > MANIFEST.sha256
+            sha256sum android-gradle-runtime.cdx.json generate_install_descriptor.py panel-assistant-unsigned.apk release-body.md gecko-arm64-v8a.apk gecko-arm64-v8a.cdx.json gecko-armeabi-v7a.apk gecko-armeabi-v7a.cdx.json > MANIFEST.sha256
           )
           sha256=$(sha256sum release-input/MANIFEST.sha256 | cut -d' ' -f1)
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
@@ -607,7 +577,6 @@ jobs:
             gecko-arm64-v8a.apk gecko-arm64-v8a.cdx.json gecko-armeabi-v7a.apk gecko-armeabi-v7a.cdx.json \
             generate_install_descriptor.py \
             panel-assistant-unsigned.apk \
-            profile-editor-runtime.cdx.json \
             release-body.md)
           actual=$(find release-input -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
           if [ "$actual" != "$expected" ]; then
@@ -665,7 +634,6 @@ jobs:
           build_tools="$ANDROID_HOME/build-tools/36.0.0"
           apk_name="panel-assistant-${RELEASE_TAG}-manual-setup-required.apk.bin"
           android_sbom_name="ha-paneld-${RELEASE_TAG}-android-gradle-runtime.cdx.json"
-          profile_editor_sbom_name="ha-paneld-${RELEASE_TAG}-profile-editor-runtime.cdx.json"
           expected_version_name="${RELEASE_TAG#v}"
           expected_signer_digest=ac6193307fb0b70113aae205d7549406f96e063bc5491b67b1d5694a34b0e339
           /usr/bin/install -d -m 0755 dist
@@ -729,13 +697,11 @@ jobs:
             cp "release-input/gecko-$abi.cdx.json" "dist/ha-paneld-${RELEASE_TAG}-$abi-gecko.cdx.json"
           done
           cp release-input/android-gradle-runtime.cdx.json "dist/$android_sbom_name"
-          cp release-input/profile-editor-runtime.cdx.json "dist/$profile_editor_sbom_name"
           (cd dist && sha256sum "$apk_name" > "$apk_name.sha256")
 
           {
             echo "apk_name=$apk_name"
             echo "android_sbom_name=$android_sbom_name"
-            echo "profile_editor_sbom_name=$profile_editor_sbom_name"
           } >> "$GITHUB_OUTPUT"
 
       - name: Generate bounded install descriptor without release credentials
@@ -1240,13 +1206,6 @@ jobs:
           subject-path: dist/ha-paneld-${{ env.RELEASE_TAG }}-armeabi-v7a.gecko.bin
           sbom-path: dist/ha-paneld-${{ env.RELEASE_TAG }}-armeabi-v7a-gecko.cdx.json
 
-      - name: Attest profile-editor runtime SBOM
-        continue-on-error: true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: dist/${{ steps.asset.outputs.apk_name }}
-          sbom-path: dist/${{ steps.asset.outputs.profile_editor_sbom_name }}
-
       - name: Final exact verification before publication
         run: |
           set -euo pipefail
@@ -1266,8 +1225,7 @@ jobs:
             "$apk_name" \
             "$apk_name.idsig" \
             "$apk_name.sha256" \
-            "$apk_name.sha256.sig" \
-            "ha-paneld-${RELEASE_TAG}-profile-editor-runtime.cdx.json" | /usr/bin/sort)
+            "$apk_name.sha256.sig" | /usr/bin/sort)
           actual=$(/usr/bin/find dist -mindepth 1 -maxdepth 1 -printf '%f\n' | /usr/bin/sort)
           if [ "$actual" != "$expected" ]; then
             echo "::error::Final release asset set is not exact."

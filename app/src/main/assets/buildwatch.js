@@ -33,6 +33,15 @@
   function clearNode(node) {
     while (node.firstChild) node.removeChild(node.firstChild);
   }
+  // The bars are redrawn on every health reading, some with running figures. A screen reader hears a bar's
+  // message from its hidden status line instead, once for each new [key].
+  var said = {};
+  function say(bar, text, key) {
+    var line = document.getElementById(bar + "-said");
+    if (!line || said[bar] === key) return;
+    said[bar] = key;
+    line.textContent = text;
+  }
   function banner(key, english) {
     var b = document.getElementById("verbar");
     if (!b) return;
@@ -43,8 +52,10 @@
       event.preventDefault();
       location.reload();
     });
-    window.HaNotice.fill(b, "update", i18nText(key, english), "", reload);
+    var message = i18nText(key, english);
+    window.HaNotice.fill(b, "update", message, "", reload);
     b.style.display = "";
+    say("verbar", message, message);
   }
   // Home Assistant lifecycle. /health carries `ha=<state>` only while the panel is watching, so an
   // absent token means "nothing to say" rather than "healthy". Rendered here rather than through the
@@ -57,7 +68,7 @@
     starting: { key: "shell.runtime.ha_lifecycle.starting", text: "Home Assistant is starting.", step: "starting" },
     back_online: { key: "shell.runtime.ha_lifecycle.back_online", text: "Home Assistant is back online." }
   };
-  var HA_TEXT_OFFLINE = { key: "shell.runtime.ha_lifecycle.offline", text: "Home Assistant has gone offline — controls may be temporarily unavailable.", step: "stopping" };
+  var HA_TEXT_OFFLINE = { key: "shell.runtime.ha_lifecycle.offline", text: "This panel is not connected to Home Assistant, so controls may not work. It keeps trying by itself. If this lasts, check that Home Assistant is running and the network is up.", severity: "warning" };
   function haBanner(state, notice) {
     var copy = ownValue(HA_TEXT, state);
     if (notice && state === "connection_lost") copy = HA_TEXT_OFFLINE;
@@ -71,7 +82,7 @@
       var reasons = {restart:"Home Assistant restart",host_reboot:"Host reboot",core_update:"Home Assistant Core update",unknown:"Reason unknown"};
       var reason = ownValue(reasons, notice.reason) ? notice.reason : "unknown";
       supporting = i18nText("shell.runtime.ha_lifecycle.reason_" + reason, reasons[reason]);
-      forecast = i18nText("shell.runtime.ha_lifecycle.not_measured", "Time back has not been measured yet");
+      forecast = i18nText("shell.runtime.ha_lifecycle.not_measured", "Your dashboard will come back by itself");
       if (notice.expected !== null && notice.elapsed !== null) {
         var seconds = Math.ceil(Math.abs(notice.expected - notice.elapsed) / 1000);
         var clock = Math.floor(seconds / 60) + ":" + ("0" + (seconds % 60)).slice(-2);
@@ -80,12 +91,14 @@
       }
     }
     var b = document.getElementById("halifebar");
+    var spoken = text && supporting ? text + " — " + supporting : text;
+    say("halifebar", spoken, spoken);
     if (b) {
       if (!text) { b.style.display = "none"; } else {
         // The pill names the step Home Assistant is in; back online is the resolved row.
         var STEP_WORDS = { stopping: "Stopping", starting: "Starting" };
         var word = copy.step ? i18nText("shell.runtime.ha_lifecycle.step_" + copy.step, STEP_WORDS[copy.step]) : null;
-        window.HaNotice.fill(b, copy.step ? "working" : "resolved", text, supporting ? supporting + " · " + forecast : "", null, word);
+        window.HaNotice.fill(b, copy.severity || (copy.step ? "working" : "resolved"), text, supporting ? supporting + " · " + forecast : "", null, word);
         b.style.display = "";
       }
     }
@@ -94,10 +107,6 @@
     if (!state) { row.textContent = ""; return; }
     if (text) { row.textContent = text + (supporting ? " — " + supporting + "; " + forecast : ""); return; }
     if (grace) { row.textContent = ""; return; }
-    if (state === "connection_lost") {
-      row.textContent = i18nText("dashboard.runtime.ha_connection_lost", "connection lost");
-      return;
-    }
     if (state === "normal") {
       row.textContent = i18nText("dashboard.runtime.ha_watching", "watching");
       return;
@@ -110,8 +119,8 @@
   // is an Action needed notice row for the severe verdict and a Warning row otherwise; both retract
   // themselves on the next poll after recovery.
   var HA_NET_TEXT = {
-    warning: "Probes to Home Assistant are going missing",
-    severe: "The network path to Home Assistant is failing"
+    warning: ["shell.runtime.ha_network.banner_warning", "Some checks between this panel and Home Assistant are going unanswered, so controls may be slow or sometimes fail. Check the Wi-Fi signal or cabling between them. Details: {evidence}."],
+    severe: ["shell.runtime.ha_network.banner_severe", "This panel is losing contact with Home Assistant, so controls may not work. Check that the Home Assistant machine is on, then check the Wi-Fi signal or cabling between them. Details: {evidence}."]
   };
   // Latency-raised copy. The path itself is slow, which sends a person somewhere different to look
   // than lost packets do, so the two are never worded the same.
@@ -119,7 +128,6 @@
     warning: ["shell.runtime.ha_network.banner_latency_warning", "The network path to Home Assistant is slow. Every action waits on this path. It is measured at the network level, so this is not the panel or Home Assistant being slow — check the Wi-Fi or the link between them."],
     severe: ["shell.runtime.ha_network.banner_latency_severe", "The network path to Home Assistant is very slow. Every action waits on this path. It is measured at the network level, so this is not the panel or Home Assistant being slow — check the Wi-Fi or the link between them."]
   };
-  var HA_NET_ADVICE = "Packets are not getting through. Check the Wi-Fi path between this panel and Home Assistant before blaming the panel.";
   var HA_NET_ROW = { healthy: "healthy", warning: "losing probes", severe: "failing", settling: "settling after startup; no verdict yet" };
   // The other half of the same measurement: how fast Home Assistant answers on a path that is intact.
   // It becomes a CLAUSE in the same row and can NEVER raise the banner — latency alone is a performance
@@ -164,11 +172,8 @@
       missCount: localizedNumber(miss),
       probeCount: localizedNumber(n)
     };
-    if (p95 < 0 && miss > 0) {
-      return i18nText(keyPrefix + "no_reply_missed", "no reply, {missCount} of {probeCount} probes missed in the last 5 min", values);
-    }
     if (p95 < 0) {
-      return i18nText(keyPrefix + "no_reply_no_misses", "no reply, no misses in the last 5 min");
+      return i18nText(keyPrefix + "no_reply_missed", "no reply, {missCount} of {probeCount} probes missed in the last 5 min", values);
     }
     if (miss > 0) {
       return i18nText(keyPrefix + "p95_missed", "p95 {p95Ms} ms, {missCount} of {probeCount} probes missed in the last 5 min", values);
@@ -199,24 +204,19 @@
     if ((source !== "" && source !== "socket" && source !== "echo") ||
         (source === "echo" && !echo)) {
       if (b) b.style.display = "none";
+      say("hanetbar", "", "");
       if (row) row.textContent = "";
       return;
     }
     var evidence = source === "echo" ? haNetEchoEvidence(echo) : haNetEvidence(p95, n, miss, age);
     if (b) {
       var text = slow ? ownValue(HA_NET_TEXT_SLOW, state) : (knownLossCause ? ownValue(HA_NET_TEXT, state) : null);
-      if (!text) { b.style.display = "none"; } else {
-        if (slow) {
-          var message = i18nText(text[0], text[1]);
-          if (source === "echo") message = haNetWithEvidence(message, evidence);
-        } else {
-          var bannerKey = state === "severe"
-            ? "shell.runtime.ha_network.banner_severe"
-            : "shell.runtime.ha_network.banner_warning";
-          var bannerFallback = text + ": {evidence}. " + HA_NET_ADVICE;
-          var message = i18nText(bannerKey, bannerFallback, { evidence: evidence });
-        }
-        window.HaNotice.fill(b, state === "severe" ? "action_needed" : "warning", "", message.replace(/^\s*[⛔⚠ℹ⬆⟳🔒✓]\uFE0F?\s*/u, ""));
+      if (!text) { b.style.display = "none"; say("hanetbar", "", ""); } else {
+        var message = i18nText(text[0], text[1], { evidence: evidence });
+        if (slow && source === "echo") message += " " + evidence;
+        message = message.replace(/^\s*[⛔⚠ℹ⬆⟳🔒✓]\uFE0F?\s*/u, "");
+        window.HaNotice.fill(b, state === "severe" ? "action_needed" : "warning", "", message);
+        say("hanetbar", message, state + cause);
         b.style.display = "";
       }
     }

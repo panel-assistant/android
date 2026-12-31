@@ -103,26 +103,34 @@ data class Capabilities(
     val ledAvailable: Boolean = false,
     val ledColorCapable: Boolean = false,
     val zigbeePresent: Boolean = false,
+    /** The helper confirms a verified Zigbee supervisor and stock handback route. */
+    val zigbeeSupervision: Boolean = false,
     val cpuGovernors: Boolean = false,
     val networkAdb: Boolean = false,
+    /** Android declares a Bluetooth Low Energy radio, so the Bluetooth proxy can run here. */
+    val hasBluetoothLe: Boolean = false,
     /** Meta Portal profile with `WRITE_SECURE_SETTINGS` granted, able to restore `adb_enabled=1`. */
     val canPersistUsbAdb: Boolean = false,
     val relays: Int = 0,
     val buttonLeds: Int = 0,
     /** Confirmed low-voltage digital outputs on `/dev/gpio_control` (ZX-SMT156 IO-1/IO-2), as switches. */
     val outputs: Int = 0,
+    val hasAppExitInfo: Boolean = false,
     // Android 10+ ships a system-wide dark/light setting; panels that have it follow the OS and hide
     // ha-paneld's own dark_mode toggle (Android 9- panels have no such control, so ours fills the gap).
     val hasSystemDarkMode: Boolean = false,
     // The profile declares a speaker, so Panel Assistant shows the volume on the panel's media player and
     // has no separate volume entity whose exposure a pip could choose.
     val hasSpeaker: Boolean = false,
+    val volumeFixed: Boolean = false,
     // Runtime-only privilege routes. These describe what the panel can do now; they are never config
     // switches and therefore cannot be imported or changed through Home Assistant or HTTP.
     val canCaptureAndInput: Boolean = false,
     val canSetDisplay: Boolean = false,
     /** A helper or su route can write the nonpublic firmware audio setting for this normal APK. */
     val canControlBootChime: Boolean = false,
+    /** The firmware runs its own log recorder and root can switch it. */
+    val hasFirmwareLogRecorder: Boolean = false,
 )
 
 /**
@@ -290,6 +298,9 @@ data class SettingSpec(
         require(hidden || summary.isNotBlank()) { "$key: a visible setting needs a summary" }
         require(summary.length <= SUMMARY_HARD_MAX_CHARS) { "$key: summary over $SUMMARY_HARD_MAX_CHARS characters" }
     }
+
+    /** The values an INT setting may take, for code that acts on a request or a stored value of its own. */
+    val intRange: IntRange get() = requireNotNull(min).toInt()..requireNotNull(max).toInt()
 
     /** True for publish-only sensor entities that have no settable value. */
     val readOnly: Boolean get() = ha?.readOnly == true

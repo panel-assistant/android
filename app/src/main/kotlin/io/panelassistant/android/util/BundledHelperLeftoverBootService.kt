@@ -19,7 +19,8 @@ private const val STOP_TIMEOUT_MS = 30_000L
  * file init 8.1 reads (root `*.rc`, the system, vendor, odm and product `etc/init` directories, and every
  * import from them), none of them but the deleted provisioner's exact 131-byte `/data/local` registration
  * (and identical siblings such as `.rc.new`) names the service, and init reports it `restarting`, so no
- * process of it runs. Anything it cannot account for leaves the service alone: an `ro.boot.init_rc`, a
+ * process of it runs. When init already reports the service `stopped`, it returns at once without scanning
+ * the init files. Anything it cannot account for leaves the service alone: an `ro.boot.init_rc`, a
  * linked directory, a quoted or escaped import, an import whose property it cannot resolve as init would,
  * or one that resolves to an existing file outside that list. Another definition may be a working helper.
  *
@@ -42,6 +43,8 @@ internal fun leftoverBootServiceStopCommand(filesystemRoot: String = ""): String
         getprop() { "${dollar}root/system/bin/getprop" "${dollar}1" 2>/dev/null; }
         [ -d "${dollar}init_root/system/etc/init" ] || exit 1
         absent "${dollar}registration" && exit 0
+        # Already stopped on an earlier start this boot: no need to scan every init file.
+        [ "${dollar}(getprop init.svc.hapaneld_helper)" = stopped ] && exit 0
         # From here, a configuration this cannot account for in full leaves the service alone (exit 0).
         # Android 8.1 init reads only ro.boot.init_rc when that is set.
         [ -z "${dollar}(getprop ro.boot.init_rc)" ] || exit 0
@@ -136,22 +139,88 @@ internal fun stopLeftoverBootService(
 }
 
 /**
- * Runs [stop] at most once per process after the bundled helper is confirmed serving, until it reports
- * the service settled. A helper replaced in this process ([BundledHelperInstaller.Result.INSTALLED]) re-arms
- * it, so the check runs again behind the new helper.
+ * Runs [stop] off the caller's thread at most once per process after the bundled helper is confirmed serving,
+ * until it reports the service settled. Only one run is in flight at a time, so startup never waits on the
+ * root script. A helper replaced in this process ([BundledHelperInstaller.Result.INSTALLED]) re-arms it,
+ * including when a check is already running, so the check runs again behind the new helper.
  */
-internal class LeftoverBootServiceLatch(private val stop: () -> Boolean) {
+internal class LeftoverBootServiceLatch(
+    private val dispatch: (Runnable) -> Unit = ::startLeftoverBootServiceThread,
+    private val stop: () -> Boolean,
+) {
     private var settled = false
+    private var running = false
+    private var rearmed = false
 
-    @Synchronized
     fun afterCheck(result: BundledHelperInstaller.Result) {
-        when (result) {
-            BundledHelperInstaller.Result.INSTALLED -> settled = false
-            BundledHelperInstaller.Result.ALREADY_CURRENT -> Unit
-            else -> return
+        val shouldStart = synchronized(this) {
+            when (result) {
+                BundledHelperInstaller.Result.INSTALLED -> {
+                    settled = false
+                    if (running) rearmed = true
+                }
+                BundledHelperInstaller.Result.ALREADY_CURRENT -> Unit
+                else -> return
+            }
+            if (settled || running) {
+                false
+            } else {
+                running = true
+                rearmed = false
+                true
+            }
         }
-        if (!settled) settled = stop()
+        if (!shouldStart) return
+        var dispatched = false
+        try {
+            dispatch(Runnable { runLoop() })
+            dispatched = true
+        } catch (failure: RuntimeException) {
+            Log.w(TAG, "could not start leftover helper service check; retrying on the next check", failure)
+        } finally {
+            if (!dispatched) synchronized(this) {
+                running = false
+                rearmed = false
+            }
+        }
     }
+
+    private fun runLoop() {
+        while (true) {
+            var ok = false
+            var completed = false
+            var again = false
+            try {
+                ok = try {
+                    stop()
+                } catch (failure: RuntimeException) {
+                    Log.w(TAG, "leftover helper service check threw; retrying on the next check", failure)
+                    false
+                }
+                completed = true
+            } finally {
+                again = synchronized(this) {
+                    if (!completed) {
+                        running = false
+                        rearmed = false
+                        false
+                    } else if (rearmed) {
+                        rearmed = false
+                        true
+                    } else {
+                        settled = ok
+                        running = false
+                        false
+                    }
+                }
+            }
+            if (!again) return
+        }
+    }
+}
+
+private fun startLeftoverBootServiceThread(task: Runnable) {
+    Thread(task, "ha-paneld-leftover-boot-service").apply { isDaemon = true }.start()
 }
 
 /** The app's one latch, run by [BundledHelperInstaller.ensureCurrent]. */

@@ -9,6 +9,7 @@ import io.panelassistant.android.confirmHomeTakeover
 import io.panelassistant.android.preservePreviousHome
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.migrateSetupQuestionsForExistingInstall
+import io.panelassistant.android.homeHandedBack
 import io.panelassistant.android.homeTakeoverPending
 import io.panelassistant.android.previousHomeComponent
 import io.panelassistant.android.completeHomeTakeover
@@ -91,8 +92,12 @@ internal fun previousHomeOperation(
         operation == "acknowledge_retained_home") return withHomeCustody {
         if (!config.setupEverCompleted || requirePending && !config.homeTakeoverPending)
             return@withHomeCustody PreviousHomeReply(0)
-        if (config.dashboardOwnsHome(env)) return@withHomeCustody if (operation == "dashboard_home_policy")
-            PreviousHomeReply(1, "panel-assistant-home-builtin") else PreviousHomeReply(0)
+        if (config.dashboardOwnsHome(env)) return@withHomeCustody when {
+            operation != "dashboard_home_policy" -> PreviousHomeReply(0)
+            config.homeHandedBack && retainedDashboardHome(env, previous = null) != null ->
+                PreviousHomeReply(2, "panel-assistant-home-retained")
+            else -> PreviousHomeReply(1, "panel-assistant-home-builtin")
+        }
         if (!AndroidInput.isPackage(config.dashboardPackage)) return@withHomeCustody PreviousHomeReply(0)
         val retained = retainedDashboardHome(env, config.previousHomeComponent)
             ?: return@withHomeCustody PreviousHomeReply(0)
@@ -137,6 +142,8 @@ internal enum class PendingHomeResult(val code: Int, val data: String?) {
     SHELL_LOCKED(1, "panel-assistant-pending-home-shell-locked"),
     RETAINED(1, "panel-assistant-pending-home-retained"),
     RESTORE(3, "panel-assistant-pending-home-restore"),
+    /** Android accepted the claim and still names another launcher. Callers that do not know it defer. */
+    REFUSED(4, "panel-assistant-pending-home-refused"),
 }
 
 /** The automatic setup caller has less authority than an explicit install or update repair. */
@@ -163,7 +170,9 @@ internal fun pendingHomeOperation(
         if (!config.dashboardOwnsHome(env)) {
             if (!AndroidInput.isPackage(config.dashboardPackage)) return@withHomeCustody PendingHomeResult.DEFERRED
             val retained = retainedDashboardHome(env, config.previousHomeComponent)
-                ?: return@withHomeCustody PendingHomeResult.DEFERRED
+                // No launcher to give back: the owner's choice of this app as HOME ends the request.
+                ?: return@withHomeCustody if (claim && env.defaultHome()?.pkg == env.ownPackage &&
+                    config.completeHomeTakeover()) PendingHomeResult.RETAINED else PendingHomeResult.DEFERRED
             if (env.defaultHome() != retained) {
                 if (!claim) return@withHomeCustody PendingHomeResult.DEFERRED
                 if (!native) return@withHomeCustody PendingHomeResult.RESTORE
@@ -181,8 +190,13 @@ internal fun pendingHomeOperation(
         if (!native) return@withHomeCustody PendingHomeResult.SHELL
         // Handback clears pending under the same HOME custody: it either follows this actual mutation,
         // or has already revoked it. An earlier eligibility reply cannot grant a later shell write.
-        if (setHome(target.component) && config.confirmHomeTakeover(target, env.defaultHome())) {
-            PendingHomeResult.CLAIMED
-        } else PendingHomeResult.DEFERRED
+        val accepted = setHome(target.component)
+        when {
+            accepted && config.confirmHomeTakeover(target, env.defaultHome()) -> PendingHomeResult.CLAIMED
+            // Android took the command and kept another launcher. A command that failed proves
+            // nothing about Android, so it stays deferred. The request stays open either way.
+            accepted && retainedDashboardHome(env, previous = null) != null -> PendingHomeResult.REFUSED
+            else -> PendingHomeResult.DEFERRED
+        }
     }
 }

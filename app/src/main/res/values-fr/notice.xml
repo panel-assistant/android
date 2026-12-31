@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Lecture de vos entités</string>
     <string name="notice_line_reading_entities_total">Lecture de vos entités — %1$s sur environ %2$s</string>
     <string name="notice_line_building_filter">Création de la liste filtrée d’entités</string>
-    <string name="notice_line_entities_need_decision">entités attendent une décision avant l’ouverture du tableau de bord</string>
     <string name="notice_line_sign_in_needed">Rien ne peut se charger tant que le panneau n’est pas authentifié auprès de Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">Les identifiants enregistrés ne sont plus acceptés.</string>
     <string name="notice_line_setup_question">Une question de configuration reste ouverte sur ce panneau</string>
-    <string name="notice_attention_explanation">Home Assistant fonctionne normalement. Le panneau a besoin d’une réponse sur des contrôles de sécurité détectés pendant la lecture de vos entités avant de pouvoir ouvrir le tableau de bord.</string>
     <string name="notice_qr_sign_in">Scannez pour vous connecter depuis un téléphone</string>
     <string name="notice_qr_sign_in_again">Scannez pour vous reconnecter depuis un téléphone</string>
     <string name="notice_qr_set_up">Scannez pour configurer ce panneau depuis votre téléphone</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">« %1$s »</string>
     <string name="network_chip_echoes_lost">%1$d vérifications réseau sur %2$d vers Home Assistant perdues sur %3$d salves</string>
     <string name="network_chip_echo_time">Les vérifications réseau vers Home Assistant prennent %1$s au p95</string>
+    <string name="notice_line_checks_need_decision">les vérifications des entités nécessitent une décision avant le filtrage</string>
+    <string name="notice_checks_explanation">Home Assistant fonctionne normalement. En lisant vos entités, le panneau a relevé des points de sécurité sur lesquels vous devez vous prononcer avant le filtrage. Choisissez une option ici. Sans réponse, le tableau de bord s’ouvrira sans filtre d’ici deux minutes.</string>
+    <string name="voice_failed_hint">Le panneau vous a entendu, mais n’a reçu aucune réponse. Vérifiez si l’action a été effectuée avant de la redemander.</string>
+    <string name="broadcast_from">Annonce de %1$s</string>
+    <string name="microphone_on">Microphone activé</string>
 </resources>

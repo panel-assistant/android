@@ -171,7 +171,7 @@ internal class PanelAssistantFilterLoadOwner(
         if (attempt.id != null || !attempt.valid || now >= attempt.deadline) return null
         require(id in 1..MAX_SAFE)
         attempt.id = id
-        JSONObject().put("id", id).put("type", "panel_assistant/filter_context").put("session", token)
+        JSONObject().put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_FILTER_CONTEXT).put("session", token)
             .put("dashboard", attempt.dashboard).put("view", attempt.view).put("render_nonce", attempt.nonce).toString()
     }
 

@@ -93,7 +93,7 @@ const show = (p, id, image, prominence = 'critical') => p.evaluate((v) => window
 const imageState = (p) => p.evaluate(() => {
   const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
   const img = s.getElementById('notification-image');
-  return { visible: !img.hidden && !!img.getAttribute('src'), natural: img.naturalWidth, message: s.getElementById('notification-message').textContent, card: !s.getElementById('notification-arrival').hidden };
+  return { visible: !img.hidden && !!img.getAttribute('src'), natural: img.naturalWidth, name: img.alt, message: s.getElementById('notification-message').textContent, card: !s.getElementById('notification-arrival').hidden };
 });
 const urls = (p) => p.evaluate(() => ({ created: window.objectUrls.created, revoked: window.objectUrls.revoked, live: window.objectUrls.live.size }));
 const settled = (p) => p.evaluate(() => new Promise((r) => setTimeout(r, 50)));
@@ -108,7 +108,7 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await show(p, 'door', '/api/camera_proxy/camera.porch'), true);
     await p.waitForFunction(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-image').hidden === false);
     const state = await imageState(p);
-    assert.equal(state.visible, true); assert.equal(state.natural, 32);
+    assert.equal(state.visible, true); assert.equal(state.natural, 32); assert.equal(state.name, 'Picture');
     assert.equal(state.message, 'Someone is at the door.');
     const imageRequests = requests.filter((r) => r.url.includes('camera_proxy'));
     assert.equal(imageRequests.length, 1, 'one fetch');
@@ -210,11 +210,11 @@ for (const engine of Object.keys(engines)) {
     assert.equal(await p.evaluate(() => window.objectUrls.created), 0, 'late completion creates nothing');
     await p.evaluate(() => window.release[1]());
     await p.waitForFunction(() => window.objectUrls.live.size === 1);
-    // Closing b brings back a, whose new fetch closing it aborts: nothing is left held.
-    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
+    // Dismissing b brings back a, whose new fetch dismissing it aborts: nothing is left held.
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
     await p.waitForFunction(() => window.objectUrls.live.size === 0);
-    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
-    assert.equal(await lastAborted(), true, 'closing the returned card aborts its fetch');
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
+    assert.equal(await lastAborted(), true, 'dismissing the returned card aborts its fetch');
     // A fetch owner that ignores the abort (a token refresh, say) still cannot attach late.
     await p.evaluate(() => { window.ignoring = null; window.savedOverride = window.fetchOverride; window.fetchOverride = (path) => new Promise((resolve) => { window.ignoring = () => resolve(new Response(window.pngBytes)); }).then((r) => Object.defineProperty(r, 'url', { value: window.haOrigin + path })); });
     await add(p, 'g'); await show(p, 'g', '/g', 'critical');
@@ -226,13 +226,13 @@ for (const engine of Object.keys(engines)) {
     await add(p, 'b2'); await show(p, 'b2', '/b2', 'critical');
     await p.evaluate(() => window.release.at(-1)());
     await p.waitForFunction(() => window.objectUrls.live.size === 1);
-    // Dismissal.
+    // Dismissal, with the picture shown.
     await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
     await p.waitForFunction(() => window.objectUrls.live.size === 0);
-    // Close while the fetch is in flight.
+    // Dismissal while the fetch is in flight.
     await add(p, 'c'); await show(p, 'c', '/c');
-    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
-    assert.equal(await lastAborted(), true, 'close aborts');
+    await p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-dismiss').click());
+    assert.equal(await lastAborted(), true, 'dismissal aborts');
     // Expiry of the presentation.
     await p.clock.install();
     await add(p, 'd'); await p.evaluate((v) => window.__panelNotifications.show(v), { id: 'd', prominence: 'active', image: '/d', timeout: 5 });

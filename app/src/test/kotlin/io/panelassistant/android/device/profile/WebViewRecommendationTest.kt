@@ -7,7 +7,10 @@ import io.panelassistant.android.testsupport.scratchDirectory
 import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.WebViewApk
+import io.panelassistant.android.util.WebViewInstalledSnapshot
 import io.panelassistant.android.util.WebViewObservation
+import io.panelassistant.android.util.WebViewOwnershipBinding
+import io.panelassistant.android.util.WebViewPreSubmitCapture
 import io.panelassistant.android.util.WebViewUpdate
 import io.panelassistant.android.util.WebViewUpdateIo
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +106,11 @@ class WebViewRecommendationTest {
                         override fun deleteReceipt() = Unit
                         override fun download(spec: WebViewSpec, destination: File): String? = null
                         override fun installedReadback(spec: WebViewSpec) = InstalledApkReadback.DIFFERENT
+                        override fun readOwnership(): JSONObject? = null
+                        override fun writeOwnership(record: JSONObject) = Unit
+                        override fun currentBinding(): WebViewOwnershipBinding? = null
+                        override fun captureOwnershipPreSubmit(pkg: String): WebViewPreSubmitCapture? = null
+                        override fun readInstalledPackageSnapshot(pkg: String): WebViewInstalledSnapshot? = null
                         override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?) = InstallOutcome.Succeeded
                     },
                 )
@@ -123,7 +131,12 @@ class WebViewRecommendationTest {
     @Test fun `profiles expose exact ABI, provider and Chromium ceiling policy`() {
         val tpa10 = BundledProfileFixtures.profile("tpa10")
         assertEquals(
-            WebViewPolicy(abis = setOf("armeabi-v7a"), providers = setOf("com.android.webview"), maxMajor = null),
+            WebViewPolicy(
+                abis = setOf("armeabi-v7a"),
+                providers = setOf("com.android.webview"),
+                maxMajor = null,
+                launchOptions = ProfileWebViewLaunchOptions(gpuMemoryMb = 128, gpuProgramCacheKb = 16384),
+            ),
             tpa10.webViewPolicy,
         )
         assertEquals("lineageos-156-arm", tpa10.provisioning.webViewArtifactId)
@@ -254,16 +267,29 @@ class WebViewRecommendationTest {
             BundledProfileFixtures.unofficialById.getValue("community.jbl-link-view"),
         )
         updated.forEach { loaded ->
-            assertEquals(loaded.document.id, "1.1.0-rc1", loaded.document.requires.minCoreVersion)
+            val expectedMinCore = if (
+                loaded.document.provisioning.software.webView?.launchOptions != null ||
+                loaded.document.hardware.cameraOwnLight
+            ) {
+                "1.1.0-rc2"
+            } else {
+                "1.1.0-rc1"
+            }
+            assertEquals(loaded.document.id, expectedMinCore, loaded.document.requires.minCoreVersion)
             val isBundled = loaded.file.parentFile?.name == "device-profiles"
-            for (olderCore in listOf("1.0.0", "1.0.8", "1.0.9")) {
+            val olderCores = buildList {
+                addAll(listOf("1.0.0", "1.0.8", "1.0.9"))
+                if (expectedMinCore == "1.1.0-rc2") add("1.1.0-rc1")
+            }
+            for (olderCore in olderCores) {
                 val issues = ProfileValidator.validate(loaded.document, olderCore, bundled = isBundled)
                 assertTrue(
                     "${loaded.document.id} must be rejected on $olderCore before import",
                     issues.any { it.path == "requires.min_core_version" && it.presentation?.code == "core-version-required" },
                 )
             }
-            for (capableCore in listOf("1.1.0-rc1", "1.1.0")) {
+            val capableCores = if (expectedMinCore == "1.1.0-rc2") listOf("1.1.0-rc2", "1.1.0") else listOf("1.1.0-rc1", "1.1.0")
+            for (capableCore in capableCores) {
                 val issues = ProfileValidator.validate(loaded.document, capableCore, bundled = isBundled)
                 assertTrue(
                     "${loaded.document.id} must import cleanly on $capableCore: $issues",

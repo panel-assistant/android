@@ -21,6 +21,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -73,10 +74,13 @@ internal interface PanelAssistantVoiceStreamPeer {
     fun receive(frame: ByteArray, text: Boolean, streamId: String?) = receive(frame, text)
 
     /** Permit this stream to open the speaker in the current native session. Returns an exact revoker. */
-    fun permitOutput(streamId: String): () -> Unit = {}
+    fun permitOutput(streamId: String, broadcast: Boolean = false): () -> Unit = {}
 
     /** This stream ended locally without successful speaker playback. */
     fun outputDeclined(streamId: String): Boolean = false
+
+    /** The speaker was muted or turned all the way down when it opened for this stream. */
+    fun outputSilent(streamId: String): Boolean = false
 
     /** The current native session has finished this stream, independently of the wire receipt. */
     fun nativeEnded(streamId: String): Boolean = false
@@ -215,7 +219,7 @@ internal class PanelAssistantTransportOwner(
     private val log: (String) -> Unit = { message -> Log.i(TAG, message) },
     /** Null reports no state and offers no capability, exactly as the handshake-only slice did. */
     private val reporter: PanelAssistantStateReporter? = null,
-    /** Samples the running panel before this accepted session starts its full state report. */
+    /** Samples the running panel and finds its hardware before each hello; false when its runtime was replaced. */
     private val observeForHello: suspend () -> Boolean,
     /** Null offers neither commands nor approval. */
     private val commands: PanelAssistantCommandSink? = null,
@@ -226,6 +230,7 @@ internal class PanelAssistantTransportOwner(
     /** Evidence that a Panel Assistant answers this panel: an accepted hello, or an enrollment refusal only it sends. */
     private val onConnected: () -> Unit = {},
     private val onLifecycleNotice: (io.panelassistant.android.sensors.HaLifecycleNotice) -> Unit = {},
+    private val onLifecycleSocketAuthenticated: () -> Unit = {},
     private val onLifecycleAuthenticated: () -> Unit = {},
     private val onLifecycleDisconnected: () -> Unit = {},
     private val onLifecycleRetired: () -> Unit = {},
@@ -239,7 +244,10 @@ internal class PanelAssistantTransportOwner(
     private val screenAccess: (builtinDashboard: Boolean) -> JSONObject? = { null },
     private val onConnection: suspend (HaApiSession, PanelAssistantSession, (() -> Unit) -> Unit) -> Boolean =
         { _, _, _ -> true },
-    private val checkPreferred: suspend () -> Boolean = { false },
+    /** An update, backup or restore is part way: moving to another address would break it off. */
+    private val operationRunning: () -> Boolean = { false },
+    /** The move to the preferred address once it is back, else null; it answers whether it was recorded. */
+    private val checkPreferred: suspend () -> (() -> Boolean)? = { null },
     private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
     private val isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
     private val readdSetupProof: (HaConnectionRoute) -> String? = { null },
@@ -248,6 +256,8 @@ internal class PanelAssistantTransportOwner(
     private val logs: PanelAssistantLogs? = null,
     /** Wake clips to hand over (section 29); null makes no `wake_clips` offer. */
     private val wakeClips: io.panelassistant.android.assist.WakeClips? = null,
+    /** This panel's usual restart times by reason, read for each hello; null states nothing. */
+    private val restartTimes: () -> JSONObject? = { null },
     /** Moves each wake clip's WAV to the upload slot Panel Assistant opens for it, on the session's own credential. */
     private val blobs: PanelAssistantBlobs = PanelAssistantBlobs(auth),
     private val notifications: PanelNotificationSink? = null,
@@ -275,8 +285,6 @@ internal class PanelAssistantTransportOwner(
     /** Posts a renderer wake. The renderer re-reads the admitted grant when it handles the wake. */
     private val onFilterGrantChanged: () -> Unit = {},
     private val timeSync: PanelAssistantTimeSync? = null,
-    /** Durable binding authority, retired at commit even while this transport generation is still running. */
-    private val timeSyncCurrent: () -> Boolean = { true },
 ) : AutoCloseable {
     // Capability loss can return selection to the local analyzer only in builds that still have one.
     private val filterRecovery = if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) null else filterRecovery
@@ -314,6 +322,10 @@ internal class PanelAssistantTransportOwner(
     private var demand: PanelAssistantTransportDemand? = null
     private var job: Job? = null
     private var stopped = false
+    /** Runs with or without a session, whose retries may be further apart than what a power cut may lose. */
+    private val logSaver = logs?.let {
+        scope.launch(workerDispatcher) { while (true) { delay(PanelAssistantLogs.SAVE_MS); it.save() } }
+    }
     // Route retries may keep the lease, but a different sign-in must earn its own accepted grant.
     @Volatile private var certificateLeaseOwner: HaAuthOwner? = null
 
@@ -360,7 +372,10 @@ internal class PanelAssistantTransportOwner(
                 !haOriginChanges(previous.credential.url, next.credential.url)
             logs?.authority(next?.credential)
             demand = next
-            if (!sameHomeAssistant) onLifecycleRetired()
+            if (!sameHomeAssistant) {
+                onLifecycleRetired()
+                reporter?.withdrawn()
+            }
             // Replacement cancels this session immediately, even while its socket teardown keeps the
             // next generation behind the run mutex. No retired hello may authorize an update meanwhile.
             status = PanelAssistantTransportStatus(
@@ -443,6 +458,7 @@ internal class PanelAssistantTransportOwner(
             job?.cancel()
             job = null
             demand = null
+            logSaver?.cancel()
             logs?.close()
             closeFilterGrant()
         }
@@ -473,6 +489,7 @@ internal class PanelAssistantTransportOwner(
         var lastAttemptFailure: String? = null
         var forceAuth = false
         var authRefreshed = false
+        var observeAfter = Long.MIN_VALUE
         val rejectedRoutes = mutableSetOf<String>()
         var warmUntil = monotonicMillis() + warmupWindowMs
         while (generation.get() == run) {
@@ -509,9 +526,20 @@ internal class PanelAssistantTransportOwner(
                     // demand for the new credential; until then this generation does not use it.
                     session.owner != demand.credential -> Retry.Fast(REFUSAL_CREDENTIAL_UNAVAILABLE)
                     else -> {
+                        // This pass registers the channels of the hardware it finds. Described before it, a new
+                        // process left them out, and its first session closed as soon as the pass added them.
+                        // Before the socket, so no connection waits on it and no route is blamed for it. One
+                        // that hangs must not keep the panel offline, so the wait is bounded. Retries that
+                        // reach no session, perhaps for days, share one for a minute.
+                        if (reporter != null && monotonicMillis() >= observeAfter) {
+                            val current = withTimeoutOrNull(HELLO_OBSERVATION_MS) { observeForHello() }
+                            if (current == false) throw PanelAssistantProtocolException("panel state owner changed during hello")
+                            if (current == true) observeAfter = monotonicMillis() + HELLO_OBSERVATION_FRESH_MS
+                        }
                         attemptedRoute = session.route
                         val opened = connector.connect(session.baseUrl, token)
                         connection = opened
+                        lifecycleCurrent(run, onLifecycleSocketAuthenticated)
                         publish(run, PanelAssistantTransportStatus(PanelAssistantTransportPhase.HANDSHAKING, attempt))
                         val streamClientId = voiceStream?.clientId()
                         val localAdbOffered by lazy { management?.localAdb?.offered() == true }
@@ -572,6 +600,7 @@ internal class PanelAssistantTransportOwner(
                                 lifecycleCurrent(run, onLifecycleAuthenticated)
                                 onConnected()
                                 attempt = 0
+                                observeAfter = Long.MIN_VALUE
                                 authRefreshed = false
                                 rejectedRoutes.clear()
                                 publish(run, PanelAssistantTransportStatus(
@@ -598,8 +627,8 @@ internal class PanelAssistantTransportOwner(
                                         approvalTtlMs = approvalTtlMs,
                                         baseUrl = session.baseUrl,
                                         log = log,
-                                        acceptVoiceStream = { streamId ->
-                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId) == true
+                                        acceptVoiceStream = { streamId, from, broadcast ->
+                                            outcome.session.voiceStream != null && voiceStream?.accept(streamId, from, broadcast) == true
                                         },
                                     )
                                 }
@@ -614,10 +643,6 @@ internal class PanelAssistantTransportOwner(
                                 val streamGrant = outcome.session.voiceStream
                                 val streaming = voiceStream?.takeIf { streamGrant != null }
                                 val reason = try {
-                                    if (reporting != null && !observeForHello()) {
-                                        attemptedRoute = null // a local owner change, not the route's fault
-                                        throw PanelAssistantProtocolException("panel state owner changed during hello")
-                                    }
                                     lifecycleCurrent(run) {
                                         filtering?.open(outcome.session.token)
                                         if (loading != null) {
@@ -630,14 +655,18 @@ internal class PanelAssistantTransportOwner(
                                     // Keyed like learned records: an access-token refresh keeps the queue, another account or
                                     // Home Assistant deletes it.
                                     wakeClips?.grant(outcome.session.wakeClips, io.panelassistant.android.HaConnectionRoutes.ownerKey(demand.credential))
-                                    requests?.open(outcome.session.token, presenceOffer, lightsOffer)
+                                    requests?.open(outcome.session.token, presenceOffer, lightsOffer, outcome.session.areaCommand)
                                     bluetooth?.open(outcome.session.bluetooth)
-                                    reporting?.open(
-                                        described,
-                                        PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
-                                    )
+                                    // A retired session must not undo its own withdrawal.
+                                    lifecycleCurrent(run) {
+                                        reporting?.open(
+                                            described,
+                                            PanelAssistantTransportProtocol.CAPABILITY_UNKNOWN_STATE in outcome.session.capabilities,
+                                        )
+                                    }
                                     speaking?.open(
                                         opened, outcome.session.token, session.baseUrl, outcome.session.voiceRunPipeline,
+                                        broadcastRoom = outcome.session.entryId.takeIf { outcome.session.broadcastAudio },
                                     )
                                     // Start the handshake only once initial sampling can no longer block its carrier.
                                     if (streaming != null && streamGrant != null) streaming.open(outcome.session.token, streamGrant)
@@ -662,6 +691,7 @@ internal class PanelAssistantTransportOwner(
                                     warmUntil = monotonicMillis() + warmupWindowMs
                                 }
                                 log("native transport session closed: ${reason.ifEmpty { "unspecified" }}")
+                                if (reason in PanelAssistantTransportProtocol.REASONS_UNBOUND) lifecycleCurrent(run) { reporter?.withdrawn() }
                                 // Another connection took this panel's session. Coming straight back
                                 // would take it back, and two claimants would trade it every second.
                                 if (reason == PanelAssistantTransportProtocol.REASON_SUPERSEDED) {
@@ -766,6 +796,8 @@ internal class PanelAssistantTransportOwner(
                     slowRetryMs
                 }
             }
+            // Refused or signed out, as against out of reach for a while, which ends no call.
+            if (retry is Retry.Slow || retry.refusal in ENROLLMENT_REFUSALS) lifecycleCurrent(run) { reporter?.withdrawn() }
             // Surface the native failure even when the dashboard remains admitted.
             val certificateBinding = (retry as? Retry.Fast)?.certificateBinding?.takeIf(auth::isCurrent)
             publish(run, PanelAssistantTransportStatus(
@@ -827,6 +859,7 @@ internal class PanelAssistantTransportOwner(
         val logOffer = logs?.hello()
         val sharedSettingsOffer = sharedSettings?.let(PanelAssistantSharedSettings::offer)
         val bluetoothOffer = bluetooth?.hello()
+        val usualRestartTimes = runCatching(restartTimes).getOrNull()
         var helloOffered = offered
         // Offered whatever Panel notifications says, so the switch takes effect on the live session.
         var notificationAudioOffered = notificationAudio != null &&
@@ -849,7 +882,7 @@ internal class PanelAssistantTransportOwner(
             restApiFallback = offerRestFallback, notificationAudio = notificationAudioOffered,
             readdSetupProof = offeredReaddProof, screenAccess = screenAccessNow(demand.builtinDashboard),
             wakeClips = wakeClips?.offered() == true,
-            lights = lightsOffer,
+            lights = lightsOffer, restartTimes = usualRestartTimes,
         )
         connection.send(hello())
         val deadline = monotonicMillis() + helloTimeoutMs
@@ -959,8 +992,8 @@ internal class PanelAssistantTransportOwner(
         val clockSync = timeSync?.takeIf { requests != null }?.let { synchronizer ->
             launch {
                 synchronizer.run(
-                    sessionCurrent = { timeSyncCurrent() && generation.get() == run },
-                    publishCurrent = { publish -> lifecycleCurrent(run) { if (timeSyncCurrent()) publish() } },
+                    sessionCurrent = { generation.get() == run },
+                    publishCurrent = { publish -> lifecycleCurrent(run, publish) },
                 )
             }
         }
@@ -1046,9 +1079,6 @@ internal class PanelAssistantTransportOwner(
             if (filtering?.expire(now) == true) {
                 throw PanelAssistantProtocolException("filter batch was not acknowledged")
             }
-            if (logs?.expire(now) == true) {
-                throw PanelAssistantProtocolException("log batch was not acknowledged")
-            }
             if (bluetooth?.expire(now) == true) {
                 throw PanelAssistantProtocolException("Bluetooth batch was not acknowledged")
             }
@@ -1079,7 +1109,9 @@ internal class PanelAssistantTransportOwner(
                     throw PanelAssistantProtocolException("Home Assistant stopped answering pings")
                 }
                 if (awaiting == null && now >= nextPingAt) {
-                    if (checkPreferred()) return "preferred_route"
+                    val move = if (operationRunning()) null else checkPreferred()
+                    // Asked again: a request received just before can start while the address is checked.
+                    if (move != null && !operationRunning() && move()) return "preferred_route"
                     send(PanelAssistantTransportProtocol.ping(nextMessageId++))
                     pongDeadline = monotonicMillis() + pongTimeoutMs
                     nextPingAt = monotonicMillis() + pingIntervalMs
@@ -1133,7 +1165,7 @@ internal class PanelAssistantTransportOwner(
                 }
                 if (reporting != null) {
                     reporting.expire(now)
-                    if (reporting.descriptorsChanged()) return REASON_DESCRIPTORS_CHANGED
+                    reporting.descriptorChange()?.let { return "$REASON_DESCRIPTORS_CHANGED $it" }
                     val request = reporting.next(nextMessageId, session.token, now)
                     if (request != null) {
                         send(request)
@@ -1346,6 +1378,8 @@ internal class PanelAssistantTransportOwner(
         private const val MAX_ATTEMPT = 1_000
         private const val MIN_DELAY_MS = 250L
         private const val CONFIRMATION_RETRY_MS = 5_000L
+        private const val HELLO_OBSERVATION_MS = 15_000L
+        private const val HELLO_OBSERVATION_FRESH_MS = 60_000L
 
         const val REFUSAL_AUTH_INVALID = "auth_invalid"
         const val REFUSAL_CERTIFICATE_UNTRUSTED = "certificate_untrusted"

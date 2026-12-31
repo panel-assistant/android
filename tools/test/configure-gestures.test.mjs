@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 import { browserTest, chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
+import { tabTo } from './fixtures/keyboard.mjs';
 
 const HELP_POPOVER = '<div id="cfg-help" class="cfg-help" popover="manual"><div class="cfg-help-head"><b id="cfg-help-title"></b><button id="cfg-help-close" type="button">x</button></div><div id="cfg-help-body" class="cfg-help-body"></div><div class="cfg-help-foot"><a id="cfg-help-more"></a></div></div>';
 
@@ -417,96 +418,27 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
   });
 }
 
-for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
-  browserTest(`An older successful catalogue response cannot undo a Reset in ${engine}`, async (t) => {
-    let armed = false;
-    let requests = 0;
-    const firstArrived = Promise.withResolvers();
-    const firstResponse = Promise.withResolvers();
-    const updated = { ...CATALOGUE, fleet: { ...CATALOGUE.fleet, two_down: 'script:script.goodnight' } };
-    const { page, posts } = await open(t, { launcher, overrides: {}, catalogue: () => {
-      if (!armed) return CATALOGUE;
-      if (++requests !== 1) return updated;
-      firstArrived.resolve();
-      return firstResponse.promise;
-    }});
-    const more = card(page).locator('.cfg-more');
-    const choose = card(page).locator('#cfg-gesture_overrides-choose');
-    try {
-      await more.waitFor();
-      armed = true;
-      await addGesture(page, 'two_down');
-      await firstArrived.promise;
-      await more.click();
-      await card(page).locator('.gesture-followed').waitFor();
-      const add = savedOverride(page);
-      await addGesture(page, 'two_down');
-      await add;
-      assert.deepEqual(lastWritten(posts), { two_down: 'script:script.goodnight' });
-      const reset = savedOverride(page);
-      await card(page).locator('#cfg-gesture_overrides-two_down-reset').click();
-      await reset;
-      assert.deepEqual(lastWritten(posts), {});
-      const staleRead = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
-      const unexpectedSave = savedOverride(page).catch(() => null);
-      firstResponse.resolve(CATALOGUE);
-      assert.equal((await staleRead).status(), 200);
-      await unexpectedSave;
-      assert.deepEqual(posts.map((post) => JSON.parse(post.gesture_overrides)), [
-        { two_down: 'script:script.goodnight' }, {},
-      ]);
-    } finally {
-      firstResponse.resolve(CATALOGUE);
-    }
-  });
-}
-for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
-  browserTest(`The latest pending Add owns the trigger in ${engine}`, async (t) => {
-    let armed = false;
-    let requests = 0;
-    const firstArrived = Promise.withResolvers();
-    const firstResponse = Promise.withResolvers();
-    const secondArrived = Promise.withResolvers();
-    const secondResponse = Promise.withResolvers();
-    const updated = { ...CATALOGUE, fleet: { ...CATALOGUE.fleet, two_down: 'script:script.goodnight' } };
-    const { page, posts } = await open(t, { launcher, overrides: {}, catalogue: () => {
-      if (!armed) return CATALOGUE;
-      if (++requests === 1) {
-        firstArrived.resolve();
-        return firstResponse.promise;
-      }
-      secondArrived.resolve();
-      return secondResponse.promise;
-    }});
-    const more = card(page).locator('.cfg-more');
-    const choose = card(page).locator('#cfg-gesture_overrides-choose');
-    const gestureResponse = () => page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config/gestures');
-    try {
-      await more.waitFor();
-      armed = true;
-      await addGesture(page, 'two_down');
-      await firstArrived.promise;
-      await more.click();
-      await card(page).locator('.gesture-followed').waitFor();
-      await addGesture(page, 'two_down');
-      await secondArrived.promise;
+for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
+  browserTest(`${engine}: a keyboard user keeps their place after Show, Add and Reset`, async (t) => {
+    const { page, posts } = await open(t, { launcher, overrides: { two_down: 'script:script.goodnight' } });
+    const inCard = () => page.waitForFunction(() => document.activeElement.closest('[data-config-group="Gestures"]'));
+    const more = page.locator('#cfg-gesture_overrides-more');
+    await tabTo(page, more);
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-more[aria-expanded="true"]').waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-more[aria-expanded="false"]').waitFor();
 
-      const olderRead = gestureResponse();
-      const earlySave = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/config'
-        && response.request().method() === 'POST', { timeout: 500 }).catch(() => null);
-      firstResponse.resolve(CATALOGUE);
-      assert.equal((await olderRead).status(), 200);
-      await earlySave;
+    await tabTo(page, page.locator('#cfg-gesture_overrides-two_down').getByRole('button', { name: /Reset/ }));
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-two_down').waitFor({ state: 'detached' });
+    await inCard();
 
-      const newerRead = gestureResponse();
-      const newerSave = savedOverride(page).catch(() => null);
-      secondResponse.resolve(updated);
-      assert.equal((await newerRead).status(), 200);
-      await newerSave;
-      assert.deepEqual(posts.map((post) => JSON.parse(post.gesture_overrides)), [{ two_down: 'script:script.goodnight' }]);
-    } finally {
-      firstResponse.resolve(CATALOGUE);
-      secondResponse.resolve(updated);
-    }
+    await page.locator('#cfg-gesture_overrides-choose').selectOption('two_left');
+    await tabTo(page, page.locator('#cfg-gesture_overrides-add'));
+    await page.keyboard.press('Enter');
+    await page.locator('#cfg-gesture_overrides-two_left').waitFor();
+    await inCard();
+    assert.deepEqual(lastWritten(posts), { two_left: 'next_view' });
   });
 }

@@ -746,6 +746,54 @@ class LocalAdbRuntimeTest {
         assertEquals(listOf("cmd PA_REPAIR 1 0"), endpoint.effects)
     }
 
+    @Test fun handbackAndRestoreTriggerLaunchOptionsCleanupOnlyWhenConfirmed() = runTest {
+        val endpoint = Endpoint()
+        var cleanups = 0
+        var cleanupSucceeds = true
+        val runtime = LocalAdbRuntime(
+            backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler),
+            { it() }, keepOff = { true }, onHandbackOrRestore = { cleanups++; cleanupSucceeds },
+        )
+        runtime.session("pa", true); runCurrent()
+        assertEquals("applied", runtime.request("adb.cmd", commandArgs("PA_REPAIR", "1", "0"), { true }).outcome)
+        assertEquals(0, cleanups)
+
+        endpoint.commandReply = LocalAdbCommandReply.Refused("home-unsafe")
+        assertEquals("refused", runtime.request("adb.cmd", commandArgs("PA_HANDBACK", "vendor"), { true }).outcome)
+        assertEquals(0, cleanups)
+
+        // Failed handback (handed=0) and failed/no-op restore (unrestored/none) must not clear flags.
+        endpoint.commandReply = LocalAdbCommandReply.Fields(mapOf("handed" to "0"))
+        assertEquals("applied", runtime.request("adb.cmd", commandArgs("PA_HANDBACK", "vendor"), { true }).outcome)
+        assertEquals(0, cleanups)
+
+        endpoint.commandReply = LocalAdbCommandReply.Fields(mapOf("result" to "unrestored"))
+        assertEquals("applied", runtime.request("adb.cmd", commandArgs("PA_RESTORE", "vendor"), { true }).outcome)
+        assertEquals(0, cleanups)
+
+        endpoint.commandReply = LocalAdbCommandReply.Fields(mapOf("result" to "none"))
+        assertEquals("applied", runtime.request("adb.cmd", commandArgs("PA_RESTORE", "display"), { true }).outcome)
+        assertEquals(0, cleanups)
+
+        // Confirmed handback (handed=1) and confirmed restore (result=restored) clear managed flags.
+        endpoint.commandReply = LocalAdbCommandReply.Fields(mapOf("handed" to "1"))
+        assertEquals("applied", runtime.request("adb.cmd", commandArgs("PA_HANDBACK", "vendor"), { true }).outcome)
+        assertEquals(1, cleanups)
+
+        endpoint.commandReply = LocalAdbCommandReply.Fields(mapOf("result" to "restored"))
+        assertEquals("applied", runtime.request("adb.cmd", commandArgs("PA_RESTORE", "vendor"), { true }).outcome)
+        assertEquals(2, cleanups)
+
+        // Failed cleanup after confirmed handback/restore must surface failure before uninstall.
+        cleanupSucceeds = false
+        endpoint.commandReply = LocalAdbCommandReply.Fields(mapOf("handed" to "1"))
+        val failedHandback = runtime.request("adb.cmd", commandArgs("PA_HANDBACK", "vendor"), { true })
+        assertEquals("failed", failedHandback.outcome)
+        assertEquals("failed", failedHandback.code)
+        assertEquals("webview_launch_options_unrestored", (failedHandback.result as JSONObject).getString("code"))
+        assertEquals(3, cleanups)
+    }
+
     @Test fun aHelperRefusalCarriesItsCodeAndBusyIsARetryableFailure() = runTest {
         val endpoint = Endpoint()
         val runtime = LocalAdbRuntime(backgroundScope, endpoint, { JSONObject() }, { false }, StandardTestDispatcher(testScheduler), { it() }, keepOff = { true })

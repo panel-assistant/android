@@ -40,7 +40,11 @@ internal interface AssistSocket {
  * it was refused at `auth_invalid` or by the connection never being made.
  */
 internal fun interface AssistTransport {
-    /** @throws HaAuthenticationException when Home Assistant refuses the token. */
+    /**
+     * Called on the client's own dispatcher; changing it here would lose the socket of a run stopped as it opens.
+     *
+     * @throws HaAuthenticationException when Home Assistant refuses the token.
+     */
     suspend fun connect(baseUrl: String, accessToken: String): AssistSocket
 }
 
@@ -230,6 +234,9 @@ internal class AssistPipelineClient(
         return offered.substringBefore('-') == requested.substringBefore('-')
     }
 
+    /** A signed-in connection for whoever asks, or null when there is none to be had. The caller closes it. */
+    suspend fun socket(): AssistSocket? = (connect() as? Connection.Open)?.socket
+
     private suspend fun connect(): Connection {
         var session = auth.resolve(false)
         if (session.rejected) {
@@ -279,10 +286,17 @@ internal class AssistPipelineClient(
     }
 
     private suspend fun open(session: HaApiSession): Connection = try {
-        val socket = withTimeout(handshakeTimeoutMs) {
-            transport.connect(session.baseUrl, checkNotNull(session.accessToken))
+        // Set inside the wait: a run stopped just as the handshake ends never gets the socket back.
+        var socket: AssistSocket? = null
+        try {
+            withTimeout(handshakeTimeoutMs) {
+                socket = transport.connect(session.baseUrl, checkNotNull(session.accessToken))
+            }
+        } catch (error: Throwable) {
+            withContext(NonCancellable) { socket?.close() }
+            throw error
         }
-        Connection.Open(socket, session.baseUrl)
+        Connection.Open(checkNotNull(socket), session.baseUrl)
     } catch (_: TimeoutCancellationException) {
         Connection.Failed(AssistError(CODE_TIMEOUT, "Home Assistant did not accept the connection in time"))
     } catch (cancelled: CancellationException) {
@@ -330,20 +344,17 @@ internal class KtorAssistTransport(
     private val socketFamilyPolicy: () -> AddressFamilyPolicy = { AddressFamilyPolicy.AUTOMATIC },
     private val connectTimeoutMs: Long = CONNECT_TIMEOUT_MS,
 ) : AssistTransport {
-    override suspend fun connect(baseUrl: String, accessToken: String): AssistSocket = withContext(Dispatchers.IO) {
+    override suspend fun connect(baseUrl: String, accessToken: String): AssistSocket {
         val policy = socketFamilyPolicy()
         val client = HaWebSocketClients.client(preferIpv4 = policy.initialPreferIpv4, ipv4Only = policy.ipv4Only)
-        var socket: DefaultClientWebSocketSession? = null
-        try {
+        return try {
             val active = withTimeout(connectTimeoutMs) {
                 HaWebSocketClients.open(client, EntityFilterProtocol.upstreamWebSocketUrl(baseUrl), MAX_WS_FRAME_BYTES)
             }
-            socket = active
             authenticate(active, accessToken)
             KtorAssistSocket(client, active)
         } catch (error: Throwable) {
-            runCatching { socket?.close() }
-            client.close()
+            HaWebSocketClients.abandon(client)
             throw error
         }
     }

@@ -1,5 +1,6 @@
 package io.panelassistant.android.config
 
+import io.panelassistant.android.assist.wakeword.SpeechGate
 import io.panelassistant.android.assist.wakeword.WakeWordCatalog
 import io.panelassistant.android.audio.MicrophoneGain
 import io.panelassistant.android.i18n.AppLocale
@@ -35,6 +36,12 @@ internal fun normalizedHaAreaName(raw: String): String =
  * they are gated in by capability when the channel is described.
  */
 object SettingsRegistry {
+
+    private fun SettingSpec.percentageChannel() = copy(ha = haEntity("number", key) {
+        range(intRange.first, intRange.last, requireNotNull(step).toInt())
+        unit("%")
+        entityCategory("config")
+    })
 
     /**
      * The specs the generated Configure form is built from.
@@ -77,14 +84,29 @@ object SettingsRegistry {
 
     /** Bump whenever the persisted shape changes; drives bundle migration. */
     const val SCHEMA = 19
+
+    /** Where the settings store keeps the schema it was written under. */
+    const val SCHEMA_KEY = "config_schema"
+
+    /** 0.9.11 and older stored at most schema 14; only the 1.0 line stored more. */
+    private const val FIRST_SUPPORTED_SCHEMA = 15
+
+    /** Whether settings stored under [schema] are from before version 1.0, which this app refuses unchanged. */
+    fun isBeforeVersion1(schema: Int): Boolean = schema < FIRST_SUPPORTED_SCHEMA
+
+    /** Shown by an import, a restore and a rollback that refuse such settings. */
+    const val BEFORE_VERSION_1_REFUSAL =
+        "These settings are from before version 1.0 of Panel Assistant, and this version cannot read them. " +
+            "Nothing was changed. Choose settings saved by version 1.0 or later."
+
     const val MAX_PANEL_ID_CHARS = 63
     const val DEFAULT_SILENCE_BOOT_CHIME = true
     const val DEFAULT_ADDRESS_FAMILY = "Automatic"
     const val ADDRESS_FAMILY_KEY = "network_address_family"
     internal const val HA_TIME_SYNC_KEY = "ha_time_sync"
+    internal const val STOP_FIRMWARE_LOG_RECORDER_KEY = "stop_firmware_log_recorder"
+    internal const val ZIGBEE_SUPERVISION_KEY = "zigbee_supervision"
     internal const val PANEL_NOTIFICATIONS_KEY = "notifications_enabled"
-    /** The address family key before schema 15, carried forward by migration. */
-    const val LEGACY_ADDRESS_FAMILY_KEY = "mqtt_address_family"
     const val DEFAULT_UI_LANGUAGE = "auto"
     val UI_LANGUAGES: List<String> = listOf(DEFAULT_UI_LANGUAGE) + AppLocale.RELEASE_LOCALES
 
@@ -107,49 +129,20 @@ object SettingsRegistry {
      */
     const val MAX_AUTOMATIC_MINIMUM_PERCENT = 99
 
-    /**
-     * Schema 6 carries the adaptive response under a NEW key rather than redefining the schema-5 one.
-     *
-     * The scales are incompatible: schema 5 read 100 as double response, schema 6 reads it as full
-     * response. Older builds deliberately tolerate a newer bundle and keep the values they recognise, so
-     * reusing the key would let a rollback or a cross-version import read a schema-6 number under
-     * schema-5 meaning and then make that reading durable at its next migration. A distinct key cannot be
-     * misread: a schema-5 build simply does not know it and falls back to its own stored value.
-     */
     const val RESPONSE_PERCENT_KEY = "auto_brightness_response_percent"
 
-    /** Storage keys the network ADB and Zigbee controllers used beside their setting's own key, mapped to
-     *  that key. The live-store migration carries each value across and removes the old key. */
-    val LEGACY_CONTROLLER_KEYS: Map<String, String> = mapOf(
-        "network_adb_enabled" to "network_adb",
-        "zigbee_router_enabled" to "zigbee_router",
-    )
-
     /**
-     * Keys earlier builds wrote into backups and bundles that no current setting owns. A restore drops
-     * them rather than refusing the whole backup, including automatic update preferences and their
-     * old HA exposure flags. Applying any bundle must never resurrect a retired update owner.
+     * Keys a 1.0 release still stored that no current setting owns. The live store, a restore and an import
+     * drop them rather than refusing the rest.
      */
-    val RETIRED_KEYS: Set<String> = setOf(
-        LEGACY_ADDRESS_FAMILY_KEY,
+    private val RETIRED_KEYS: Set<String> = setOf(
         // Replaced by presence_mode at schema 18; that step reads it before it is dropped.
         LEGACY_AUTO_SLEEP_SOURCE_KEY,
-        *LEGACY_CONTROLLER_KEYS.keys.toTypedArray(),
-        "kiosk_companion_packages",
-        "voice_state",
-        "${HA_EXPOSE_PREFIX}voice_enabled",
-        "${HA_EXPOSE_PREFIX}voice_state",
-        "webview_auto_last_version",
-        "dashboard_overscroll",
-        // The camera image's exposure flag, whose entity went with the broker client.
-        "${HA_EXPOSE_PREFIX}camera_enabled",
-    ) + setOf(
-        "self_update",
-        "update_channel",
-        "companion_auto_update",
-        "companion_update_channel",
-        "webview_auto_update",
-    ).let { keys -> keys + keys.map { "$HA_EXPOSE_PREFIX$it" } }
+        // The Companion app's update notice: its dismissals and the last release it found.
+        "update_ignored",
+        "update_target_paneld",
+        "update_target_companion",
+    )
 
     /**
      * The panel's retired direct log sink. Bundles and backups drop them; the live store keeps an
@@ -160,49 +153,8 @@ object SettingsRegistry {
         "log_ship_enabled", "log_ship_system_enabled", "log_ship_host", "log_ship_port", "log_ship_protocol",
     )
 
-    /**
-     * State the removed broker client kept: the persisted Panel Assistant authority and discovery claim,
-     * the update-entity lease, discovery bookkeeping and broker route memory. Every `mqtt_*` key goes too
-     * ([isRetired]), the broker address and credentials among them. None of it is a setting any more, so
-     * an upgrade deletes it and a restore or a write drops it rather than refusing the rest.
-     */
-    val RETIRED_STATE_KEYS: Set<String> = setOf(
-        "panel_assistant_authority",
-        "panel_assistant_mqtt_discovery",
-        "panel_assistant_update_owner_seen_ms",
-        "last_discovery_version",
-        "device_local_legacy_aid_bridge_pending_v1",
-        "device_local_mqtt_family_broker",
-        "device_local_mqtt_family_ipv4",
-        "device_local_mqtt_announcement_boundary_consumed",
-    )
-
-    /** The prefix every removed broker setting and its stored bookkeeping carry. */
-    const val BROKER_PREFIX = "mqtt_"
-
     /** Whether [key] is retired: dropped from the live store, from bundles and backups, and from writes. */
-    fun isRetired(key: String): Boolean = key in RETIRED_KEYS || isBrokerEra(key)
-
-    /** Whether [key] is state only a broker-era (pre-1.0) install wrote. */
-    fun isBrokerEra(key: String): Boolean = key in RETIRED_STATE_KEYS || key.startsWith(BROKER_PREFIX)
-
-    /** The retired schema-5 key. Read only by migration, and never registered as a current setting. */
-    const val LEGACY_SENSITIVITY_KEY = "auto_brightness_sensitivity"
-
-    /** The sensitivity default that schema 5 and earlier stored, in that era's doubled-gain units. */
-    const val LEGACY_NEUTRAL_SENSITIVITY = 50
-
-    /**
-     * Lowest live-store schema that can carry a schema-5 sensitivity choice worth preserving.
-     *
-     * Verified against release history rather than assumed: v0.9.4 shipped `SCHEMA = 1` with no
-     * sensitivity setting at all, while v0.9.5-rc1 and v0.9.5 shipped `SCHEMA = 2` with the setting and
-     * called `migrateLiveStore()` at startup. Any panel that has the setting has therefore booted 0.9.5
-     * or later and been stamped with a schema marker of at least 2. A store still presenting the
-     * schema-1 sentinel is either genuinely fresh or predates the setting, and in both cases has no
-     * previous response to carry forward.
-     */
-    const val FIRST_SCHEMA_WITH_SENSITIVITY = 2
+    fun isRetired(key: String): Boolean = key in RETIRED_KEYS
 
     const val NATIVE_KIOSK_KEY = "dashboard_native_kiosk"
     private const val MAX_PANEL_ID_INPUT_CHARS = 255
@@ -230,6 +182,24 @@ object SettingsRegistry {
                 return Validation.Bad("voice_wake_words: \"$entry\" is not a wake-word id")
             }
             if (entry in ids) return Validation.Bad("voice_wake_words: duplicate wake word \"$entry\"")
+            ids += entry
+        }
+        return Validation.Ok(JSONArray(ids).toString())
+    }
+
+    /** `voice_require_speech`: a JSON array of the wake words the speech check may hold, stored sorted. */
+    private fun validateVoiceRequireSpeech(raw: String): Validation {
+        val array = try {
+            JSONArray(raw)
+        } catch (e: JSONException) {
+            return Validation.Bad("voice_require_speech: expected a JSON array of wake-word model ids")
+        }
+        val ids = sortedSetOf<String>()
+        for (index in 0 until array.length()) {
+            val entry = array.opt(index) as? String
+            if (entry == null || entry !in SpeechGate.HOLDABLE) {
+                return Validation.Bad("voice_require_speech: \"$entry\" is not one of ${SpeechGate.HOLDABLE.joinToString()}")
+            }
             ids += entry
         }
         return Validation.Ok(JSONArray(ids).toString())
@@ -358,15 +328,12 @@ object SettingsRegistry {
             key = "ha_area", type = SettingType.STRING, group = "Identity",
             tier = Tier.BASIC, summary = "Home Assistant area this panel belongs to.",
             label = "Area in Home Assistant", default = "", picker = "ha_area", scope = Scope.DEVICE,
-            // liveApply with a no-op dispatcher on purpose: this key needs NO runtime rebuild (the HA
-            // write-back is a post-commit server side effect) — but as
-            // a non-live key it dragged a FULL network reconfigure behind every wizard dashboard answer,
-            // and the HTTP server blip failed the user's next request on hardware.
-            liveApply = true,
+            // Not a stored choice of this panel's: HaAreaRuntime moves the device in Home Assistant and keeps the
+            // Area it states, so no save, import or restore writes this key.
             maxChars = 128,
             validate = { Validation.Ok(normalizedHaAreaName(it)) },
-            help = "Where this panel lives, by Home Assistant area name. This can only be changed in " +
-                "Panel Assistant if your HA user has admin permissions, otherwise change it on your device in HA.",
+            help = "The area this panel is in. Choosing another one here moves the panel's device to that area in " +
+                "Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
         ),
         SettingSpec(
             key = ADDRESS_FAMILY_KEY, type = SettingType.ENUM, group = "Dashboard",
@@ -389,6 +356,17 @@ object SettingsRegistry {
                 "Failures are logged; a large remaining clock error or timezone mismatch shows a warning. " +
                 "Android's automatic time settings and any configured NTP server are kept. " +
                 "Turn this off to leave timekeeping to Android. A clock that prevents a secure connection may need manual correction.",
+        ),
+
+        SettingSpec(
+            key = STOP_FIRMWARE_LOG_RECORDER_KEY, type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED, summary = "Reduces wear on the panel's storage.",
+            label = "Stop the firmware's log recorder", default = "true", scope = Scope.DEVICE,
+            liveApply = true,
+            help = "This panel's firmware saves Android's logs to its storage all the time, which wears the storage out sooner. " +
+                "Panel Assistant stops it at every start. Panel Assistant's own logs are not affected.\n\n" +
+                "**Turn this off** only if you need the firmware's log files. The recorder then starts again straight away.",
+            availableWhen = { it.hasFirmwareLogRecorder },
         ),
 
         // ---- Behaviour ---------------------------------------------------------------------------
@@ -426,7 +404,7 @@ object SettingsRegistry {
             help = "When Presence is Off, or Home Assistant device has no usable device, switch the screen fully off after this many seconds without a touch.",
         ).let { spec ->
             spec.copy(ha = haEntity("number", "auto_sleep_touch_delay") {
-                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 1)
+                range(spec.intRange.first, spec.intRange.last, 1)
                 unit("s")
                 entityCategory("config")
             })
@@ -462,7 +440,7 @@ object SettingsRegistry {
             tier = Tier.BASIC, summary = "Wave a hand near the panel to wake it.",
             label = "Wake on wave", default = "false", scope = Scope.PORTABLE,
             liveApply = true,
-            help = "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel; touch-to-wake remains available.",
+            help = "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel.",
             availableWhen = { it.hasProximity },
             ha = haEntity("switch", "wake_on_wave") {
                 entityCategory("config")
@@ -495,8 +473,8 @@ object SettingsRegistry {
             label = "Lock Android to dashboard", default = "false", scope = Scope.DEVICE,
             liveApply = true,
             // networkAdb is the existing live direct-su observation, not helper readiness. Kiosk
-            // needs that route plus profile eligibility for ON; OFF must always permit cleanup.
-            valueRequires = { value, caps -> value != "true" || (caps.appCanSu && caps.networkAdb) },
+            // needs that route for ON, whatever the profile predicts; OFF must always permit cleanup.
+            valueRequires = { value, caps -> value != "true" || caps.networkAdb },
             help = "Root-only casual-use lock. Hides Android system bars and returns to the selected dashboard within about 3 seconds when another app or Recents opens. It does not hide Home Assistant navigation.\n\nRelease it:\n\n- here, or from Home Assistant\n- through adb\n- with 7 rapid top-left taps\n- during the 60-second unlocked window after reboot",
             ha = haEntity("switch", "kiosk_lock") {
                 entityCategory("config")
@@ -508,6 +486,18 @@ object SettingsRegistry {
             tier = Tier.ADVANCED, summary = "Relaunch the dashboard app if it dies or stays backgrounded.",
             label = "App watchdog", default = "false", scope = Scope.PORTABLE,
             liveApply = true,
+        ),
+        SettingSpec(
+            key = "volume", type = SettingType.INT, group = "Behaviour",
+            tier = Tier.BASIC, summary = "The same volume as this panel's media player in Home Assistant.",
+            label = "Panel volume", default = "",
+            haExposedByDefault = true,
+            picker = "media_volume",
+            availableWhen = { it.hasSpeaker && !it.volumeFixed },
+            ha = haEntity("number", "volume", readOnly = true) {
+                range(0, 100, 1)
+                unit("%")
+            },
         ),
         SettingSpec(
             key = "touch_sound", type = SettingType.BOOL, group = "Behaviour",
@@ -599,7 +589,7 @@ object SettingsRegistry {
             liveApply = true,
             scope = Scope.DEVICE,
             help = "Highest automatic screen level as a percentage. Proposals scale between the minimum and maximum; manual brightness can still go higher.",
-        ),
+        ).percentageChannel(),
         SettingSpec(
             key = RESPONSE_PERCENT_KEY, type = SettingType.INT, group = "Display",
             tier = Tier.ADVANCED, summary = "How strongly the screen follows a real change in room light.",
@@ -626,9 +616,10 @@ object SettingsRegistry {
         ),
         SettingSpec(
             key = "bluetooth_proxy", type = SettingType.BOOL, group = "System",
-            tier = Tier.ADVANCED, summary = "Pass nearby Bluetooth adverts to Home Assistant.",
+            tier = Tier.ADVANCED, summary = "Let Home Assistant hear and connect to nearby Bluetooth devices.",
             label = "Bluetooth proxy", default = "false", scope = Scope.DEVICE,
             liveApply = true,
+            availableWhen = { it.hasBluetoothLe },
             ha = haEntity("switch", "bluetooth_proxy") {
                 entityCategory("config")
             },
@@ -639,6 +630,15 @@ object SettingsRegistry {
             label = "Zigbee router", default = "false", scope = Scope.DEVICE,
             liveApply = true,
             availableWhen = { it.zigbeePresent },
+        ),
+        SettingSpec(
+            key = ZIGBEE_SUPERVISION_KEY, type = SettingType.BOOL, group = "System",
+            tier = Tier.ADVANCED,
+            summary = "Replace the firmware's Zigbee keep-alive loop with Panel Assistant's helper.",
+            label = "Supervise Zigbee gateway", default = "false", scope = Scope.DEVICE,
+            help = "Off by default. Pauses the vendor firmware's shell keep-alive loop while the Zigbee router is on, and supervises the local Zigbee broker and gateway from Panel Assistant's helper instead.\n\nNo vendor files are changed. Turning this off or removing Panel Assistant resumes the firmware's own keep-alive loop; turning the Zigbee router off stops both supervision and the gateway.",
+            liveApply = true,
+            availableWhen = { it.zigbeeSupervision },
         ),
         SettingSpec(
             key = "prevent_idle_dim", type = SettingType.BOOL, group = "Behaviour",
@@ -659,13 +659,14 @@ object SettingsRegistry {
         // because they bound what a stream URL may ask for rather than being things to operate.
         SettingSpec(
             key = "camera_enabled", type = SettingType.BOOL, group = "Camera",
-            tier = Tier.BASIC, summary = "Serve the panel camera as an RTSP stream and JPEG snapshot.",
+            tier = Tier.BASIC, summary = "Stream the panel camera over RTSP, with room sound where available.",
             label = "Camera", default = "false", scope = Scope.DEVICE,
             // The Configure page turns RTSP into a link; Home Assistant provides JPEG snapshots. The text is
             // written so it still reads correctly where those links are not rendered.
-            help = "Off by default. Serves RTSP video with room audio where a microphone is available " +
-                "and permitted, and JPEG snapshots for Home Assistant. Capture starts only when a " +
-                "client requests media, and the panel shows a red light while the camera is open.",
+            help = "Off by default. Serves RTSP video, with room sound where a microphone is available and allowed. " +
+                "Home Assistant takes its still pictures from the same video. The camera opens only when " +
+                "something asks for it, and the panel shows a red light while it is open. A Home Assistant page on " +
+                "this panel, such as a video call, may also use the camera while nothing is streaming from it.",
             availableWhen = { it.hasCamera },
         ),
         SettingSpec(
@@ -689,6 +690,7 @@ object SettingsRegistry {
         SettingSpec(
             key = "camera_kbps", type = SettingType.INT, group = "Camera",
             tier = Tier.ADVANCED, summary = "Default bitrate; a stream URL can override it.",
+            // Below this, H.264 at any size is not a picture.
             label = "Bitrate (kbps)", default = "2000", min = 250.0, max = 8000.0, step = 250.0,
             scope = Scope.DEVICE,
             help = "What a stream gets when its URL does not ask for something else. A stream URL can " +
@@ -804,7 +806,7 @@ object SettingsRegistry {
             liveApply = true,
         ).let { spec ->
             spec.copy(ha = haEntity("number", "dashboard_idle_return") {
-                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 1)
+                range(spec.intRange.first, spec.intRange.last, 1)
                 unit("min")
                 entityCategory("config")
             })
@@ -819,7 +821,7 @@ object SettingsRegistry {
             validate = { raw ->
                 if (raw.isBlank()) Validation.Ok("")
                 else normalizeHttpOriginUrl(raw)?.let(Validation::Ok)
-                    ?: Validation.Bad("ha_url: expected an http:// or https:// URL with no embedded credentials")
+                    ?: Validation.Bad("ha_url: enter a complete address such as http://homeassistant.local:8123, without a user name, password or anything after a ? or #")
             },
         ),
         SettingSpec(
@@ -924,7 +926,7 @@ object SettingsRegistry {
             promoteWhen = { !it.canSetDisplay },
             promotedHelp = "How you size the dashboard on this panel, which cannot change its display density. " +
                 "Lower it to fit more on screen; raise it to enlarge.",
-        ),
+        ).percentageChannel(),
 
         // ---- System ------------------------------------------------------------------------------
         SettingSpec(
@@ -1087,6 +1089,18 @@ object SettingsRegistry {
             availableWhen = { it.microphone.offered },
         ),
         SettingSpec(
+            key = "voice_require_speech", type = SettingType.STRING, group = "Voice", picker = "voice_require_speech",
+            tier = Tier.ADVANCED, summary = "Ignore a wake word heard while nobody speaks.",
+            label = "Require speech to wake", default = "[]", scope = Scope.DEVICE,
+            maxChars = 512,
+            help = "A ticked wake word wakes the panel only if the panel also hears someone speaking at that moment.\n\n" +
+                "**Tick one** if the panel wakes by itself in a quiet room. This does not stop wakes set off by a " +
+                "television or a conversation, and the panel may occasionally ignore you.\n\n" +
+                "Only the wake words this check works well with are listed.",
+            availableWhen = { it.microphone.offered },
+            validate = ::validateVoiceRequireSpeech,
+        ),
+        SettingSpec(
             key = "voice_mic_gain_db", type = SettingType.INT, group = "Voice",
             tier = Tier.ADVANCED, summary = "Amplify speech sent to Home Assistant for transcription.",
             label = "Microphone gain (dB)", default = "0",
@@ -1105,6 +1119,12 @@ object SettingsRegistry {
             key = "voice_stop_word", type = SettingType.BOOL, group = "Voice",
             tier = Tier.ADVANCED, summary = "Say \"stop\" to end a reply, an announcement or a ringing timer.",
             label = "Stop word", default = "true", scope = Scope.DEVICE,
+            availableWhen = { it.microphone.offered },
+        ),
+        SettingSpec(
+            key = "voice_thinking_sound", type = SettingType.BOOL, group = "Voice",
+            tier = Tier.BASIC, summary = "Play a soft sound while Assist works out its answer.",
+            label = "Thinking sound", default = "true", scope = Scope.DEVICE,
             availableWhen = { it.microphone.offered },
         ),
         // Room noise (maintainer, 2026-12-04): its own opt-in, off by default and independent of voice. Only the
@@ -1134,14 +1154,14 @@ object SettingsRegistry {
         SettingSpec(
             key = "adaptive_volume_quiet_percent", type = SettingType.INT, group = "Voice",
             tier = Tier.ADVANCED, summary = "Reply volume in a quiet room, as a share of the panel volume.",
-            label = "Adaptive volume in a quiet room (%)", default = "40", min = 0.0, max = 100.0, step = 5.0,
+            label = "Adaptive volume in a quiet room (%)", default = "70", min = 0.0, max = 100.0, step = 5.0,
             scope = Scope.DEVICE,
             liveApply = true,
             help = "How loud replies and announcements are in a quiet room, as a percentage of the panel volume. They rise to the full panel volume as the room gets louder.",
             availableWhen = { it.microphone.offered },
         ).let { spec ->
             spec.copy(ha = haEntity("number", "adaptive_volume_quiet") {
-                range(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt(), 5)
+                range(spec.intRange.first, spec.intRange.last, 5)
                 unit("%")
                 entityCategory("config")
             })
@@ -1149,21 +1169,19 @@ object SettingsRegistry {
         // Wake clips (protocol section 29): an end time, never a switch, so collection always stops by itself.
         SettingSpec(
             key = "voice_wake_clips_until", type = SettingType.LONG, group = "Voice", picker = "voice_wake_clips",
-            tier = Tier.ADVANCED, summary = "Saves the 3 seconds before each wake in Home Assistant, to hear what set it off.",
+            tier = Tier.ADVANCED, summary = "Let Home Assistant keep the sound that set off the wake word, so you can hear it.",
             label = "Keep wake clips", default = "0", scope = Scope.DEVICE,
-            help = "Saves the 3 seconds of sound before each wake that starts a conversation and sends it to Home " +
-                "Assistant, so you can hear what set it off. Home Assistant deletes each clip 30 days after it was " +
-                "recorded.\n\nCollection stops by itself after at most 7 days. The panel holds at most " +
-                "${io.panelassistant.android.assist.WakeClips.MAX_CLIPS} clips while Home Assistant cannot take them, " +
-                "and saves nothing more until they are collected.",
+            help = "Saves up to 3 seconds of the sound before each wake that starts a conversation and sends it to Home " +
+                "Assistant, so you can hear what set it off. Home Assistant deletes each clip about 30 days after " +
+                "receiving it.\n\nCollection stops by itself after at most 7 days. While Home Assistant cannot take " +
+                "clips, the panel holds at most ${io.panelassistant.android.assist.WakeClips.MAX_CLIPS}, then saves " +
+                "no more until some are collected.",
             availableWhen = { it.microphone.offered && it.wakeClips },
             validate = ::validateWakeClipsUntil,
         ),
         // ---- Sensors -----------------------------------------------------------------------------
         // Live panel readings. These rows carry no editable value; the Configure pip controls whether
-        // each reading's existing entity is reported to Home Assistant. Screen and volume deliberately
-        // keep their historical commandable entity types/identities rather than creating duplicate
-        // numeric sensors: HA natively presents light brightness as a percentage and volume is 0..100%.
+        // each reading's existing entity is reported to Home Assistant. Screen keeps its light entity.
         SettingSpec(
             key = "screen", type = SettingType.INT, group = "Sensors",
             tier = Tier.BASIC, summary = "Screen state and brightness.",
@@ -1171,19 +1189,6 @@ object SettingsRegistry {
             help = "Current screen state and brightness. Home Assistant presents the light's native 0–255 brightness as a percentage.",
             haExposedByDefault = true,
             ha = haEntity("light", "screen", readOnly = true) {
-            },
-        ),
-        SettingSpec(
-            key = "volume", type = SettingType.INT, group = "Sensors",
-            tier = Tier.ADVANCED, summary = "Panel media volume.",
-            label = "Panel volume", default = "",
-            help = "Current panel media volume reported on its native 0–100 percent scale.",
-            haExposedByDefault = true,
-            // With a speaker, the volume is the media player's and always reported (PanelStateCore).
-            availableWhen = { !it.hasSpeaker },
-            ha = haEntity("number", "volume", readOnly = true) {
-                range(0, 100, 1)
-                unit("%")
             },
         ),
         SettingSpec(
@@ -1273,7 +1278,7 @@ object SettingsRegistry {
         // ---- Diagnostics -------------------------------------------------------------------------
         // Publish-only panel telemetry (readOnly sensors), all OPT-IN (haExposedByDefault=false): the
         // panel stays quiet in HA until a pip is enabled. Values come from [metrics.PanelMetrics] and
-        // are pushed on the heartbeat tick with a deadband so they never flap Home Assistant. (Issue #19)
+        // are reported once on every local pass, changed or not. (Issue #19)
         SettingSpec(
             key = "diag_ip", type = SettingType.STRING, group = "Diagnostics",
             shortDescriptionUsefulInPopover = true,
@@ -1289,7 +1294,8 @@ object SettingsRegistry {
             key = "diag_cpu", type = SettingType.INT, group = "Diagnostics",
             tier = Tier.BASIC, summary = "Overall CPU busy percentage.",
             label = "CPU usage", default = "",
-            help = "Overall CPU busy percentage (root/su panels; unavailable on sandbox-walled panels).",
+            help = "How busy the panel's processor is overall, as a percentage. " +
+                "If this panel cannot provide it, there is no reading.",
             haExposedByDefault = false,
             ha = haEntity("sensor", "diag_cpu", readOnly = true, periodicRefresh = true) {
                 unit("%")
@@ -1312,7 +1318,7 @@ object SettingsRegistry {
             key = "diag_soc_temp", type = SettingType.FLOAT, group = "Diagnostics",
             tier = Tier.BASIC, summary = "Processor temperature.",
             label = "SoC temperature", default = "",
-            help = "System-on-chip temperature (root/su panels; unavailable on sandbox-walled panels).",
+            help = "Processor temperature. If this panel cannot provide it, there is no reading.",
             haExposedByDefault = false,
             ha = haEntity("sensor", "diag_soc_temp", readOnly = true, periodicRefresh = true) {
                 deviceClass("temperature")
@@ -1329,6 +1335,30 @@ object SettingsRegistry {
             haExposedByDefault = false,
             ha = haEntity("sensor", "diag_boot", readOnly = true) {
                 deviceClass("timestamp")
+                textValue()
+                entityCategory("diagnostic")
+            },
+        ),
+        SettingSpec(
+            key = "diag_app_start", type = SettingType.STRING, group = "Diagnostics",
+            shortDescriptionUsefulInPopover = true,
+            tier = Tier.ADVANCED, summary = "When the panel app started, even if the panel stayed on.",
+            label = "App start time", default = "",
+            haExposedByDefault = false,
+            ha = haEntity("sensor", "diag_app_start", readOnly = true) {
+                deviceClass("timestamp")
+                textValue()
+                entityCategory("diagnostic")
+            },
+        ),
+        SettingSpec(
+            key = "diag_app_exit", type = SettingType.STRING, group = "Diagnostics",
+            shortDescriptionUsefulInPopover = true,
+            tier = Tier.ADVANCED, summary = "Why the panel app last stopped, if Android recorded a reason.",
+            label = "Last app exit reason", default = "",
+            haExposedByDefault = false,
+            availableWhen = { it.hasAppExitInfo },
+            ha = haEntity("sensor", "diag_app_exit", readOnly = true) {
                 textValue()
                 entityCategory("diagnostic")
             },
@@ -1441,6 +1471,26 @@ object SettingsRegistry {
      */
     val ownerOnlyKeys: Set<String> = setOf("rest_api", "voice_wake_clips_until")
 
+    /** Keys a bundle or backup may carry and no import or restore applies: the Area is Home Assistant's. */
+    val neverRestoredKeys: Set<String> = ownerOnlyKeys + "ha_area"
+
+    /**
+     * Home Assistant server binding, sign-in credentials and TLS trust. These belong to a panel's own
+     * Home Assistant connection, never to a shareable hardware profile's `setting_defaults`.
+     */
+    val haSignInKeys: Set<String> = setOf(
+        "ha_url",
+        "ha_token",
+        "ha_refresh_token",
+        "ha_token_expiry",
+        "ha_client_id",
+        io.panelassistant.android.security.HaServerTrust.SETTING_KEY,
+    )
+
+    /** True when [spec] carries a credential or Home Assistant sign-in setting that a profile may never supply. */
+    fun isProfileForbiddenCredential(spec: SettingSpec): Boolean =
+        spec.secret || spec.type == SettingType.PASSWORD || spec.key in haSignInKeys
+
     /** User-controlled registry values whose public writer is the specialized Entities API rather than
      * the generic `/config` form. The behavioural contract exercises those owners separately. */
     val specializedUserOwnedKeys: Set<String> = setOf(
@@ -1483,12 +1533,6 @@ object SettingsRegistry {
 
     fun isPersistedExposure(key: String): Boolean =
         parseExposure(key) != null
-
-    /** Config entities that were implicitly exposed before schema 4; used only to preserve upgrades. */
-    val LEGACY_DEFAULT_ON_HA_EXPOSURES: Set<String> = setOf(
-        "wake_on_wave", "auto_sleep", "navbar_mode",
-        "auto_brightness", "touch_sound", "cpu_governor",
-    )
 
     /** The persisted config key for a spec's expose-to-HA pip — byte-identical to `"ha_expose_$key"`. */
     fun exposureKey(spec: SettingSpec): String = "$HA_EXPOSE_PREFIX${spec.key}"

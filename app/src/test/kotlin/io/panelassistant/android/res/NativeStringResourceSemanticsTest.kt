@@ -20,38 +20,33 @@ class NativeStringResourceSemanticsTest {
             "values" to linkedMapOf(
                 "guard_db_outcome" to " · outcome %1\$s",
                 "guard_db_forward_deadline" to " · forward: %1\$d",
-                "storage_capacity_suffix" to " (%1\$d MiB filesystem free)",
-                "database_during_suffix" to " during %1\$s",
+                "storage_capacity_suffix" to " (%1\$d MiB free)",
+                "database_detail_suffix" to " Detail: %1\$s.",
             ),
             "values-de" to linkedMapOf(
                 "guard_db_outcome" to " · Ergebnis %1\$s",
                 "guard_db_forward_deadline" to " · vorwärts: %1\$d",
                 "storage_capacity_suffix" to " (%1\$d MiB im Dateisystem frei)",
-                "database_during_suffix" to " während %1\$s",
             ),
             "values-es" to linkedMapOf(
                 "guard_db_outcome" to " · resultado %1\$s",
                 "guard_db_forward_deadline" to " · avance: %1\$d",
                 "storage_capacity_suffix" to " (%1\$d MiB libres en el sistema de archivos)",
-                "database_during_suffix" to " durante %1\$s",
             ),
             "values-fr" to linkedMapOf(
                 "guard_db_outcome" to " · résultat %1\$s",
                 "guard_db_forward_deadline" to " · progression : %1\$d",
                 "storage_capacity_suffix" to " (%1\$d Mio libres sur le système de fichiers)",
-                "database_during_suffix" to " pendant %1\$s",
             ),
             "values-it" to linkedMapOf(
                 "guard_db_outcome" to " · risultato %1\$s",
                 "guard_db_forward_deadline" to " · avanzamento: %1\$d",
                 "storage_capacity_suffix" to " (%1\$d MiB liberi nel file system)",
-                "database_during_suffix" to " durante %1\$s",
             ),
             "values-zh-rCN" to linkedMapOf(
                 "guard_db_outcome" to " · 结果 %1\$s",
                 "guard_db_forward_deadline" to " · 推进截止时间：%1\$d",
                 "storage_capacity_suffix" to "（文件系统可用空间 %1\$d MiB）",
-                "database_during_suffix" to "（%1\$s期间）",
             ),
         )
         val configuration = mapOf(
@@ -77,7 +72,7 @@ class NativeStringResourceSemanticsTest {
                     source = File("src/main/res/$directory/strings.xml"),
                     destination = resources.resolve(directory).createDirectories().resolve("strings.xml").toFile(),
                     names = strings.keys + if (directory == "values") {
-                        setOf("database_failure_body", "storage_pressure_body")
+                        setOf("database_error_body", "storage_almost_full_body")
                     } else {
                         emptySet()
                     },
@@ -117,12 +112,12 @@ class NativeStringResourceSemanticsTest {
                 }
             }
 
-            val during = compiledValue(table, "database_during_suffix", "()").replace("%1\$s", "backup")
-            val databaseBody = compiledValue(table, "database_failure_body", "()").replace("%1\$s", during)
-            assertTrue(databaseBody.contains("reported a failure during backup."))
+            val detail = compiledValue(table, "database_detail_suffix", "()").replace("%1\$s", "backup")
+            val databaseBody = compiledValue(table, "database_error_body", "()").replace("%1\$s", detail)
+            assertTrue(databaseBody, databaseBody.endsWith("Ask the developer. Detail: backup."))
             val capacity = compiledValue(table, "storage_capacity_suffix", "()").replace("%1\$d", "512")
-            val storageBody = compiledValue(table, "storage_pressure_body", "()").replace("%1\$s", capacity)
-            assertTrue(storageBody.contains("pressure is critical (512 MiB filesystem free)."))
+            val storageBody = compiledValue(table, "storage_almost_full_body", "()").replace("%1\$s", capacity)
+            assertTrue(storageBody, storageBody.contains("almost out of storage (512 MiB free), so"))
         } finally {
             root.toFile().deleteRecursively()
         }

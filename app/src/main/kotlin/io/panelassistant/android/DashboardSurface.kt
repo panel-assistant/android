@@ -103,6 +103,9 @@ internal interface DashboardSurfaceEvents {
     /** The main-frame load failed; [description] is the engine's reason. */
     fun loadFailed(surface: DashboardSurface, description: String)
 
+    /** The address being opened is a file, not a page: the page on screen stays. */
+    fun fileArrived(surface: DashboardSurface)
+
     /** The page asked to show [message] with an OK button; [done] ends the call. */
     fun alert(surface: DashboardSurface, message: String, done: () -> Unit)
 
@@ -172,6 +175,15 @@ internal data class SurfaceHistory(val urls: List<String>, val currentIndex: Int
 internal open class SystemDashboardSurface(context: Context) : WebView(context), DashboardSurface {
     override val view: View get() = this
 
+    // An answer owed by the page can arrive after its WebView is destroyed, and act on it. The engine ignores most
+    // calls then, but refuses a visual-state callback, and older ones run the AndroidX calls on freed native state.
+    private var destroyed = false
+
+    override fun destroy() {
+        destroyed = true
+        super.destroy()
+    }
+
     override fun showHtml(html: String) = loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
 
     override fun evaluate(js: String, result: ((String?) -> Unit)?) =
@@ -181,21 +193,30 @@ internal open class SystemDashboardSurface(context: Context) : WebView(context),
         SurfaceHistory((0 until list.size).map { list.getItemAtIndex(it).url }, list.currentIndex)
     }
 
-    override fun addDocumentStartScript(source: String, origins: Set<String>): SurfaceScript =
-        WebViewCompat.addDocumentStartJavaScript(this, source, origins).let { handler -> SurfaceScript { handler.remove() } }
+    override fun addDocumentStartScript(source: String, origins: Set<String>): SurfaceScript {
+        if (destroyed) return SurfaceScript {}
+        val handler = WebViewCompat.addDocumentStartJavaScript(this, source, origins)
+        return SurfaceScript { if (!destroyed) handler.remove() }
+    }
 
     // One listener per name on this WebView, so the callback's view is always this surface.
-    override fun addMessageListener(name: String, origins: Set<String>, listener: SurfaceMessageListener) =
+    override fun addMessageListener(name: String, origins: Set<String>, listener: SurfaceMessageListener) {
+        if (destroyed) return
         WebViewCompat.addWebMessageListener(this, name, origins) { _, message, sourceOrigin, isMainFrame, reply ->
             listener.onMessage(this, message.data, sourceOrigin, isMainFrame) { reply.postMessage(it) }
         }
+    }
 
-    override fun removeMessageListener(name: String) = WebViewCompat.removeWebMessageListener(this, name)
+    override fun removeMessageListener(name: String) {
+        if (!destroyed) WebViewCompat.removeWebMessageListener(this, name)
+    }
 
-    override fun whenDrawable(done: () -> Unit) =
+    override fun whenDrawable(done: () -> Unit) {
+        if (destroyed) return
         postVisualStateCallback(0, object : VisualStateCallback() {
             override fun onComplete(requestId: Long) = done()
         })
+    }
 
     override fun supports(feature: String) = webViewFeatureSupported(feature)
 

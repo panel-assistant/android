@@ -28,18 +28,18 @@ internal fun displayCardHtml(
     val dis = if (locked) " disabled" else ""
     val rec = if (!locked && (recommendedDensity != null || recommendedFontScale != null))
         """ <button type="submit" name="action" value="rec" formnovalidate>${esc(strings.get("install.display.ha_optimised"))}</button>""" else ""
-    val lock = if (locked) privilegedLockBanner(strings.get("install.display.root_required"), strings) else ""
+    val lock = if (locked) rootLockBanner(strings.get("install.display.root_required"), strings) else ""
     val title = "<h2>${esc(strings.get("install.display.title"))}</h2>"
     return """<div class="card" id="cfg-display" data-layout-key="display-sizing">$title
 $lock<p class="note">${esc(strings.get("install.display.description"))}</p>
 <form method="post" action="${localizedHref("api/v1/display/density", strings)}" class="${if (locked) "locked" else ""}" style="display:flex;flex-direction:column;gap:10px">
  <label style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:12px">
-  <span>${esc(strings.get("install.display.logical_density"))} <small style="color:var(--fg-muted)">· ${esc(densityHint)}</small></span>
-  <input name="density" type="number" min="${DensityController.MIN_DPI}" max="${DensityController.MAX_DPI}" value="$cur" style="width:96px"$dis>
+  <span>${esc(strings.get("install.display.logical_density"))} <small style="color:var(--dim)">· ${esc(densityHint)}</small></span>
+  <input name="density" type="number" required min="${DensityController.MIN_DPI}" max="${DensityController.MAX_DPI}" value="$cur" style="width:96px"$dis>
  </label>
  <label style="display:flex;flex-direction:row;justify-content:space-between;align-items:center;gap:12px">
-  <span>${esc(strings.get("install.display.text_size"))} <small style="color:var(--fg-muted)">· ${esc(strings.get("install.display.default_scale"))}</small></span>
-  <input name="font" type="number" step="0.05" min="${DensityController.MIN_FONT}" max="${DensityController.MAX_FONT}" value="$fs" style="width:96px"$dis>
+  <span>${esc(strings.get("install.display.text_size"))} <small style="color:var(--dim)">· ${esc(strings.get("install.display.default_scale"))}</small></span>
+  <input name="font" type="number" required step="0.05" min="${DensityController.MIN_FONT}" max="${DensityController.MAX_FONT}" value="$fs" style="width:96px"$dis>
  </label>
  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
   <button type="submit"$dis>${esc(strings.get("install.display.apply"))}</button>$rec

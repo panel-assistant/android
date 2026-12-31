@@ -71,6 +71,28 @@ internal class NativeCameraChannelTest : PanelRuntimeRig() {
         }
     }
 
+    /** A call names this channel, so a panel with a camera has it beside the camera's own, also while that is off. */
+    @Test fun everyPanelThatCanPlayACallerIsDescribedAsOne() {
+        var offered = false
+        val rig = rig(cameraAvailability = { true }, offersSound = { offered })
+        try {
+            val native = PanelAssistantStateReporter(log = {})
+            rig.core.addStateSink(native.bindShape(rig.core::nativeChannelShape))
+            fun described() = native.offer().descriptors.singleOrNull { it.channel == "intercom" }?.platform
+            assertEquals("without a speaker", null, described())
+            assertTrue("intercom" in native.offer().unsupported)
+            offered = true
+            assertEquals("camera", described())
+            assertCameraOffered(native, true)
+            assertTrue(kotlinx.coroutines.runBlocking { rig.core.observeForNativeHello { true } })
+            native.open(native.offer().descriptors, unknownGranted = true)
+            val reports = generateSequence { native.next(1, "session", 0) }.take(1).single()
+            assertTrue("a value, so the entity is available: $reports", reports.contains("\"channel\":\"intercom\"") && reports.contains("\"value\":true"))
+        } finally {
+            rig.close()
+        }
+    }
+
     private fun assertCameraOffered(native: PanelAssistantStateReporter, offered: Boolean) {
         val offer = native.offer()
         assertEquals("camera descriptor in hello", offered, offer.descriptors.any { it.channel == "camera_enabled" })

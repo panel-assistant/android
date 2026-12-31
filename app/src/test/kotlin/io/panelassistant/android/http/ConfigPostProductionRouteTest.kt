@@ -63,13 +63,14 @@ import io.ktor.http.Parameters
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
-import java.nio.file.Files
 import java.sql.Connection
 import java.sql.DriverManager
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
@@ -118,6 +119,40 @@ class ConfigPostProductionRouteTest {
                     assertTrue(refused.bodyAsText().startsWith("ui_language: must be one of "))
                     assertEquals(language, config.uiLanguage, "a refusal must preserve the saved language")
                 }
+            }
+        }
+
+    @Test fun `choosing the Companion as the dashboard reads its address again at once`() =
+        withFullReadServer { _, fixture ->
+            // The shared fixture's observations are stopped, so they never refresh; this server needs running ones.
+            val stopped = PaneldServer::class.java.getDeclaredField("managementObservations")
+                .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
+            val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob())
+            val observations = ManagementObservations(
+                fixture.context, io.panelassistant.android.control.DensityController(canSu = false),
+                { error("Unexpected management probe") }, { _, _ -> error("Unexpected diagnostics") },
+                scope, { false },
+                root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),
+            )
+            observations.snapCache.set(checkNotNull(stopped.snapCache.peek()))
+            setField(fixture.server, "managementObservations", observations)
+            val companion = observations.companionServerCache
+            val lastRead = io.panelassistant.android.control.CompanionDb.ServerObservation.UNKNOWN
+            companion.set(lastRead)
+            companion.invalidate()
+            try {
+                testApplication {
+                    application { fixture.mount(this) }
+                    val saved = client.submitForm("/api/v1/config", Parameters.build {
+                        append("dashboard_package", "io.homeassistant.companion.android.minimal")
+                    }) { accept(ContentType.Application.Json) }
+                    assertEquals(HttpStatusCode.OK, saved.status)
+                    val deadline = System.nanoTime() + 20_000_000_000L
+                    while (companion.peek() == lastRead && System.nanoTime() < deadline) Thread.sleep(5)
+                    assertEquals(io.panelassistant.android.control.CompanionDb.ServerObservation.EMPTY, companion.peek())
+                }
+            } finally {
+                scope.cancel()
             }
         }
 
@@ -249,10 +284,10 @@ class ConfigPostProductionRouteTest {
             }
         }
 
-    @Test fun `configure schema offers only system bars, native navigation and the volume pip the panel provides`() {
+    @Test fun `configure schema offers only system bars, native navigation and the volume slider the panel provides`() {
         for (caps in listOf(
             Capabilities(), Capabilities(hasNativeNavbar = true), Capabilities(hasAndroidStatusBar = true),
-            Capabilities(hasSpeaker = true),
+            Capabilities(hasSpeaker = true), Capabilities(hasSpeaker = true, volumeFixed = true),
         )) {
             withFullReadServer { _, fixture ->
                 val observations = PaneldServer::class.java.getDeclaredField("managementObservations").run {
@@ -276,12 +311,64 @@ class ConfigPostProductionRouteTest {
                     assertEquals(caps.hasNativeNavbar, (0 until options.length()).any { options.getString(it) == "Native" })
                     assertFalse(byKey.getValue("screen").getBoolean("ha"), "screen is commandable")
                     assertFalse(byKey.getValue("volume").getBoolean("ha"), "volume is commandable")
-                    // With a speaker the volume is the media player's, so there is no number to expose.
-                    assertEquals(!caps.hasSpeaker, byKey.getValue("volume").getBoolean("available"))
+                    val volume = byKey.getValue("volume")
+                    assertEquals(caps.hasSpeaker && !caps.volumeFixed, volume.getBoolean("available"))
+                    assertTrue(volume.getBoolean("readOnly"))
+                    assertEquals("media_volume", volume.getString("picker"))
                 }
             }
         }
     }
+
+    @Test fun `Zigbee supervision is gated by capability in Configure schema and persists through config`() =
+        withFullReadServer { config, fixture ->
+            val key = SettingsRegistry.ZIGBEE_SUPERVISION_KEY
+            val liveCalls = mutableListOf<Pair<String, String>>()
+            fixtureSetField(fixture.server, "applySetting", { k: String, v: String ->
+                liveCalls += k to v
+                val spec = requireNotNull(SettingsRegistry.spec(k))
+                if (io.panelassistant.android.commitHttpLiveSetting(config, spec, v) {}) {
+                    LiveSettingRequestOutcome.APPLIED
+                } else {
+                    LiveSettingRequestOutcome.REJECTED
+                }
+            })
+            val observations = PaneldServer::class.java.getDeclaredField("managementObservations").run {
+                isAccessible = true
+                get(fixture.server) as ManagementObservations
+            }
+            val previous = requireNotNull(observations.snapCache.peek())
+            fun setCap(supported: Boolean) {
+                observations.snapCache.set(ManagementSnapshot(
+                    previous.facts, previous.live, previous.caps.copy(zigbeeSupervision = supported),
+                    previous.capabilityRows, previous.privilege,
+                    previous.densityCur, previous.densityBase, previous.fontScale, previous.wifiChronic,
+                ))
+            }
+            testApplication {
+                application { fixture.mount(this) }
+                assertFalse(config.zigbeeSupervisionEnabled)
+                setCap(false)
+                val hiddenEntries = JSONArray(client.get("/api/v1/config/schema").bodyAsText())
+                val hiddenSpec = (0 until hiddenEntries.length()).map(hiddenEntries::getJSONObject).first { it.getString("key") == key }
+                assertFalse(hiddenSpec.getBoolean("available"))
+
+                setCap(true)
+                val offeredEntries = JSONArray(client.get("/api/v1/config/schema").bodyAsText())
+                val offeredSpec = (0 until offeredEntries.length()).map(offeredEntries::getJSONObject).first { it.getString("key") == key }
+                assertTrue(offeredSpec.getBoolean("available"))
+                assertFalse(offeredSpec.getBoolean("ha"))
+
+                val saved = client.submitForm("/api/v1/config", Parameters.build { append(key, "true") }) {
+                    accept(ContentType.Application.Json)
+                }
+                assertEquals(HttpStatusCode.OK, saved.status)
+                assertEquals(listOf(key to "true"), liveCalls)
+                assertTrue(config.zigbeeSupervisionEnabled)
+                val readBack = JSONObject(client.get("/api/v1/config").bodyAsText())
+                assertTrue(readBack.getJSONObject("settings").getBoolean(key))
+            }
+        }
 
     @Test fun `English REST API help distinguishes removal after account sign-in and managed setup`() =
         withFullReadServer { _, fixture ->
@@ -497,7 +584,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals("de", friendly.getString("labelLanguage"))
                 val byKey = (0 until entries.length()).map(entries::getJSONObject)
                     .associateBy { it.getString("key") }
-                val german = io.panelassistant.android.i18n.CatalogueLoader { java.io.File("src/main/assets", it).readText() }.strings("de")
+                val german = packagedCatalogues().strings("de")
                 fun list(field: JSONObject, name: String) = field.getJSONArray(name).let { a -> (0 until a.length()).map(a::getString) }
                 for (key in listOf("navbar_mode", "camera_resolution", "ui_language")) {
                     val spec = io.panelassistant.android.config.SettingsRegistry.SPECS.single { it.key == key }
@@ -565,6 +652,19 @@ class ConfigPostProductionRouteTest {
             }
         }
 
+    @Test fun `volume cannot be saved with settings`() = withRouteConfig { config, _, server, live ->
+        testApplication {
+            application { routing { route("/api/v1") {
+                with(server) { installDirectConfigPostRoute { Capabilities(hasSpeaker = true) } }
+            } } }
+            val response = client.submitForm("/api/v1/config", Parameters.build { append("volume", "53") })
+            assertEquals(HttpStatusCode.BadRequest, response.status)
+            assertEquals("volume: read-only", response.bodyAsText().trim())
+        }
+        assertFalse(config.prefs.contains("volume"))
+        assertTrue(live.isEmpty())
+    }
+
     @Test fun `production bundle import exports redacted values and revision restore undoes the commit`() =
         withRouteConfig { config, _, server, _ ->
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
@@ -572,6 +672,7 @@ class ConfigPostProductionRouteTest {
             val observedHardware = requireNotNull(observations.snapCache.peek())
             config.setHaConnection("http://ha.test", "private-test-value")
             config.setHaExposed("touch_sound", true)
+            config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
             testApplication {
                 application {
                     paneldRoot({ emptySet() }, { false }, { "/setup" }) {
@@ -583,6 +684,7 @@ class ConfigPostProductionRouteTest {
                 val bundle = requireNotNull(ConfigBundle.parse(exported.bodyAsText()))
                 assertEquals("Contract panel", bundle.values["friendly_name"])
                 assertTrue("ha_token" !in bundle.values)
+                assertFalse("volume" in bundle.values)
                 assertEquals("true", bundle.values["ha_expose_touch_sound"])
                 val imported = client.post("/api/v1/config/import") {
                     header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
@@ -593,15 +695,16 @@ class ConfigPostProductionRouteTest {
                 assertEquals(HttpStatusCode.OK, imported.status, imported.bodyAsText())
                 assertEquals("applied", JSONObject(imported.bodyAsText()).getString("status"))
                 assertEquals("Imported panel", config.friendlyName)
-                assertEquals(false, config.haExposed("touch_sound", true))
+                assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
                 observations.snapCache.set(observedHardware)
                     val revisions = JSONArray(client.get("/api/v1/config/revisions").bodyAsText())
                 assertEquals(1, revisions.length())
                 val restored = client.post("/api/v1/config/revisions/${revisions.getJSONObject(0).getLong("id")}/restore")
                 assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
-                assertEquals("partial", JSONObject(restored.bodyAsText()).getString("status"))
+                assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
                 assertEquals("Contract panel", config.friendlyName)
-                assertEquals(true, config.haExposed("touch_sound", false))
+                assertEquals(true, config.haExposed("touch_sound"))
+                assertFalse(config.prefs.contains("volume"))
                 assertEquals("private-test-value", config.haToken)
                 assertEquals(2, JSONArray(client.get("/api/v1/config/revisions").bodyAsText()).length())
             }
@@ -676,6 +779,7 @@ class ConfigPostProductionRouteTest {
             val observations = PaneldServer::class.java.getDeclaredField("managementObservations")
                 .apply { isAccessible = true }.get(fixture.server) as ManagementObservations
             val observedHardware = requireNotNull(observations.snapCache.peek())
+            val history = File(fixture.directory, "config-revisions").apply { mkdirs() }
             testApplication {
                 application { fixture.mount(this) }
                 for ((index, url) in listOf(current.url, "https://old-ha.test", "").withIndex()) {
@@ -693,7 +797,7 @@ class ConfigPostProductionRouteTest {
                         ),
                         kind = ConfigBundle.KIND_REVISION,
                     )
-                    File(fixture.directory, "config-revisions/$id.json").writeText(historical.serialize())
+                    File(history, "$id.json").writeText(historical.serialize())
                     observations.snapCache.set(observedHardware)
                     val restored = client.post("/api/v1/config/revisions/$id/restore")
                     assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
@@ -787,40 +891,6 @@ class ConfigPostProductionRouteTest {
             assertTrue(!InstallProgress.running, "Retired settings must start no package operation")
         }
 
-    @Test fun `legacy bundle updater settings are retired while ordinary settings still import`() =
-        withRouteConfig { config, persistence, server, live ->
-            setField(server, "onInstallComponent", { _: String, _: String, _: String ->
-                error("An imported configuration must not install a package")
-            })
-            testApplication {
-                application {
-                    paneldRoot({ emptySet() }, { false }, { "/setup" }) {
-                        route("/api/v1") { with(server) { installConfigBundleRoutes() } }
-                    }
-                }
-                val legacy = ConfigBundle.fromValues(
-                    retiredUpdaterValues + mapOf("update_channel" to "stable", "friendly_name" to "Imported panel"),
-                ).copy(schema = 13)
-                val response = client.post("/api/v1/config/import") {
-                    header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-                    setBody(legacy.serialize())
-                }
-                assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
-                val receipt = JSONObject(response.bodyAsText())
-                assertEquals("applied", receipt.getString("status"))
-                assertEquals(listOf("friendly_name"), receipt.getJSONArray("applied").let { applied ->
-                    (0 until applied.length()).map(applied::getString)
-                })
-                assertEquals("Imported panel", config.friendlyName)
-                assertEquals("Imported panel", persistence.initialize()["friendly_name"])
-                assertTrue(retiredUpdaterValues.keys.none { it in persistence.initialize() })
-                val exported = requireNotNull(ConfigBundle.parse(client.get("/api/v1/config/export").bodyAsText()))
-                assertTrue(retiredUpdaterValues.keys.none { it in exported.values })
-            }
-            assertEquals(listOf("reconfigure"), live)
-            assertTrue(!InstallProgress.running, "Legacy updater settings must start no package operation")
-        }
-
     private val retiredUpdaterValues = linkedMapOf(
         "self_update" to "true",
         "update_channel" to "prerelease",
@@ -834,10 +904,12 @@ class ConfigPostProductionRouteTest {
             config.setHaExposed("touch_sound", false)
             config.setPanelId("retained_panel")
             config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Original panel")
+            config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
             val panelId = config.panelId
             val builder = fixture.backupBuilder(null, config) { spec, live -> effectiveSettingValue(config, spec, live) }
             builder.build(CompanionBackupRequest.EXCLUDED, "").use { artifact ->
                 val manifest = JSONObject(io.panelassistant.android.backup.PanelBackup.readManifest(artifact.file, 1024 * 1024)!!)
+                assertFalse(manifest.getJSONObject("config").has("volume"))
                 assertEquals("false", manifest.getJSONObject("config").getString("ha_expose_touch_sound"))
                 config.setHaExposed("touch_sound", true)
                 config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Changed panel")
@@ -851,13 +923,12 @@ class ConfigPostProductionRouteTest {
                         while (InstallProgress.running) kotlinx.coroutines.delay(10)
                     }
                     val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                    assertEquals("partial", result.getString("status"), result.toString())
+                    assertEquals("succeeded", result.getString("status"), result.toString())
                     val configResult = result.getJSONObject("config")
-                    assertEquals("partial", configResult.getString("status"))
-                    val unavailable = configResult.getString("detail")
-                    assertTrue(unavailable.contains("voice_enabled"), unavailable)
-                    assertTrue(unavailable.contains("network_adb"), unavailable)
-                    assertEquals(false, config.haExposed("touch_sound", true))
+                    assertEquals("succeeded", configResult.getString("status"))
+                    assertEquals("", configResult.optString("detail"))
+                    assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
+                    assertFalse(config.prefs.contains("volume"))
                     assertEquals("Original panel", config.friendlyName)
                     assertEquals(panelId, config.panelId)
                 }
@@ -878,7 +949,7 @@ class ConfigPostProductionRouteTest {
                 }
             }
             config.setPanelId("owner_panel")
-            config.ignoreUpdate("Panel Assistant", "1.0.0-preview1")
+            config.prefs.edit().putString("update_ignored", "HA Companion\t2026.6.5").apply()
             config.prefs.edit().putString("ui_dashboard_layout", "[{\"id\":\"presence\",\"x\":2}]").apply()
             config.setApkUploadAllowed(false)
             val hidden = config.prefs.all.filterKeys { it in setOf("update_ignored", "ui_dashboard_layout", "allow_apk_upload") }
@@ -893,7 +964,7 @@ class ConfigPostProductionRouteTest {
                 val bytes = rewriteManifest(artifact.file) { manifest ->
                     manifest.getJSONObject("entity_state").put("instance_key", "owner")
                 }
-                config.ignoreUpdate("Panel Assistant", "changed")
+                config.prefs.edit().remove("update_ignored").apply()
                 config.prefs.edit().putString("ui_dashboard_layout", "changed").apply()
                 config.setApkUploadAllowed(true)
                 setField(fixture.server, "dashboardIssueCustody", issues)
@@ -918,12 +989,12 @@ class ConfigPostProductionRouteTest {
                     }
                     repeat(2) {
                         val result = restore(bytes)
-                        assertEquals("1.0.0-preview1", config.ignoredUpdates["Panel Assistant"])
+                        assertEquals(false, config.prefs.contains("update_ignored"))
                         assertEquals("[{\"id\":\"presence\",\"x\":2}]", config.prefs.getString("ui_dashboard_layout", ""))
                         assertEquals(false, config.apkUploadAllowed)
                         assertEquals(setOf(row), issues.stored)
                         assertEquals("succeeded", result.getJSONObject("state").getString("status"))
-                        assertEquals(4, result.getJSONObject("state").getInt("items"))
+                        assertEquals(3, result.getJSONObject("state").getInt("items"))
                     }
                     issues.refuse = true
                     val failed = restore(bytes)
@@ -1088,61 +1159,6 @@ class ConfigPostProductionRouteTest {
             }
         }
 
-    @Test fun `a backup written by an MQTT release restores supported values without its broker settings`() =
-        withFullReadServer { config, fixture ->
-            config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Original panel")
-            config.setRaw(requireNotNull(SettingsRegistry.spec(SettingsRegistry.ADDRESS_FAMILY_KEY)), "Force IPv4")
-            val builder = fixture.backupBuilder(null, config) { spec, live -> effectiveSettingValue(config, spec, live) }
-            builder.build(CompanionBackupRequest.EXCLUDED, "").use { artifact ->
-                // The last MQTT release wrote the same archive at the same schema, plus its broker settings and
-                // whether it was connected.
-                val legacy = Files.createTempFile(artifact.file.parentFile.toPath(), "legacy", ".zip").toFile()
-                java.util.zip.ZipFile(artifact.file).use { source ->
-                    java.util.zip.ZipOutputStream(legacy.outputStream()).use { out ->
-                        source.entries().asSequence().forEach { entry ->
-                            val bytes = source.getInputStream(entry).readBytes()
-                            out.putNextEntry(java.util.zip.ZipEntry(entry.name))
-                            if (entry.name == io.panelassistant.android.backup.PanelBackup.MANIFEST_ENTRY) {
-                                val manifest = JSONObject(String(bytes, Charsets.UTF_8))
-                                manifest.getJSONObject("config")
-                                    .put("mqtt_broker", "tcp://ha.example.test:1883")
-                                    .put("mqtt_user", "ha-paneld")
-                                    .put("mqtt_password", "fixture-password")
-                                manifest.put("mqtt_connected", true)
-                                out.write(manifest.toString().toByteArray(Charsets.UTF_8))
-                            } else {
-                                out.write(bytes)
-                            }
-                            out.closeEntry()
-                        }
-                    }
-                }
-                config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Changed panel")
-                config.setRaw(requireNotNull(SettingsRegistry.spec(SettingsRegistry.ADDRESS_FAMILY_KEY)), "Automatic")
-                setField(fixture.server, "applySetting", { _: String, _: String -> LiveSettingRequestOutcome.APPLIED })
-                setField(fixture.server, "onReconfigure", { _: Set<String> -> })
-                testApplication {
-                    application { fixture.mount(this) }
-                    val restored = client.post("/api/v1/restore") { setBody(legacy.readBytes()) }
-                    assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
-                    kotlinx.coroutines.withTimeout(5_000) {
-                        while (InstallProgress.running) kotlinx.coroutines.delay(10)
-                    }
-                    val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                    assertEquals("partial", result.getString("status"), result.toString())
-                    val configResult = result.getJSONObject("config")
-                    assertEquals("partial", configResult.getString("status"))
-                    val unavailable = configResult.getString("detail")
-                    assertTrue(unavailable.contains("voice_enabled"), unavailable)
-                    assertTrue(unavailable.contains("network_adb"), unavailable)
-                    assertEquals("Original panel", config.friendlyName)
-                    assertEquals("Force IPv4", config.addressFamily)
-                    val exported = requireNotNull(ConfigBundle.parse(client.get("/api/v1/config/export").bodyAsText()))
-                    assertTrue(exported.values.keys.none { it.startsWith("mqtt_") }, exported.values.keys.toString())
-                }
-            }
-        }
-
     @Test fun `failed production bundle commit records no revision and starts no live effects`() =
         withRouteConfig { config, persistence, server, live ->
             persistence.failWrites = true
@@ -1276,9 +1292,10 @@ class ConfigPostProductionRouteTest {
         }
     }
 
-    @Test fun `failed production config commit reports failure and leaves SQLite and live effects unchanged`() =
+    @Test fun `a settings save on a full disk says what was not saved and leaves SQLite and live effects unchanged`() =
         withRouteConfig { config, persistence, server, live ->
-            persistence.failWrites = true
+            val saved = persistence.initialize()
+            persistence.diskFull = true
             testApplication {
                 application {
                     paneldRoot({ emptySet() }, { false }, { "/setup" }) {
@@ -1287,13 +1304,21 @@ class ConfigPostProductionRouteTest {
                 }
                 val response = client.submitForm("/api/v1/config", Parameters.build {
                     append("friendly_name", "Changed")
+                    // Longer than a database page, so saving it always needs more room.
+                    append("ha_token", "t".repeat(8_192))
                     append("home_dashboard", "/lovelace/changed")
                 }) { accept(ContentType.Application.Json) }
                 assertEquals(HttpStatusCode.InternalServerError, response.status)
-                assertEquals("configuration commit failed\n", response.bodyAsText())
+                val body = JSONObject(response.bodyAsText())
+                assertFalse(body.getBoolean("ok"))
+                assertEquals("commit-failed", body.getString("status"))
+                val rejected = body.getJSONArray("rejected").let { list -> List(list.length(), list::getString) }
+                assertEquals(setOf("friendly_name", "ha_token", "home_dashboard"), rejected.toSet())
+                assertEquals("Settings could not be durably accepted: ${rejected.joinToString()}.", body.getString("message"))
+                assertEquals(0, body.getJSONArray("applied").length())
             }
             assertEquals("Contract panel", config.friendlyName)
-            assertEquals("Contract panel", persistence.initialize()["friendly_name"])
+            assertEquals(saved, persistence.initialize())
             assertTrue(live.isEmpty(), "failed persistence must not dispatch hardware or reconfigure")
         }
 
@@ -1458,6 +1483,7 @@ class ConfigPostProductionRouteTest {
                 "gesture_overrides" to "{\"two_down\":\"script:script.goodnight\"}",
                 "voice_audio_source" to "mic",
                 "voice_sensitivity" to "high",
+                "voice_require_speech" to "[\"hey_jarvis\"]",
                 "voice_mic_gain_db" to "6",
                 "camera_enabled" to "true",
                 "camera_resolution" to "1080p",

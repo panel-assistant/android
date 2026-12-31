@@ -43,6 +43,7 @@ import io.panelassistant.android.panelassistant.PanelAssistantSession
 import io.panelassistant.android.panelassistant.PanelAssistantSessionEvent
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.setHaConnection
+import io.panelassistant.android.testsupport.packagedCatalogues
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -243,12 +244,12 @@ class RestApiOffTest {
                 { false },
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
                 collaborator("rendererPreparation") as io.panelassistant.android.util.RendererPreparationCoordinator,
+                { false },
             )
             field("setupState").set(fixture.server, setup)
             field("haOAuth").set(fixture.server, HaOAuthRuntime(
                 config,
-                // Source-text reason: use the production callback copy from the packaged catalogue.
-                { io.panelassistant.android.i18n.CatalogueLoader { File("src/main/assets", it).readText() } },
+                { packagedCatalogues() },
                 { _, _, _ -> HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("owner-access", "owner-refresh", 3600)) },
                 AutoBrightnessHttpApi.UNAVAILABLE,
                 { accepted, owner, epoch, ownerAuthorized ->

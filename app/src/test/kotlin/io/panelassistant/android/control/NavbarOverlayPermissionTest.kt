@@ -62,6 +62,16 @@ class NavbarOverlayPermissionTest {
         assertEquals(1, settingsOpened.get())
     }
 
+    /** A switch or a screen reader cannot swipe; its Show button takes the same way as the swipe. */
+    @Test fun askingForTheBarWithoutASwipeAlsoLeadsToThePermission() {
+        val navbar = navbar()
+        navbar.applyAsync(NavbarController.MODE_SWIPE).get(10, TimeUnit.SECONDS)
+
+        BuiltinDashboard.requestNavbarReveal(accessible = true)
+
+        assertEquals(1, settingsOpened.get())
+    }
+
     @Test fun offAndNativeArmNoSwipe() {
         val navbar = navbar()
 

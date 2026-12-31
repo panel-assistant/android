@@ -138,11 +138,17 @@
           "notification_rich_v1"
         ],
         "support_report": {"version": 1},
+        "assist_central": 1,
         "type": "panel_assistant/hello",
         "http_port": 8888,
         "features": [
           "ha_facts_panels_v1",
-          "ha_trusted_certificates_v1"
+          "ha_trusted_certificates_v1",
+          "notification_camera_v1",
+          "voice_timers_v1",
+          "wake_claim_v1",
+          "talk_back_v1",
+          "calls_v1"
         ],
         "rest_api_fallback": 1,
         "protocol": {
@@ -157,6 +163,7 @@
           "self_update",
           "temperature",
           "update_channel",
+          "update_companion",
           "webview_auto_update"
         ],
         "channels": [{
@@ -178,11 +185,13 @@
           "force_update": false
         }],
         "system_central": 1,
-        "contract_digest": "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
+        "contract_digest": "57ce1ae9eb29c56421b5dd50675b5a3e89b8b1e43f2622a1c693e04f3334e426",
         "managed_profiles": {"version": 1},
+        "bluetooth_central": 1,
         "id": 1,
         "did": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-        "voice_central": 1
+        "voice_central": 1,
+        "behaviour_central": 1
       }
     },
     {
@@ -249,7 +258,7 @@
       }
     }
   ],
-  "sourceRevision": "6bbaa9b4636e38334b94f6c3e0ce7d7574f338c9",
+  "sourceRevision": "a67395a80faa39913175cca7d7d9bb568da06dd6",
   "channelDescriptors": [
     {
       "entity_category": "config",
@@ -318,6 +327,24 @@
       "device_class": null,
       "translation_key": "auto_brightness",
       "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "config",
+      "unique_suffix": "auto_brightness_maximum_percent",
+      "max": 100,
+      "channel": "auto_brightness_maximum_percent",
+      "index": null,
+      "platform": "number",
+      "unit": "%",
+      "min": 5,
+      "options": null,
+      "device_class": null,
+      "translation_key": "auto_brightness_maximum_percent",
+      "step": 1,
       "enabled_default": false,
       "state_class": null,
       "family": null,
@@ -607,6 +634,24 @@
       "force_update": false
     },
     {
+      "entity_category": "diagnostic",
+      "unique_suffix": "current_route",
+      "max": null,
+      "channel": "current_route",
+      "index": null,
+      "platform": "sensor",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "current_route",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
       "entity_category": null,
       "unique_suffix": "dashboard",
       "max": null,
@@ -677,6 +722,60 @@
       ],
       "device_class": null,
       "translation_key": "dashboard_theme",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "config",
+      "unique_suffix": "dashboard_zoom",
+      "max": 300,
+      "channel": "dashboard_zoom",
+      "index": null,
+      "platform": "number",
+      "unit": "%",
+      "min": 50,
+      "options": null,
+      "device_class": null,
+      "translation_key": "dashboard_zoom",
+      "step": 1,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "diag_app_exit",
+      "max": null,
+      "channel": "diag_app_exit",
+      "index": null,
+      "platform": "sensor",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "diag_app_exit",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": "diagnostic",
+      "unique_suffix": "diag_app_start",
+      "max": null,
+      "channel": "diag_app_start",
+      "index": null,
+      "platform": "sensor",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": "timestamp",
+      "translation_key": "diag_app_start",
       "step": null,
       "enabled_default": false,
       "state_class": null,
@@ -966,6 +1065,24 @@
       "state_class": "measurement",
       "family": null,
       "force_update": true
+    },
+    {
+      "entity_category": null,
+      "unique_suffix": "intercom",
+      "max": null,
+      "channel": "intercom",
+      "index": null,
+      "platform": "camera",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "intercom",
+      "step": null,
+      "enabled_default": true,
+      "state_class": null,
+      "family": null,
+      "force_update": false
     },
     {
       "entity_category": "config",
@@ -1309,6 +1426,24 @@
     },
     {
       "entity_category": null,
+      "unique_suffix": "restart_app",
+      "max": null,
+      "channel": "restart_app",
+      "index": null,
+      "platform": "button",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": "restart",
+      "translation_key": "restart_app",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
+      "entity_category": null,
       "unique_suffix": "room_humidity",
       "max": null,
       "channel": "room_humidity",
@@ -1416,6 +1551,24 @@
       "force_update": false
     },
     {
+      "entity_category": "diagnostic",
+      "unique_suffix": "screenshot",
+      "max": null,
+      "channel": "screenshot",
+      "index": null,
+      "platform": "camera",
+      "unit": null,
+      "min": null,
+      "options": null,
+      "device_class": null,
+      "translation_key": "screenshot",
+      "step": null,
+      "enabled_default": false,
+      "state_class": null,
+      "family": null,
+      "force_update": false
+    },
+    {
       "entity_category": "config",
       "unique_suffix": "silence_boot_chime",
       "max": null,
@@ -1489,24 +1642,6 @@
       "translation_key": "touch_sound",
       "step": null,
       "enabled_default": false,
-      "state_class": null,
-      "family": null,
-      "force_update": false
-    },
-    {
-      "entity_category": "config",
-      "unique_suffix": "ha_companion_update",
-      "max": null,
-      "channel": "update_companion",
-      "index": null,
-      "platform": "update",
-      "unit": null,
-      "min": null,
-      "options": null,
-      "device_class": null,
-      "translation_key": "update_companion",
-      "step": null,
-      "enabled_default": true,
       "state_class": null,
       "family": null,
       "force_update": false

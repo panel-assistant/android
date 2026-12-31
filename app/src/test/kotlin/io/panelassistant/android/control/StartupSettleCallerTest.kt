@@ -191,7 +191,6 @@ internal class StartupSettleCallerTest : PanelRuntimeRig() {
         override fun prior(): TouchSoundState? = touchPrior
         override fun saveEnabled(prior: TouchSoundState): Boolean { touchActive = true; touchPrior = prior; return true }
         override fun saveDisabledAndClearPrior(): Boolean { touchActive = false; touchPrior = null; return true }
-        override fun retireLegacyStreamState(): Boolean = true
     }
 
     private val touchHardware = object : TouchSoundHardware {

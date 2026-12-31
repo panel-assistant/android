@@ -31,30 +31,7 @@ internal class DashboardButtonHomeReturnTest {
         requests: () -> Unit,
     ): Outcome = DashboardRendererRig().use { rig ->
         val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace/other", answerScripts = true)
-        // A bridge with a live bus session, so a navigation that reaches the frontend is seen as a script sent to it.
-        val scripts = mutableListOf<String>()
-        val busView = object : SystemDashboardSurface(android.content.ContextWrapper(null)) {
-            override fun evaluateJavascript(script: String, resultCallback: android.webkit.ValueCallback<String>?) {
-                scripts += script
-            }
-        }
-        val host = java.lang.reflect.Proxy.newProxyInstance(
-            javaClass.classLoader, arrayOf(DashboardFrontendBridge.Host::class.java),
-        ) { _, method, _ ->
-            when (method.name) {
-                "rendererCurrent", "routeCurrent" -> true
-                "currentWeb" -> busView
-                else -> if (method.returnType == Boolean::class.javaPrimitiveType) false else null
-            }
-        } as DashboardFrontendBridge.Host
-        val bridge = DashboardFrontendBridge(
-            rig.get("main") as android.os.Handler, kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job()), host,
-        )
-        fun field(name: String) = DashboardFrontendBridge::class.java.getDeclaredField(name).apply { isAccessible = true }
-        val bus = field("externalBus").get(bridge) as ExternalBusController
-        field("session").set(bridge, bus.beginDocument(rendererGeneration = 1L, kioskEnabled = false))
-        if (liveBus) rig.set("bridge", bridge)
-        rig.set("idleReturnLatch", DashboardIdleReturnPolicy.ReturnLatch())
+        val scripts = if (liveBus) rig.liveBus() else emptyList()
         rig.show(surface(page))
         rig.admitted(HOME)
         rig.phase = if (connected) RendererPhase.CONNECTED else RendererPhase.RECONNECTING

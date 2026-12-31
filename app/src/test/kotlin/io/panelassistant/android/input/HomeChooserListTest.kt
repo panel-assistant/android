@@ -293,6 +293,51 @@ class HomeChooserListTest {
         assertEquals(resolver, ignoredAlways.env.defaultHome())
     }
 
+    @Test fun onlyTheLatestReadOfALiveServiceAnswersTheChooser() {
+        // The chooser is in front; each window event reads the configured HOME again, and reads can finish out of order.
+        class Service {
+            val panel = Panel().apply { setup = null; target = null; window = nativeWindow(false) }
+            var live = true
+            private val main = ArrayDeque<Runnable>()
+            fun startRead(configured: ChooserHome?): Runnable {
+                lateinit var worker: Runnable
+                panel.answer.answerAfter(
+                    read = { true to configured },
+                    publish = { panel.setup = it.first; panel.target = it.second },
+                    live = { live }, worker = { worker = it }, main = { main += it },
+                )
+                return worker
+            }
+            fun drainMain() { while (main.isNotEmpty()) main.removeFirst().run() }
+            fun finish(read: Runnable) { read.run(); drainMain() }
+        }
+        val overtaken = Service()
+        val stale = overtaken.startRead(dashboard)
+        val latest = overtaken.startRead(null) // The dashboard is no longer the configured HOME.
+        overtaken.finish(latest)
+        overtaken.finish(stale)
+        assertEquals("HOME presses from a stale read", 0, overtaken.panel.shows)
+
+        val queued = Service()
+        queued.startRead(dashboard).run() // Its answer is waiting for the main thread when a newer read starts.
+        queued.startRead(null)
+        queued.drainMain()
+        assertEquals("HOME presses from a queued older read", 0, queued.panel.shows)
+
+        val current = Service()
+        val older = current.startRead(null)
+        current.finish(current.startRead(dashboard))
+        current.finish(older)
+        assertEquals("HOME presses from the latest read", 1, current.panel.shows)
+
+        val stopped = Service()
+        val inFlight = stopped.startRead(dashboard)
+        inFlight.run()
+        stopped.live = false
+        stopped.drainMain()
+        assertEquals("HOME presses from a stopped service", 0, stopped.panel.shows)
+    }
+
     @Test fun unconfiguredUnreadyOrForeignRendererHasNoOwnActivityToSelect() {
         assertNull(configuredChooserHome(own, "", "builtin", false, listOf(dashboard, launcher)))
         assertNull(configuredChooserHome(own, "", "com.other.renderer", true, listOf(dashboard, launcher)))

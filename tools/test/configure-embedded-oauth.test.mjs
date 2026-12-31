@@ -9,8 +9,8 @@ import { i18nBridge } from './fixtures/i18n-bridge.mjs';
 
 const assets = fileURLToPath(new URL('../../app/src/main/assets/', import.meta.url));
 const chrome = process.env.CHROME || '/usr/bin/chromium';
-const scripts = ['configure-state', 'configure-view', 'configure-help', 'configure-controls', 'configure-brightness', 'configure-auto-sleep', 'configure-cards', 'configure-render', 'configure'];
-const sandbox = "frame-ancestors 'self'; sandbox allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox";
+const scripts = ['ha-sign-in', 'configure-state', 'configure-view', 'configure-help', 'configure-controls', 'configure-brightness', 'configure-auto-sleep', 'configure-cards', 'configure-render', 'configure'];
+const sandbox = 'allow-scripts allow-forms allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox';
 const haUrl = 'http://ha.local:8123';
 const schema = [{ key: 'ha_url', label: 'Home Assistant URL', group: 'Home Assistant connection', type: 'STRING', tier: 'BASIC', available: true, help: '' }];
 const config = { settings: { ha_url: haUrl }, ha_expose: {}, ha_auth: { configured: true, oauth: true } };
@@ -25,13 +25,13 @@ function configure(embedded) {
 }
 
 // The parent is a fixture HA sidebar peer. Configure uses the production postMessage transport, with
-// the production opaque sandbox header; the peer answers manage frames and setup-family observations.
+// the production opaque sandbox on both the frame and the header; the peer answers manage frames and setup-family observations.
 async function fixture() {
   const state = { requests: [], releaseStart: null, authorizationUrl: '' };
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://panel.test').pathname;
     const send = (body, type = 'application/json') => { response.setHeader('content-type', type); response.end(typeof body === 'string' ? body : JSON.stringify(body)); };
-    if (path === '/') return send(`<!doctype html><html><body><iframe id="frame" src="/embedded"></iframe><script>
+    if (path === '/') return send(`<!doctype html><html><body><iframe id="frame" sandbox="${sandbox}" src="/embedded"></iframe><script>
       const frame=document.getElementById('frame'), subscriptions=new Map();
       let account={phase:'connected',display_name:'Old panel account'};
       const post=value=>frame.contentWindow.postMessage({type:'panel-assistant-ui',frame:value},'*');
@@ -53,7 +53,7 @@ async function fixture() {
       });
     </script></body></html>`, 'text/html');
     if (path === '/embedded' || path === '/standalone') {
-      if (path === '/embedded') response.setHeader('content-security-policy', sandbox);
+      if (path === '/embedded') response.setHeader('content-security-policy', `frame-ancestors 'self'; sandbox ${sandbox}`);
       return send(configure(path === '/embedded'), 'text/html');
     }
     if (scripts.some(name => path === `/${name}.js`)) return send(await readFile(assets + path.slice(1), 'utf8'), 'application/javascript');
@@ -86,17 +86,19 @@ async function fixture() {
   return { state, url, server };
 }
 
-async function open(t, engine, { embedded = true, blocked = false } = {}) {
+async function open(t, engine, { embedded = true, blocked = false, stubClipboard = true } = {}) {
   const panel = await fixture();
   const browser = await engine.type.launch(engine.launch);
   t.after(async () => { panel.state.releaseStart?.({ error: 'test-ended' }); await browser.close(); await new Promise(resolve => panel.server.close(resolve)); });
-  const page = await browser.newPage();
+  const page = await (await browser.newContext()).newPage();
   page.setDefaultTimeout(2_000);
-  await page.addInitScript(block => {
+  await page.addInitScript(({ blocked, stubClipboard }) => {
     window.copiedAuthorizationUrl = null;
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedAuthorizationUrl = value; } } });
-    if (block) window.open = () => null;
-  }, blocked);
+    window.olderCopies = 0;   // only the older method raises a copy event
+    document.addEventListener('copy', () => { window.olderCopies++; });
+    if (stubClipboard) Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.copiedAuthorizationUrl = value; } } });
+    if (blocked) window.open = () => null;
+  }, { blocked, stubClipboard });
   await page.goto(panel.url + (embedded ? '/' : '/standalone'));
   const content = embedded ? page.frames().find(frame => frame.url().endsWith('/embedded')) : page;
   await content.getByText('Connected as Old panel account', { exact: true }).waitFor();
@@ -107,6 +109,25 @@ async function startArrived(state) {
   for (let attempt = 0; attempt < 100 && !state.releaseStart; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.ok(state.releaseStart, 'the panel received the OAuth start command');
 }
+
+async function pressCopyLink(f) {
+  await f.row.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await startArrived(f.state);
+  f.state.releaseStart({ ok: true, authorization_url: f.state.authorizationUrl });
+  await f.row.getByRole('button', { name: 'Copy link' }).click();
+}
+
+// An owner's other tab: copies its own text first, or pastes over it.
+async function otherTab(f, key) {
+  const page = await f.page.context().newPage();
+  await page.setContent('<textarea>earlier copy</textarea>');
+  await page.locator('textarea').selectText();
+  await page.keyboard.press(key);
+  const text = await page.locator('textarea').inputValue();
+  await page.close();
+  return text;
+}
+const pasted = f => otherTab(f, 'Control+V');
 
 for (const engine of [
   { name: 'chromium', type: chromium, launch: { executablePath: chrome, args: ['--no-sandbox'] }, available: existsSync(chrome) },
@@ -137,7 +158,8 @@ for (const engine of [
     const closed = popup.waitForEvent('close');
     f.state.releaseStart({ error: 'invalid-panel-origin' });
     await closed;
-    await f.row.getByText('Could not start sign-in.', { exact: true }).waitFor();
+    await f.row.getByText('Sign-in could not start. Try again, or sign in on the panel.', { exact: true }).waitFor();
+    await f.content.waitForFunction(() => document.getElementById('cfg-msg').textContent === 'Sign-in could not start. Try again, or sign in on the panel.');
     assert.equal(await f.row.getByRole('button', { name: 'Reconnect', exact: true }).isEnabled(), true);
     assert.equal(await f.row.getByRole('link', { name: 'Open sign-in' }).count(), 0);
   });
@@ -163,10 +185,32 @@ for (const engine of [
 
   browserTest(`${engine.name}: sidebar account status follows the panel after a same-address user switch`, async t => {
     const f = await open(t, engine);
+    await f.page.waitForTimeout(100);   // longer than the announcement delay
+    assert.equal(await f.content.locator('#cfg-msg').textContent(), '', 'opening the page announces nothing');
     await f.page.evaluate(() => window.setPanelAccount({ phase: 'connected', display_name: 'Different panel account' }));
     await f.row.getByText('Connected as Different panel account', { exact: true }).waitFor();
+    await f.content.waitForFunction(() => document.getElementById('cfg-msg').textContent === 'Connected as Different panel account');
     assert.equal(await f.content.locator('#cfg-ha_url input').inputValue(), haUrl);
     assert.equal(await f.row.getByRole('button', { name: 'Reconnect', exact: true }).isEnabled(), true);
+  });
+
+  browserTest(`${engine.name}: a panel that never signed in is not called configured while Home Assistant is away`, async t => {
+    const f = await open(t, engine);
+    await f.content.evaluate(() => { window.ConfigurePage.haAuth = { configured: false }; });
+    await f.page.evaluate(() => window.setPanelAccount({ phase: 'unavailable' }));
+    await f.row.getByText('Not configured', { exact: true }).waitFor();
+  });
+
+  browserTest(`${engine.name}: a join the panel refused is not reported as unanswered`, async t => {
+    const f = await open(t, engine, { embedded: false });
+    const shown = await f.page.evaluate(async () => {
+      const cfg = window.ConfigurePage;
+      cfg.radio = { present: true, router_enabled: true, attributes: {} };
+      window.confirm = () => true;
+      window.PaneldTransport.request = () => Promise.resolve({ outcome: 'refused', code: 'rest_api_off', result: { error: 'rest_api_off' } });
+      return new Promise(resolve => { window.alert = resolve; cfg.zigbeeJoinRow().querySelector('button').click(); });
+    });
+    assert.match(shown, /^The panel did not start joining\..*rest_api_off$/);
   });
 
   browserTest(`${engine.name}: opaque sidebar Configure retains its panel-owned sign-in fallback`, async t => {
@@ -185,3 +229,33 @@ for (const engine of [
     assert.deepEqual(f.state.requests, [{ ha_url: haUrl, ui_locale: 'en', return_surface: 'configure', preserve_explicit_english: '0' }]);
   });
 }
+
+// These use the browser's real clipboard rules. Chromium only: WebKit allows the clipboard request in the sandboxed frame.
+const chromiumEngine = { type: chromium, launch: { executablePath: chrome, args: ['--no-sandbox'] } };
+const chromiumTest = existsSync(chrome) ? test : test.skip;
+
+chromiumTest('chromium: Copy link copies in the sidebar, where the browser refuses the clipboard request', async t => {
+  const f = await open(t, chromiumEngine, { stubClipboard: false });
+  await pressCopyLink(f);
+  await f.row.getByText('Sign-in link copied.', { exact: true }).waitFor();
+  assert.equal(await f.content.evaluate(() => window.olderCopies), 1);
+  assert.equal(await f.content.evaluate(() => document.activeElement.textContent), 'Copy link', 'a keyboard user stays on the button');
+  assert.equal(await pasted(f), f.state.authorizationUrl);
+});
+
+chromiumTest('chromium: Copy link uses only the clipboard request where the browser allows it', async t => {
+  const f = await open(t, chromiumEngine, { embedded: false, blocked: true, stubClipboard: false });
+  await pressCopyLink(f);
+  await f.row.getByText('Sign-in link copied.', { exact: true }).waitFor();
+  assert.equal(await f.content.evaluate(() => window.olderCopies), 0);
+  assert.equal(await pasted(f), f.state.authorizationUrl);
+});
+
+chromiumTest('chromium: Copy link says so when the browser refuses both ways of copying', async t => {
+  const f = await open(t, chromiumEngine, { stubClipboard: false });
+  await otherTab(f, 'Control+C');
+  await f.content.evaluate(() => { document.execCommand = () => false; });
+  await pressCopyLink(f);
+  await f.row.getByText('The browser did not copy the link. Press and hold or right-click Open sign-in, then copy the link from there.', { exact: true }).waitFor();
+  assert.equal(await pasted(f), 'earlier copy');
+});

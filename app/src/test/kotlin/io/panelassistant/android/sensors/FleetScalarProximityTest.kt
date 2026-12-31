@@ -102,9 +102,11 @@ class FleetScalarProximityTest {
             frozenLeaseMs = 2_000L,
         )
         assertEquals(100f, frozenSup.onPoll(100f, 0L).admittedSample)
-        frozenSup.onDeliberateInteraction()
-        assertFalse(frozenSup.onPoll(100f, 1_500L).demoted)
-        val frozenDemote = frozenSup.onPoll(100f, 2_100L)
+        // Readings stopped for longer than the lease before the touch: only the time since the touch counts.
+        frozenSup.onDeliberateInteraction(3_000L)
+        assertFalse(frozenSup.onPoll(100f, 3_100L).demoted)
+        frozenSup.onDeliberateInteraction(4_900L)
+        val frozenDemote = frozenSup.onPoll(100f, 5_000L)
         assertTrue(frozenDemote.demoted)
         assertEquals(ProximityAcquisitionTier.I2C_STK_RO, frozenDemote.tier)
         assertEquals(ProximitySensorHealth.DEGRADED, frozenDemote.health)
@@ -246,6 +248,16 @@ class FleetScalarProximityTest {
 
         val wrongTier = ScalarProximityProcessor(ProximityAcquisitionTier.I2C_STK_RO, "0x46")
         assertFalse(wrongTier.restore(saved))
+    }
+
+    /** The baseline is the 15th percentile and the noise figure the spread of the quieter half, so one spike moves neither far. */
+    @Test
+    fun theLearnedBaselineAndNoiseComeFromTheQuietReadingsInAnyOrder() {
+        val proc = ScalarProximityProcessor(ProximityAcquisitionTier.SYSFS_ST_PSENSOR, "0x46")
+        var now = 1_000L
+        val last = listOf(114f, 110f, 150f, 112f, 111f, 113f).map { reading -> proc.observe(reading, now).also { now += 100L } }.last()
+        assertEquals(110.75f, last.baseline!!, 1e-4f)
+        assertEquals(1.4826f * 0.75f, last.noiseSigma!!, 1e-4f)
     }
 
     @Test
@@ -619,6 +631,8 @@ class FleetScalarProximityTest {
         now += 1_000L
         manualRuntime.observe(100f, now, sparseReporting = false)
         now += 1_000L
+        manualRuntime.tick(now)
+        assertTrue(manualRuntime.isWaveReady())
         // Inbound touch arriving 200 ms after release must suppress even a Tier A manual wave
         assertFalse(manualRuntime.observe(350f, now, sparseReporting = false).deliberateGesture)
         now += 250L
@@ -850,6 +864,8 @@ class FleetScalarProximityTest {
         )
         legacyRuntime.observe(100f, now, sparseReporting = false)
         now = 2_000L
+        legacyRuntime.tick(now)
+        assertTrue(legacyRuntime.isWaveReady())
         assertFalse(legacyRuntime.observe(550f, now, sparseReporting = false).deliberateGesture)
         now = 2_250L
         assertFalse("Must not emit legacy engine gesture before release at 2250 ms",
@@ -953,7 +969,7 @@ class FleetScalarProximityTest {
         // 1. Android HAL scalar with a non-wake wave action: MUST enforce the 400 ms post-release touch guard
         //    even when a saved HAL model is present (never fire at 2250 ms before release or on tap).
         var isScreenWake = false
-        val halRuntime = ProximityCalibrationRuntime(
+        fun openHal() = ProximityCalibrationRuntime(
             sourceIdentity = halSource,
             profileId = "generic",
             profileBaseline = null,
@@ -968,9 +984,32 @@ class FleetScalarProximityTest {
             halMaximumRange = 5.0f,
             waveIsScreenWake = { isScreenWake },
         )
+        // On a dark panel the first reading can be a hand already in front of the saved sensor.
+        val startup = openHal()
+        try {
+            assertFalse(startup.observe(1.5f, now, false, live = false, calibrationLive = true).deliberateGesture)
+            now = 1_260L
+            assertFalse(startup.observe(4.8f, now, false).deliberateGesture)
+            now = 1_660L
+            val withdrawn = startup.tick(now)
+            assertTrue("ready for the next wave after clear", startup.isWaveReady())
+            assertFalse("withdrawal alone must not open a page", withdrawn.deliberateGesture)
+            now = 4_000L
+            assertFalse(startup.observe(1.5f, now, false).deliberateGesture)
+            now = 4_260L
+            assertFalse(startup.observe(4.8f, now, false).deliberateGesture)
+            now = 4_660L
+            assertTrue("a fresh wave still opens the page", startup.tick(now).deliberateGesture)
+        } finally {
+            startup.close()
+        }
+        now = 1_000L
+        val halRuntime = openHal()
         halRuntime.observe(4.8f, now, sparseReporting = false) // upgrades to ANDROID_SCALAR
         assertEquals("android_scalar", JSONObject(halRuntime.json(4.8f, 0L)).getString("acquisition_tier"))
         now = 2_000L
+        halRuntime.tick(now)
+        assertTrue(halRuntime.isWaveReady())
         assertFalse(halRuntime.observe(1.5f, now, sparseReporting = false).deliberateGesture)
         now = 2_250L
         assertFalse("Non-wake Android HAL scalar wave must not fire before release",

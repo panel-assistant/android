@@ -5,15 +5,18 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 #include "dispatch.h"
 #include "sysexec_stub.h"
+#include "zigbee_supervisor.h"
 
 static int failures;
 #define CHECK(c, text) do { if (!(c)) { printf("FAIL: %s (%s:%d)\n", text, __FILE__, __LINE__); failures++; } } while (0)
@@ -40,9 +43,9 @@ static void setup(void) {
     text(ZIGBEE_PROC "/stat", "cpu 100 2 30 400 5 6 7 8 20 1\ncpu0 50 1 15 200\n", 0600);
     sysexec_stub_reset();
 }
-static void command(const char *line, char *out, size_t capacity) {
+static void command_as(const char *line, char *out, size_t capacity, enum helper_caller caller) {
     int pair[2]; CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "Zigbee dispatch socket opens");
-    conn_ctx ctx = { .fd = pair[0] }; char input[256]; snprintf(input, sizeof input, "%s", line);
+    conn_ctx ctx = { .fd = pair[0], .caller = caller }; char input[256]; snprintf(input, sizeof input, "%s", line);
     dispatch(&ctx, input); shutdown(pair[0], SHUT_WR);
     size_t used = 0;
     while (used + 1 < capacity) {
@@ -51,6 +54,9 @@ static void command(const char *line, char *out, size_t capacity) {
         used += (size_t)n;
     }
     out[used] = 0; close(pair[0]); close(pair[1]);
+}
+static void command(const char *line, char *out, size_t capacity) {
+    command_as(line, out, capacity, HELPER_CALLER_ROOT);
 }
 static void proc_stat(unsigned pid, unsigned long long start, unsigned long long flags, char state) {
     char path[1024], data[1024];
@@ -76,7 +82,7 @@ static void layout(void) {
 static void admission_and_absence(void) {
     setup(); char out[10000];
     command("PING",out,sizeof out); CHECK(!strcmp(out,"OK\n"),"Zigbee pre-feature PING control stays green");
-    const char *bad[]={"ZIGBEESTATE x","ZIGBEEHEALTH x","ZIGBEEROLE x","ZIGBEESTATE;reboot","ZIGBEEHEALTH /proc","ZIGBEEROLE ../x"};
+    const char *bad[]={"ZIGBEESTATE x","ZIGBEEHEALTH x","ZIGBEEROLE x","ZIGBEECRASHES x","ZIGBEESTATE;reboot","ZIGBEEHEALTH /proc","ZIGBEEROLE ../x"};
     for(size_t i=0;i<sizeof bad/sizeof bad[0];i++){command(bad[i],out,sizeof out);CHECK(!strcmp(out,"ERR\n"),"Zigbee rejects every argument and verb injection");}
     command("ZIGBEESTATE",out,sizeof out);
     CHECK(!strcmp(out,"ZIGBEESTATE 1\nmanaged=0\nguard=0\nrun=0\nbinary=0\nbroker=0\npackage_marker=0\nrunning=0\nguard_running=0\npackage=\nEND\n"),"Zigbee complete empty scan proves absent state");
@@ -154,6 +160,53 @@ static void zygote_padding(void) {
     memcpy(guard,"sh\0" ZIGBEE_DIR "/guard_process.sh",sizeof("sh\0" ZIGBEE_DIR "/guard_process.sh"));
     bytes(ZIGBEE_PROC "/72/cmdline",guard,sizeof guard,0600); }
     command("ZIGBEESTATE",out,sizeof out);CHECK(strstr(out,"running=1\nguard_running=0\n")!=NULL,"Zigbee guard admission still needs exactly two arguments");
+}
+static void crashes(void) {
+    setup();
+    char out[256];
+    const char *const argv[] = { "/system/bin/dumpsys", "dropbox", "hapaneld-counts-only", NULL };
+    // Android tombstone and dumpsys headers captured on an NSPanel 86.
+    const char full[] = "Drop box contents: 1000 entries\nMax entries: 1000\n"
+                        "Searching for: hapaneld-counts-only\n\n(No entries found.)\n";
+    sysexec_stub_add_popen("dropbox", full, 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES -1 1000 1000\n"), "Zigbee missing tombstones preserve DropBox counts");
+    CHECK(sysexec_stub_count_argv(argv[0], argv, 0) == 1, "Zigbee requests only filtered DropBox counts");
+
+    CHECK(mkdir(ZIGBEE_TOMBSTONES, 0700) == 0, "Zigbee tombstone directory created");
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen("dropbox", "Drop box contents: 0 entries\nMax entries: 1000\n", 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 0 0 1000\n"), "Zigbee empty scans report known zero counts");
+
+#define GATEWAY "pid: 14551, tid: 14557, name: zgateway  >>> /vendor/bin/siliconlabs_host/zgateway <<<\n"
+#define ABORT_LINE "signal 6 (SIGABRT), code -6 (SI_TKILL), fault addr --------\n"
+    text(ZIGBEE_TOMBSTONES "/tombstone_00", "ABI: 'arm'\n" GATEWAY ABORT_LINE "private details\n", 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_09", GATEWAY ABORT_LINE, 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_01", GATEWAY "signal 11 (SIGSEGV), code 1\n", 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_02", "pid: 1, tid: 2, name: zgateway  >>> /other/zgateway <<<\n" ABORT_LINE, 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_03.pb", GATEWAY ABORT_LINE, 0600);
+    text(ZIGBEE_TOMBSTONES "/tombstone_04", GATEWAY ABORT_LINE, 0600);
+    struct timespec old[2] = {{0}, { .tv_sec = time(NULL) - 601 }};
+    CHECK(!utimensat(AT_FDCWD, ZIGBEE_TOMBSTONES "/tombstone_04", old, 0), "Zigbee stale tombstone dated");
+    CHECK(!symlink("tombstone_00", ZIGBEE_TOMBSTONES "/tombstone_05"), "Zigbee tombstone alias created");
+#undef ABORT_LINE
+#undef GATEWAY
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 0 1000\n"), "Zigbee counts only recent gateway SIGABRT text slots");
+
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen("dropbox", full, 1 << 8);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 -1 -1\n"), "Zigbee failed dumpsys cannot prove DropBox saturation");
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen("dropbox", "Drop box contents: 10 entries\nMax entries: 10x\n", 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 -1 -1\n"), "Zigbee malformed maximum invalidates both DropBox counts");
+    sysexec_stub_clear_popen_rules();
+    sysexec_stub_add_popen_bytes("dropbox", full, sizeof full, 0);
+    command("ZIGBEECRASHES", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEECRASHES 2 -1 -1\n"), "Zigbee rejects binary DropBox output");
 }
 static void roles(void) {
     setup();layout();char out[10000];
@@ -551,4 +604,76 @@ static void contain_layouts_ordering_and_idempotence(void) {
               "Zigbee TPA10 refuses symlinked zigbee_rst marker with zero am force-stop calls");
     }
 }
-int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();roles();contain_layouts_ordering_and_idempotence();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }
+static void diagnostic(void) {
+    setup();
+    layout();
+    process(71, 0, 100);
+    char out[10000];
+    command("ZIGBEEPROBE", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEEPROBE 1 OK\n"), "Zigbee probe accepts a complete health observation");
+    command_as("ZIGBEEPROBE", out, sizeof out, HELPER_CALLER_SUCCESSOR);
+    CHECK(!strcmp(out, "ERR\n"), "Zigbee probe is root only");
+    command("ZIGBEEPROBE /proc", out, sizeof out);
+    CHECK(!strcmp(out, "ERR\n"), "Zigbee probe rejects caller paths");
+
+    char oversized[4097];
+    memset(oversized, 'x', sizeof oversized);
+    oversized[sizeof oversized - 1] = 0;
+    bytes(ZIGBEE_PROC "/71/cmdline", oversized, sizeof oversized, 0600);
+    command("ZIGBEEPROBE", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEEPROBE 1 CMDLINE_LIMIT\n"), "Zigbee probe explains oversized cmdline");
+    command("ZIGBEEHEALTH", out, sizeof out);
+    CHECK(!strcmp(out, "ERR\n"), "Zigbee health still fails closed on oversized cmdline");
+
+    setup();
+    layout();
+    text(ZIGBEE_PROC "/stat", "cpu malformed\n", 0600);
+    command("ZIGBEEPROBE", out, sizeof out);
+    CHECK(!strcmp(out, "ZIGBEEPROBE 1 CPU_TOTAL\n"), "Zigbee probe distinguishes invalid CPU data");
+    CHECK(sysexec_stub_count_run("") == 0 && sysexec_stub_count_argv_calls() == 0,
+        "Zigbee probe never executes subprocesses");
+}
+struct lock_holder_args {
+    int ready_fd;
+    unsigned hold_ms;
+};
+static void *hold_supervision_lock(void *raw) {
+    struct lock_holder_args *a = raw;
+    unsigned budget = 8500;
+    char token = 'F';
+    if (zigbee_supervisor_containment_begin(&budget)) {
+        token = 'L';
+        if (write(a->ready_fd, &token, 1) == 1) {
+            struct timespec req = { .tv_sec = a->hold_ms / 1000, .tv_nsec = (long)(a->hold_ms % 1000) * 1000000L };
+            while (nanosleep(&req, &req) < 0 && errno == EINTR) {}
+        }
+        zigbee_supervisor_containment_end();
+    } else {
+        ssize_t ignored = write(a->ready_fd, &token, 1);
+        (void)ignored;
+    }
+    return NULL;
+}
+static void contain_serializes_behind_supervision_lock(void) {
+    setup();
+    int sync_pipe[2];
+    CHECK(pipe(sync_pipe) == 0, "Zigbee containment lock-serialization pipe created");
+    struct lock_holder_args args = { .ready_fd = sync_pipe[1], .hold_ms = 80 };
+    pthread_t holder;
+    CHECK(pthread_create(&holder, NULL, hold_supervision_lock, &args) == 0,
+          "Zigbee containment lock-holder thread created");
+    char token = 0;
+    CHECK(read(sync_pipe[0], &token, 1) == 1 && token == 'L',
+          "Zigbee lock holder acquired request_lock before containment");
+    char out[64];
+    command("ZIGBEECONTAIN", out, sizeof out);
+    CHECK(pthread_join(holder, NULL) == 0, "Zigbee containment lock-holder thread joined");
+    close(sync_pipe[0]);
+    close(sync_pipe[1]);
+    CHECK(!strcmp(out, "OK\n"),
+          "Zigbee containment serializes behind an in-flight supervision lock within budget");
+    CHECK(sysexec_stub_count_deadline_calls() == 1 &&
+          sysexec_stub_deadline_ms(0) < 8500 && sysexec_stub_deadline_ms(0) >= 6000,
+          "Zigbee containment deducts lock wait time from its shared 8500ms budget");
+}
+int main(void) { admission_and_absence();identities();failures_remain_unknown();process_bounds();bounds_and_network();zygote_padding();diagnostic();crashes();roles();contain_layouts_ordering_and_idempotence();contain_serializes_behind_supervision_lock();clean();if(failures)return 1;puts("ZIGBEE BOUNDARY OK");return 0; }

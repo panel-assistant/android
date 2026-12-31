@@ -1,5 +1,7 @@
 package io.panelassistant.android.panelassistant
 
+import io.panelassistant.android.haLifecycleCard
+import io.panelassistant.android.DashboardRestart
 import io.panelassistant.android.security.ApprovalBroker
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -567,6 +569,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         HaLifecycleRuntime.install(coordinator)
         val harness = harness(first, second,
             onLifecycleNotice = coordinator::onNativeNotice,
+            onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
             onLifecycleAuthenticated = coordinator::onNativeAuthenticated,
             onLifecycleDisconnected = coordinator::onNativeDisconnected,
             onLifecycleRetired = coordinator::onNativeRetired)
@@ -598,6 +601,47 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         }
     }
 
+    @Test fun `a hello states this panel's restart times and the shutdown notice brings the other panels' back`() = runTest {
+        fun notice(phase: String, elapsed: Any = 0, vararg extra: Pair<String, Any>) = JSONObject().put("phase", phase).put("reason", "restart")
+            .put("elapsed_ms", elapsed).put("expected_ms", 355_000).apply { extra.forEach { (key, value) -> put(key, value) } }
+        fun phases(vararg times: Int) = "usual_phases_ms" to JSONArray(times.toList())
+        val own = JSONObject().put("restart", JSONArray(listOf(1_000, 2_000, 3_000)))
+        // Each pair is what the shutdown notice says and the estimate a panel without its own times then shows.
+        for ((stated, usual) in listOf(
+            arrayOf(phases(20_000, 60_000, 10_000)) to 90_000L,
+            emptyArray<Pair<String, Any>>() to 355_000L, // An older Panel Assistant sends only its total.
+        )) {
+            val first = FakeConnection(Ha.accepting(lifecycle = notice("ready")))
+            // Another panel was back first, so only its times are known now.
+            val second = FakeConnection(Ha.accepting(lifecycle = notice("starting", 30_000, phases(5_000, 5_000, 5_000))))
+            val coordinator = HaLifecycleCoordinator(nowMs = { testScheduler.currentTime })
+            var times: JSONObject? = own
+            val harness = harness(first, second,
+                restartTimes = { times ?: error("settings are locked") },
+                onLifecycleNotice = coordinator::onNativeNotice,
+                onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
+                onLifecycleDisconnected = coordinator::onNativeDisconnected)
+            fun card() = coordinator.snapshot().let { haLifecycleCard(it.state, it, restart = DashboardRestart(it.episode, "")) }
+            try {
+                harness.owner.replaceDemand(DEMAND)
+                runCurrent()
+                assertEquals(own.toString(), JSONObject(first.sent.first()).optJSONObject("restart_times")?.toString())
+                times = null
+                first.inbound.send(JSONObject().put("type", "event").put("id", 1)
+                    .put("event", notice("shutting_down", 0, *stated).put("kind", "lifecycle")).toString())
+                runCurrent()
+                assertEquals(usual, card().usualMs)
+                assertEquals(usual, card().remainingMs)
+                first.inbound.close(IOException("Core stopped"))
+                advanceTimeBy(30_000L)
+                runCurrent()
+                assertEquals(HaLifecycleState.STARTING, coordinator.snapshot().state)
+                assertFalse("unreadable times never hold the hello up", JSONObject(second.sent.first()).has("restart_times"))
+                assertEquals("the estimate does not jump halfway", usual, card().usualMs)
+            } finally { harness.owner.close() }
+        }
+    }
+
     @Test fun `restart notice survives a re-chosen route and is retired by another Home Assistant`() = runTest {
         val shuttingDown = JSONObject().put("phase", "shutting_down").put("reason", "restart")
             .put("elapsed_ms", 0).put("expected_ms", 60_000)
@@ -607,6 +651,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             FakeConnection(Ha.accepting()),
             FakeConnection(Ha.accepting()),
             onLifecycleNotice = coordinator::onNativeNotice,
+            onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
             onLifecycleAuthenticated = coordinator::onNativeAuthenticated,
             onLifecycleDisconnected = coordinator::onNativeDisconnected,
             onLifecycleRetired = coordinator::onNativeRetired)
@@ -614,13 +659,43 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
             assertEquals(HaLifecycleState.SHUTTING_DOWN, coordinator.snapshot().state)
+            val shutdown = coordinator.snapshot().episode
             harness.owner.replaceDemand(DEMAND.copy(routeEpoch = 1))
             runCurrent()
-            assertEquals(HaLifecycleState.SHUTTING_DOWN, coordinator.snapshot().state)
+            assertEquals(HaLifecycleState.STARTING, coordinator.snapshot().state)
+            assertEquals(shutdown, coordinator.snapshot().episode)
             harness.owner.replaceDemand(DEMAND.copy(credential = OWNER.copy(url = "https://other-ha.example"), routeEpoch = 2))
             runCurrent()
             assertEquals(HaLifecycleState.NORMAL, coordinator.snapshot().state)
         } finally { harness.owner.close() }
+    }
+
+    @Test fun `fresh auth before PA answers advances only a confirmed shutdown`() = runTest {
+        for (shutdown in listOf(true, false)) {
+            val coordinator = HaLifecycleCoordinator(nowMs = { testScheduler.currentTime })
+            val first = if (shutdown) FakeConnection(Ha.accepting(lifecycle = JSONObject()
+                .put("phase", "shutting_down").put("reason", "restart")
+                .put("elapsed_ms", 0).put("expected_ms", 60_000))) else null
+            val pending = FakeConnection { _, _ -> }
+            val harness = harness(first ?: IOException("offline"), pending,
+                onLifecycleNotice = coordinator::onNativeNotice,
+                onLifecycleSocketAuthenticated = coordinator::onNativeSocketAuthenticated,
+                onLifecycleAuthenticated = coordinator::onNativeAuthenticated,
+                onLifecycleDisconnected = coordinator::onNativeDisconnected)
+            try {
+                harness.owner.replaceDemand(DEMAND)
+                runCurrent()
+                first?.inbound?.close(IOException("stopped"))
+                runCurrent()
+                if (shutdown) assertEquals(HaLifecycleState.SHUTTING_DOWN, coordinator.snapshot().state)
+                advanceTimeBy(1000)
+                runCurrent()
+                assertTrue(pending.sent.isNotEmpty())
+                val snap = coordinator.snapshot()
+                assertEquals(if (shutdown) HaLifecycleState.STARTING else HaLifecycleState.CONNECTION_LOST, snap.state)
+                assertEquals(if (shutdown) 1000L else null, snap.stoppingMs)
+            } finally { harness.owner.close() }
+        }
     }
 
     @Test fun `legacy hello authentication clears connection loss without synthetic ready notice`() = runTest {
@@ -795,7 +870,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         val connection = FakeConnection(Ha.accepting())
         var preferredReady = false
         var checks = 0
-        val harness = harness(connection, checkPreferred = { checks++; preferredReady })
+        val harness = harness(connection, checkPreferred = { checks++; if (preferredReady) ({ true }) else null })
         try {
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
@@ -1505,6 +1580,32 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         harness.owner.close()
     }
 
+    /** A panel without a camera opens its sound port on this word, so no Home Assistant may bring it about by merely answering. */
+    @Test fun onlyAPanelAssistantThatAcceptsThePanelIsServedWhatItWasTold() = runTest {
+        for (code in listOf("unknown_command", "unknown_panel", "panel_user_mismatch", "protocol_unsupported")) {
+            val told = mutableListOf<Set<String>>()
+            val harness = harness(FakeConnection(Ha.refusing(code)), shadow = Shadow(listOf("intercom", "screen"), told::add).reporter)
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(1, harness.connector.times.size)
+            assertEquals(code, emptyList<Set<String>>(), told)
+            harness.owner.close()
+        }
+
+        val told = mutableListOf<Set<String>>()
+        val shadow = Shadow(listOf("screen"), told::add)
+        val accepted = { FakeConnection(Ha.accepting(capabilities = listOf("state"))) }
+        val harness = harness(accepted(), accepted(), shadow = shadow.reporter)
+        harness.owner.replaceDemand(DEMAND)
+        runCurrent()
+        assertEquals("before Android has said there is no camera", listOf(setOf("screen")), told)
+        shadow.keys += "intercom"
+        shadow.sink("intercom", "ON")
+        advanceTimeBy(5_000)
+        assertEquals("and once it has", listOf(setOf("screen"), setOf("intercom", "screen")), told)
+        harness.owner.close()
+    }
+
     @Test fun retiredStateOwnerCannotCompleteFullSync() = runTest {
         val shadow = Shadow(listOf("screen"))
         val connection = FakeConnection(Ha.accepting(capabilities = listOf("state")))
@@ -1512,11 +1613,64 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         harness.owner.replaceDemand(DEMAND)
         runCurrent()
 
-        assertEquals(listOf("panel_assistant/hello"), connection.sent.map(::kind))
+        assertEquals("a retired owner's panel is not described", 0, harness.connector.times.size)
         harness.owner.close()
     }
 
-    @Test fun aLocalHelloObservationFailureDoesNotBanTheRouteItsSocketReached() = runTest {
+    @Test fun everySessionThatFollowsAnotherObservesThePanelAgain() = runTest {
+        var observed = 0
+        val first = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+        val second = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+        val harness = harness(first, second, shadow = Shadow(listOf("screen")).reporter, observeForHello = { observed++; true })
+        harness.owner.replaceDemand(DEMAND)
+        advanceTimeBy(5_000)
+        assertEquals(1, observed)
+        first.inbound.trySend(Ha.sessionClosed("entry_unloaded"))
+        advanceTimeBy(5_000)
+        assertEquals(2, harness.connector.times.size)
+        assertEquals("the runtime may have been replaced while the last session lived", 2, observed)
+        harness.owner.close()
+    }
+
+    @Test fun aHungObservationDelaysTheHelloButDoesNotKeepThePanelOffline() = runTest {
+        val shadow = Shadow(listOf("screen"))
+        shadow.sink("screen", """{"state":"ON"}""")
+        val connection = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+        val harness = harness(connection, shadow = shadow.reporter, observeForHello = { awaitCancellation() })
+        harness.owner.replaceDemand(DEMAND)
+        advanceTimeBy(14_000)
+        assertEquals("no socket waits on the observation", 0, harness.connector.times.size)
+        advanceTimeBy(2_000)
+        assertTrue("the session synced", shadow.reporter.fullSyncComplete())
+        harness.owner.close()
+    }
+
+    @Test fun aPanelWaitingForConfirmationIsObservedOnceAMinuteNotAtEveryRetry() = runTest {
+        var refusing = true
+        var hellos = 0
+        var observed = 0
+        val shadow = Shadow(listOf("screen"))
+        val harness = harness(
+            repeating = {
+                hellos++
+                FakeConnection(if (refusing) Ha.refusing(PanelAssistantTransportProtocol.CODE_UNKNOWN_PANEL) else Ha.accepting(capabilities = listOf("state")))
+            },
+            shadow = shadow.reporter,
+            observeForHello = { observed++; true },
+        )
+        harness.owner.replaceDemand(DEMAND)
+        advanceTimeBy(60_000)
+        assertTrue("retried while waiting: $hellos", hellos > 5)
+        assertEquals(1, observed)
+        advanceTimeBy(60_000)
+        assertEquals(2, observed)
+        refusing = false
+        advanceTimeBy(10_000)
+        assertTrue("the accepted session synced", shadow.reporter.fullSyncComplete())
+        harness.owner.close()
+    }
+
+    @Test fun aLocalHelloObservationFailureDoesNotBanTheRoute() = runTest {
         val route = io.panelassistant.android.HaConnectionRoute(OWNER, OWNER.url, 0L)
         val shadow = Shadow(listOf("screen"))
         val connection = FakeConnection(Ha.accepting(capabilities = listOf("state")))
@@ -1529,8 +1683,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         runCurrent()
 
         assertEquals(1, observed)
-        assertEquals(listOf("panel_assistant/hello"), connection.sent.map(::kind))
-        assertTrue(connection.closed)
+        assertEquals(0, harness.connector.times.size)
         assertEquals("a local runtime replacement is not a transport failure", emptyList<Any>(), failed)
         harness.owner.close()
     }
@@ -2280,11 +2433,12 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         try {
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
-            advanceTimeBy(40_000)
+            advanceTimeBy(14_000)
             observed.complete(Unit)
             runCurrent()
             connection.inbound.trySend(sendspin("handshake", false, null))
             runCurrent()
+            assertEquals("the player opens only once the observation is over", 14_000L, openedAt)
             assertEquals(listOf(false to "handshake"), player.received)
             assertTrue("the native nursery allows 30 s to establish: $firstFrameDelay ms", firstFrameDelay in 0L until 30_000L)
         } finally {
@@ -2678,6 +2832,49 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
             assertEquals(code, expected, removed)
+            harness.owner.close()
+        }
+    }
+
+    private fun acceptingState() = FakeConnection(Ha.accepting(capabilities = listOf("state")))
+
+    @Test fun aPanelStaysCallableThroughAnInterruption() = runTest {
+        for (end in listOf(null, "entry_unloaded")) {
+            val described = mutableListOf<Set<String>>()
+            val first = acceptingState()
+            val harness = harness(first, IOException("unreachable"), acceptingState(), shadow = Shadow(listOf("intercom"), described::add).reporter)
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            if (end == null) first.inbound.close() else first.inbound.trySend(Ha.sessionClosed(end))
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+            assertEquals("$end", listOf(setOf("intercom"), setOf("intercom")), described)
+            harness.owner.close()
+        }
+    }
+
+    /** Whatever ends its right to connect, and though Home Assistant is out of reach from then on. */
+    @Test fun aPanelThatIsRefusedReplacedOrSignedOutIsNoLongerCallable() = runTest {
+        val losses = mapOf<String, (Harness, FakeConnection) -> Unit>(
+            "entry_removed" to { _, session -> session.inbound.close() },
+            "unknown_panel" to { _, session -> session.inbound.close() },
+            "user_removed" to { _, session -> session.inbound.trySend(Ha.sessionClosed("user_removed")) },
+            "binding_changed" to { _, session -> session.inbound.trySend(Ha.sessionClosed("binding_changed")) },
+            "signed out" to { harness, _ -> harness.owner.replaceDemand(null) },
+        )
+        for ((loss, lose) in losses) {
+            val described = mutableListOf<Set<String>>()
+            val first = acceptingState()
+            val refusal = listOfNotNull(FakeConnection(Ha.refusing(loss)).takeIf { loss == "entry_removed" || loss == "unknown_panel" })
+            val harness = harness(first, *refusal.toTypedArray(), shadow = Shadow(listOf("intercom"), described::add).reporter)
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            assertEquals(loss, setOf("intercom"), described.last())
+            lose(harness, first)
+            advanceTimeBy(10_000)
+            runCurrent()
+            assertEquals(loss, listOf(setOf("intercom"), emptySet()), described)
             harness.owner.close()
         }
     }

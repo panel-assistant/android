@@ -1,13 +1,16 @@
 package io.panelassistant.android.http
 
 import android.util.Log
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.InstallProgress
+import io.panelassistant.android.util.replace
 import java.io.File
 
 /**
- * A durable note that a restore is under way, so one cut short by the end of the app process is reported
- * rather than lost. Android ends the process whenever one of the app's app-ops or permissions changes, and
+ * A durable note that a restore is under way, so one cut short by the end of the app process or by a power
+ * cut is reported rather than lost. Android ends the process whenever one of the app's app-ops or permissions changes, and
  * a restore can then stop after some of its writes and before the rest; the in-memory result goes with it.
  *
  * The restore writes the note before its first durable write and marks it once the configuration is saved;
@@ -15,28 +18,40 @@ import java.io.File
  * restore through /api/v1/install/status. The note survives further restarts and failed attempts to restore
  * again. The owner restores the backup again to clear the interruption.
  */
-internal class RestoreJournal(private val directory: () -> File) {
+internal class RestoreJournal(
+    private val files: DurableFiles = DeviceFiles,
+    private val directory: () -> File,
+) {
     private fun file() = File(directory(), FILE)
 
     private fun containsMarker(target: File): Boolean = checkNotNull(
         target.parentFile?.list { _, name -> name == FILE },
     ) { "restore journal directory unreadable" }.isNotEmpty()
 
-    /** Return whether a prior interruption must be kept, or null if no marker could be published. */
+    /** Return whether a prior interruption must be kept, or null if no marker is certain to survive a power cut. */
     fun begin(): Boolean? {
-        if (runCatching { file().isFile }.getOrDefault(false)) return true
-        if (!write(STAGE_STARTED)) return null
+        if (runCatching { file().isFile }.getOrDefault(false)) {
+            // The process that wrote it may have ended before its name was synced. If that is refused the note stays: the
+            // earlier restore was cut short all the same.
+            return if (saved { files.syncDirectory(directory()) }) true else null
+        }
+        if (!saved { files.replace(file(), STAGE_STARTED.toByteArray()) }) {
+            // The restore will not run, so a note that is in place but was not synced must not report one.
+            saved { if (files.delete(file())) files.syncDirectory(directory()) }
+            return null
+        }
         return InstallProgress.hasInterruptedRestore()
     }
 
     fun configSaved() {
         // If the stage update fails, the original marker still records the interruption.
-        write(STAGE_CONFIG_SAVED)
+        saved { files.replace(file(), STAGE_CONFIG_SAVED.toByteArray()) }
     }
 
     fun end(): Boolean = runCatching {
         val target = file()
-        check(target.delete() || !containsMarker(target)) { "delete failed" }
+        check(files.delete(target) || !containsMarker(target)) { "delete failed" }
+        files.syncDirectory(directory())
         true
     }.onFailure { Log.w(TAG, "restore journal not removed", it) }.getOrDefault(false)
 
@@ -71,19 +86,14 @@ internal class RestoreJournal(private val directory: () -> File) {
                 ),
                 interrupted = true,
             ),
-            presentation = InstallPresentation(if (outcome == InstallProgress.Outcome.PARTIAL) "restore-partial" else "restore-failed"),
+            presentation = InstallPresentation("restore-interrupted"),
         )
         if (reported) Log.w(TAG, "restore: an earlier restore was interrupted ($stage)")
         return reported
     }
 
-    private fun write(stage: String): Boolean =
-        runCatching {
-            val target = file()
-            val staged = File(target.parentFile, "$FILE.tmp")
-            staged.writeText(stage)
-            check(staged.renameTo(target)) { "rename failed" }
-        }.onFailure { Log.w(TAG, "restore journal not written", it) }.isSuccess
+    private fun saved(step: () -> Unit): Boolean =
+        runCatching(step).onFailure { Log.w(TAG, "restore journal not written", it) }.isSuccess
 
     private companion object {
         const val FILE = "restore-in-progress"

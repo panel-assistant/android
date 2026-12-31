@@ -9,8 +9,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.i18n.AppLocale
 import io.panelassistant.android.i18n.CatalogueLoader
-import io.panelassistant.android.i18n.sourceHash
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogue
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -22,45 +21,14 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * The HTTP routes and the dashboard's native chips resolve strings from one loader, so a process parses and
- * hashes the source catalogue once, not once per surface (a slow panel spends seconds in that parse).
+ * The HTTP routes and the dashboard's native chips resolve strings from one loader, so a process parses each
+ * language once, not once per surface.
  */
 class SharedCatalogueParseTest {
-    private val english = """{
-      "schema":1,
-      "locale":"en",
-      "sourceRevision":"e7c01506e9519d51b57fcf0e2b0b969a1ce44a6e",
-      "strings":{
-        "shell.microphone_muted":{
-          "text":"Microphone muted",
-          "sourceHash":"${sourceHash("Microphone muted")}",
-          "surface":"shell",
-          "context":"Chip shown while the hardware mute is on",
-          "risk":"ordinary",
-          "siblings":[],
-          "placeholders":[],
-          "frozen":[],
-          "softMaxChars":30,
-          "hardMaxChars":40
-        }
-      }
-    }""".trimIndent()
+    private val english = """{"shell.microphone_muted":"Microphone muted"}"""
+    private val german = """{"shell.microphone_muted":"Mikrofon stumm"}"""
 
-    private val german = """{
-      "schema":1,
-      "locale":"de",
-      "sourceRevision":"e7c01506e9519d51b57fcf0e2b0b969a1ce44a6e",
-      "strings":{
-        "shell.microphone_muted":{
-          "text":"Mikrofon stumm",
-          "sourceHash":"${sourceHash("Microphone muted")}",
-          "state":"machine-cross-checked"
-        }
-      }
-    }""".trimIndent()
-
-    private val germanMuted: String = org.json.JSONObject(File("src/main/assets/i18n/de.json").readText())
-        .getJSONObject("strings").getJSONObject("shell.microphone_muted").getString("text")
+    private val germanMuted: String = org.json.JSONObject(packagedCatalogue("i18n/de.json")).getString("shell.microphone_muted")
 
     private val reads: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
@@ -69,9 +37,8 @@ class SharedCatalogueParseTest {
 
     @Test fun `the server's localized routes and the dashboard share one catalogue parse`() {
         // The process's first loader reads the shipped catalogues and counts what it parses.
-        // Source-text reason: the shipped catalogues are runtime input read without AssetManager, not code shape.
         CatalogueLoader.shared(create = {
-            CatalogueLoader { path -> reads += path; File("src/main/assets", path).readText() }
+            CatalogueLoader { path -> reads += path; packagedCatalogue(path) }
         })
         PaneldServerHttpFixture().use { fixture ->
             fixture.enablePages()

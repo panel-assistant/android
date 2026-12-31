@@ -14,7 +14,10 @@ import io.panelassistant.android.util.localIpv6
 import io.panelassistant.android.util.shutdownNowAndAwait
 import io.panelassistant.android.util.submit
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.MulticastSocket
 import java.net.SocketException
 import java.net.URI
 import java.security.MessageDigest
@@ -33,9 +36,81 @@ import javax.jmdns.ServiceEvent
 import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
 import javax.jmdns.impl.DNSOutgoing
+import javax.jmdns.impl.DNSTaskStarter
 import javax.jmdns.impl.JmDNSImpl
 
-internal open class MdnsSendRetryDns(address: InetAddress, name: String) : JmDNSImpl(address, name) {
+private const val HA_SERVICE_TYPE = "_home-assistant._tcp.local."
+
+// A type this app starts browsing must be added here, or its answers are dropped unread.
+private val WANTED_SERVICES =
+    listOf(Config.MDNS_SERVICE_TYPE, OwnAdbSerial.SERVICE_TYPE, HA_SERVICE_TYPE, "_dns-sd._udp.local.")
+        .map { it.substringBefore('.').toByteArray() }
+private val SERVICE_PROTOCOLS = listOf("_tcp", "_udp").map { it.toByteArray() }
+
+/**
+ * Whether JmDNS needs to see this packet: it names a service this app uses or [ownName], or it names no
+ * service at all (address answers). DNS compression only points back into the same packet, so every label
+ * is present as plain bytes.
+ */
+internal fun mdnsPacketMatters(data: ByteArray, length: Int, ownName: ByteArray): Boolean =
+    SERVICE_PROTOCOLS.none { containsAscii(data, length, it) } ||
+        WANTED_SERVICES.any { containsAscii(data, length, it) } ||
+        containsAscii(data, length, ownName)
+
+// Setting bit 0x20 ignores ASCII case. The few other bytes it confuses can only keep a packet, never drop one.
+private fun containsAscii(data: ByteArray, length: Int, needle: ByteArray): Boolean {
+    for (start in 0..length - needle.size) {
+        var matched = 0
+        while (matched < needle.size &&
+            (data[start + matched].toInt() or 0x20) == (needle[matched].toInt() or 0x20)
+        ) matched++
+        if (matched == needle.size) return true
+    }
+    return false
+}
+
+/** Receives from [source] but skips other devices' service traffic, which JmDNS would decode and cache. */
+internal class FilteredMdnsSocket(val source: MulticastSocket, ownName: String) : MulticastSocket(null) {
+    private val ownNameBytes = ownName.toByteArray()
+
+    init {
+        close() // Only [source] is used; release this object's own descriptor.
+    }
+
+    override fun receive(packet: DatagramPacket) {
+        while (true) {
+            source.receive(packet)
+            if (mdnsPacketMatters(packet.data, packet.length, ownNameBytes)) return
+            packet.length = packet.data.size // As JmDNS does before each receive: offer the whole buffer again.
+        }
+    }
+}
+
+/**
+ * [address] carrying its own text as its host name. JmDNS asks every address for its host name, even when it is
+ * given the name to use, and a DNS server that ignores reverse lookups would hold up the responder for 10 s or more.
+ */
+internal fun withoutReverseLookup(address: InetAddress): InetAddress =
+    if (address is Inet6Address) {
+        // A link-local address reaches the network only through its interface's scope; -1 is "no scope".
+        Inet6Address.getByAddress(address.hostAddress, address.address, address.scopeId.takeIf { it > 0 } ?: -1)
+    } else {
+        InetAddress.getByAddress(address.hostAddress, address.address)
+    }
+
+internal open class MdnsSendRetryDns(address: InetAddress, name: String) :
+    JmDNSImpl(withoutReverseLookup(address), name) {
+    // JmDNS starts its listener thread inside the super constructor, so getSocket() can run before this
+    // class's initialisers, and an exception there ends the app. Keep this field without an initialiser.
+    private lateinit var filtered: FilteredMdnsSocket
+
+    // Only the listener's receive uses this. JmDNS opens a new socket when it recovers.
+    override fun getSocket(): MulticastSocket? {
+        val source = super.getSocket() ?: return null
+        if (!::filtered.isInitialized || filtered.source !== source) filtered = FilteredMdnsSocket(source, name)
+        return filtered
+    }
+
     protected open fun sendPacket(outgoing: DNSOutgoing) = super.send(outgoing)
 
     // JmDNS closes its whole responder if one response send throws. Android has returned a single
@@ -245,7 +320,7 @@ class MdnsAdvertiser(
                     put("path", "/play")
                     // Friendly name so Panel Assistant's discovery can label this panel (falls back to the
                     // instance name = panel_id). Additive TXT key.
-                    put("name", runtimeFriendlyName.ifBlank { runtimePanelId })
+                    put("name", utf8Prefix(runtimeFriendlyName.ifBlank { runtimePanelId }, MAX_TXT_ENTRY_BYTES - "name=".length))
                     put("probe", generationProbeToken)
                     // A stable token lets Panel Assistant distinguish the mutable mDNS instance/name from
                     // a panel identity without advertising Settings.Secure.ANDROID_ID on the LAN.
@@ -383,12 +458,40 @@ class MdnsAdvertiser(
         val dns = secondaryDns
         if (dns != null) {
             runCatching { dns.setDelegate(null) }
-            runCatching { dns.unregisterAllServices() }
-            if (runCatching { dns.close() }.isFailure) return false
+            if (runCatching { closeResponder(dns) }.isFailure) return false
         }
         secondaryDns = null
         secondaryBoundIp = null
         return true
+    }
+
+    /**
+     * Withdraw [dns]'s services, close it and end its timers. JmDNS's close does nothing to a responder that
+     * already closed itself or gave up recovering, and any other call on one starts its two timer threads
+     * again in a process-wide table, where nothing would end them. Close also does nothing while JmDNS is
+     * reopening a failed socket, and the reopened responder would answer for ever, so wait and close that.
+     */
+    private fun closeResponder(dns: JmDNS) {
+        dns.close()
+        if (dns !is JmDNSImpl) return
+        val reopening = Thread.getAllStackTraces().keys.filter { it.name == "${dns.name}.recover()" }
+        var interrupted = false
+        try {
+            for (worker in reopening) {
+                // A cancelled recovery interrupts this thread. Leaving then would lose the responder still open.
+                val deadline = MonotonicDeadline(REOPEN_MS)
+                while (worker.isAlive && deadline.remainingMs() > 0L) {
+                    try { worker.join(deadline.remainingMs().coerceAtLeast(1L)) } catch (_: InterruptedException) { interrupted = true }
+                }
+                check(!worker.isAlive) { "JmDNS is still reopening its socket" }
+                dns.close()
+            }
+            dns.cancelTimer()
+            dns.cancelStateTimer()
+            DNSTaskStarter.Factory.getInstance().disposeStarter(dns)
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
     }
 
     /** Queue recovery off JmDNS and refresh threads; neither may tear down a responder it owns. */
@@ -559,8 +662,7 @@ class MdnsAdvertiser(
         val activeDns = jmdns
         runCatching { activeDns?.setDelegate(null) }
         runCatching { activeDns?.removeServiceListener(OwnAdbSerial.SERVICE_TYPE, adbListener) }
-        runCatching { activeDns?.unregisterAllServices() }
-        if (activeDns != null && runCatching { activeDns.close() }.isFailure) {
+        if (activeDns != null && runCatching { closeResponder(activeDns) }.isFailure) {
             return false
         }
         jmdns = null
@@ -586,7 +688,7 @@ class MdnsAdvertiser(
         ownerGate.runIfOpen<String?>(null) {
         val dns = jmdns ?: return@runIfOpen null
         val url = runCatching {
-            dns.list("_home-assistant._tcp.local.", timeoutMs)?.firstOrNull()?.let {
+            dns.list(HA_SERVICE_TYPE, timeoutMs)?.firstOrNull()?.let {
                 val advertised = it.getPropertyString("internal_url") ?: it.getPropertyString("base_url")
                     ?: it.getPropertyString("external_url")
                 val serviceIps = it.inetAddresses.orEmpty()
@@ -674,7 +776,7 @@ class MdnsAdvertiser(
         private const val REFRESH_MS = 60_000L // self-probe interval
         private const val DEAD_SWEEPS = 3
         private const val OWNER_STOP_MS = 2_000L
-        private const val HA_SERVICE_TYPE = "_home-assistant._tcp.local."
+        private const val REOPEN_MS = 15_000L // JmDNS waits up to 5 s for each service and 5 s for itself
         private const val MAX_HA_BROWSE_MS = 5_000L
         private const val MAX_HA_RECORDS = 16
     }
@@ -728,6 +830,11 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
             "reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue,
         ),
     )
+    // A restart also stops the advertisement for a moment; the recovery is what the owner should read.
+    health.liveness.state == MdnsLivenessState.RECOVERING -> InstallPresentation.create(
+        "status-mdns-recovering",
+        mapOf("reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue),
+    )
     !health.advertising -> InstallPresentation("status-mdns-not-running")
     health.boundIp != health.lanIp -> health.boundIp?.let { boundIp ->
         InstallPresentation.create(
@@ -735,10 +842,6 @@ internal fun mdnsHealthPresentation(health: MdnsHealth): InstallPresentation? = 
             mapOf("bound_ip" to boundIp, "lan_ip" to health.lanIp),
         )
     }
-    health.liveness.state == MdnsLivenessState.RECOVERING -> InstallPresentation.create(
-        "status-mdns-recovering",
-        mapOf("reason_code" to (health.liveness.reasonCode ?: MdnsReasonCode.NO_RESPONSE).wireValue),
-    )
     else -> null
 }
 
@@ -747,17 +850,21 @@ internal fun mdnsHealthWarning(health: MdnsHealth): String? = when {
     // Before DHCP there is nothing useful to advertise; the network cards already explain that state.
     health.lanIp == null -> null
     health.liveness.state == MdnsLivenessState.EXHAUSTED ->
-        "⚠ <b>Panel discovery (mDNS) is unresponsive</b> — automatic recovery stopped after " +
-            "${health.liveness.recoveryAttempts} attempts (${health.liveness.lastReason ?: "no response"}). " +
-            "Reconnect the panel to the network or restart Panel Assistant."
-    !health.advertising ->
-        "⚠ <b>Panel discovery (mDNS) is not running</b> — this panel will not appear in other panels' " +
-            "switcher menus or Home Assistant discovery. Reconnect the panel to the network or restart Panel Assistant."
-    health.boundIp != health.lanIp ->
-        "⚠ <b>Panel discovery (mDNS) has a stale address</b> (${health.boundIp}, now ${health.lanIp}) — " +
-            "other panels cannot reach this one from their switcher until it rebinds."
+        "<b>Panel discovery stopped working</b> — ${health.liveness.recoveryAttempts} automatic " +
+            (if (health.liveness.recoveryAttempts == 1) "restart" else "restarts") + " did not help, so Home " +
+            "Assistant may not find this panel. The dashboard is not affected. Restart the panel. " +
+            "(${health.liveness.lastReason ?: "no response"})"
     health.liveness.state == MdnsLivenessState.RECOVERING ->
-        "⚠ <b>Panel discovery (mDNS) is recovering</b> — ${health.liveness.lastReason ?: "no response"}."
+        "<b>Panel discovery is restarting</b> — it stopped working, so Home Assistant may not find this panel for " +
+            "now. The dashboard is not affected. The panel keeps trying; run the health audit again in 20 minutes " +
+            "to check. (${health.liveness.lastReason ?: "no response"})"
+    !health.advertising ->
+        "<b>Panel discovery is off</b> — Home Assistant may not find this panel. The dashboard is not affected. " +
+            "Run the health audit again in a minute. If this message is still there, restart the panel."
+    health.boundIp != health.lanIp ->
+        "<b>Panel discovery may use an old address</b> — it announces ${health.boundIp}, but this panel now reports " +
+            "${health.lanIp}, so Home Assistant may not find it. Run the health audit again in a minute. If this " +
+            "message is still there, restart the panel."
     else -> null
 }
 
@@ -898,6 +1005,20 @@ internal class MdnsLivenessPolicy(
 
 internal fun saturatingAdd(left: Long, right: Long): Long =
     if (right > 0L && left > Long.MAX_VALUE - right) Long.MAX_VALUE else left + right
+
+/** One key=value entry of a TXT record. JmDNS publishes an empty record when any entry is longer. */
+private const val MAX_TXT_ENTRY_BYTES = 255
+
+/**
+ * The longest start of [value] whose UTF-8 form fits [maxBytes], cut between characters. Cut from the finished bytes:
+ * Android's encoder, unlike the JVM's, leaves part of a character in a buffer that is too small.
+ */
+private fun utf8Prefix(value: String, maxBytes: Int): String {
+    val bytes = value.toByteArray()
+    var end = minOf(bytes.size, maxBytes)
+    while (end < bytes.size && bytes[end].toInt() and 0xC0 == 0x80) end--
+    return String(bytes, 0, end)
+}
 
 internal fun monotonicMs(): Long = TimeUnit.NANOSECONDS.toMillis(System.nanoTime())
 

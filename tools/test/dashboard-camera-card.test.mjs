@@ -96,9 +96,9 @@ async function startCameraHarness(t, payload, pageFixture = cameraFixture, optio
 // Wait on what the panel was actually asked, rather than on wall-clock time, so a slow machine
 // changes how long a test takes and never what it proves.
 async function untilServed(served, count) {
-  const deadline = Date.now() + 40_000;
+  const deadline = performance.now() + 40_000;
   while (served.length < count) {
-    if (Date.now() > deadline) throw new Error(`only ${served.length} status polls served, wanted ${count}`);
+    if (performance.now() > deadline) throw new Error(`only ${served.length} status polls served, wanted ${count}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
@@ -211,21 +211,12 @@ browserTest('A sustained shortfall is named and made actionable, and clears only
 });
 
 browserTest('Facts the panel will not give are reported as unavailable, never as a rate', async (t) => {
-  const { page, state } = await startCameraHarness(t, 'unreachable');
+  const { page } = await startCameraHarness(t, 'unreachable');
 
   await untilCamera(page, 'status unavailable');
-  assert.match(await cameraText(page), /the panel did not answer/);
+  assert.match(await cameraText(page), /this page could not get the camera's status/);
   assert.equal(await cameraHeader(page), '· unavailable');
 
-  state.payload = cameraStatus({ encode_fps: null, encode_kbps: null, delivered_fps: null, delivered_kbps: null });
-  await untilCamera(page, 'requested rate unavailable');
-  const partial = await cameraText(page);
-  assert.match(partial, /cap unavailable/, 'a missing cap is missing, not zero');
-  assert.match(partial, /measuring…/, 'nothing is judged from facts that are not there');
-
-  state.payload = cameraStatus({ encode_fps: null, encode_kbps: null });
-  await untilCamera(page, '14.8 fps delivered');
-  assert.match(await cameraText(page), /measuring…/, 'a delivered rate alone cannot be short of anything');
 });
 
 browserTest('A verdict does not survive a gap in the facts', async (t) => {
@@ -251,19 +242,29 @@ browserTest('A panel with no camera card never polls for one, and never stalls t
   assert.equal(served.length, 0, 'a board with no camera asks the camera route nothing');
 });
 
-browserTest('A camera held open for a snapshot is not called idle, and is not called free', async (t) => {
-  const { page } = await startCameraHarness(t, cameraStatus({
-    clients: 1, stream_clients: 0, encoder: null, encode_width: null, encode_height: null,
-    encode_fps: null, encode_kbps: null, delivered_fps: null, delivered_kbps: null,
-  }));
+browserTest('A closed camera that failed says why instead of calling itself free', async (t) => {
+  // Every viewer is dropped when the camera or encoder fails, so the session reads idle at once.
+  const { page } = await startCameraHarness(t, {
+    ...cameraIdle, fault: 'foreground',
+    action: 'wake the panel: a camera session can only start while the dashboard is visible',
+  });
 
   await untilCamera(page, 'no stream is encoding');
   const text = await cameraText(page);
-  assert.match(text, /open · 1 client/, 'the session is open, and one subscriber is holding it');
-  assert.match(text, /the camera is open for a snapshot/, 'the reason nothing is encoding is named');
-  assert.equal(text.includes('costs the panel nothing'), false,
-    'a snapshot client pays for every frame it converts — only a closed camera is free');
-  assert.equal(await cameraHeader(page), '· open');
+  assert.match(text, /Wake the panel, open Panel Assistant there/);
+  assert.equal(text.includes('costs the panel nothing'), false);
+});
+
+browserTest('A camera a dashboard page is using says so instead of calling itself free', async (t) => {
+  const { page } = await startCameraHarness(t, {
+    ...cameraIdle, indication: 'overlay',
+    action: 'a dashboard page is using the camera; retry when it stops',
+  });
+
+  await untilCamera(page, 'no stream is encoding');
+  const text = await cameraText(page);
+  assert.match(text, /A page on this panel's dashboard is using the camera/);
+  assert.equal(text.includes('costs the panel nothing'), false);
 });
 
 browserTest('A stream that stops delivering says so, rather than starting for ever', async (t) => {
@@ -280,14 +281,9 @@ browserTest('A stream that stops delivering says so, rather than starting for ev
   assert.match(stalled, /the encoder is bound to the session but no frames are arriving/);
 
   state.payload = cameraStatus({
-    state: 'degraded', fault: 'stream_encoder', consecutive_failures: 3,
-    delivered_fps: null, delivered_kbps: null, last_frame_age_ms: null,
-    action: 'no hardware H.264 encoder fits the camera bitrate cap; snapshots still work, streaming does not',
+    fault: 'device_error', delivered_fps: null, delivered_kbps: null, last_frame_age_ms: null,
   });
-  await untilCamera(page, 'stopped — stream encoder');
-  const faulted = await cameraText(page);
-  assert.match(faulted, /stopped retrying after 3 failures/, 'the session row carries the panel’s own account');
-  assert.match(faulted, /no hardware H\.264 encoder fits the camera bitrate cap/, 'the panel’s action is passed through');
+  await untilCamera(page, 'stopped — camera device error');
 });
 
 browserTest('A bitrate over its cap is not called normal', async (t) => {
@@ -304,32 +300,10 @@ browserTest('A bitrate over its cap is not called normal', async (t) => {
   assert.match(text, /15 of 15 fps/, 'the frame rate is judged on its own and is met here');
 });
 
-// Four cases about what the card says when its own evidence is imperfect: the rate it judges against
-// is not the one the encoder was given, the state it is in is ambiguous, or the readings it has are
-// not as consecutive as the counter thinks. Each is written against a defect that was really there.
+// Cases about what the card says when its own evidence is imperfect: the state it is in is ambiguous,
+// or the readings it has are not as consecutive as the counter thinks. Each is written against a defect that was really there.
 
-browserTest('A stream is judged against what it asked for, not against a rate a snapshot already bound', async (t) => {
-  // The camera session's capture rate is fixed by whoever opens it. A snapshot opens it at the
-  // configured 15, a stream then asks the URL for 30 and joins that session rather than reconfiguring
-  // it, so the encoder is bound to 15 while the person is still waiting for 30. Reporting "15 of 15"
-  // there would answer their question with the wrong number and call a shortfall a success.
-  const { page } = await startCameraHarness(t, cameraStatus({
-    clients: 2, stream_clients: 1, requested_fps: 30, encode_fps: 15,
-    delivered_fps: 14.9, delivered_kbps: 1660,
-  }));
-
-  await untilCamera(page, '30 fps asked for');
-  const text = await cameraText(page);
-  assert.match(text, /the session is bound to 15 fps, set when the camera was opened/,
-    'the bound rate is shown beside the request rather than in place of it');
-  assert.match(text, /14\.9 of 30 fps/, 'the delivered rate is measured against the request');
-  assert.equal(text.includes('of 15 fps'), false, 'the bound rate must never become the target');
-  assert.equal(await cameraHeader(page), '· 14.9 of 30 fps');
-
-  await untilCamera(page, 'not keeping up');
-});
-
-browserTest('A stream waiting for its encoder is called a stream, not a snapshot', async (t) => {
+browserTest('A stream waiting for its encoder says what it asked for', async (t) => {
   const { page } = await startCameraHarness(t, cameraStatus({
     clients: 1, stream_clients: 1, requested_fps: 30, encoder: null,
     encode_width: null, encode_height: null, encode_fps: null, encode_kbps: null,
@@ -339,8 +313,6 @@ browserTest('A stream waiting for its encoder is called a stream, not a snapshot
   await untilCamera(page, 'waiting for the encoder');
   const text = await cameraText(page);
   assert.match(text, /a stream asked for 30 fps and the encoder has not started yet/);
-  assert.equal(text.includes('open for a snapshot'), false,
-    'a stream client is present, so this is not a snapshot holding the camera');
 });
 
 browserTest('A response that crawls back does not build a verdict across the gap it left', async (t) => {
@@ -386,9 +358,9 @@ browserTest('A sustained verdict is not promoted from readings that cannot span 
   const { page } = await startCameraHarness(t, cameraShort);
 
   await untilCamera(page, '10.1 of 15 fps');
-  const firstReadingAt = Date.now();
+  const firstReadingAt = performance.now();
   await untilCamera(page, 'not keeping up');
-  assert.equal(Date.now() - firstReadingAt >= 5_000, true,
+  assert.equal(performance.now() - firstReadingAt >= 5_000, true,
     'the run must span more than the panel’s own five-second delivery window');
 });
 

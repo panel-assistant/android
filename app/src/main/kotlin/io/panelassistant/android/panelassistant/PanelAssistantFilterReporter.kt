@@ -384,7 +384,7 @@ internal class PanelAssistantFilterReporter(
     }
 
     private fun reportFrame(id: Long, token: String, scope: Scope) =
-        JSONObject().put("id", id).put("type", "panel_assistant/filter_report")
+        JSONObject().put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_FILTER_REPORT)
             .put("session", token).put("dashboard", scope.dashboard).put("view", scope.view)
             .put("applied", scope.applied.json()).put("complete", false)
 
@@ -476,7 +476,7 @@ internal class PanelAssistantFilterReporter(
         const val MAX_FRAME_BYTES = 66_560
         const val ORDINARY_INTERVAL_MS = 10_000L
         const val RESULT_TIMEOUT_MS = 15_000L
-        private const val MAX_IDS_PER_ARRAY = 1_024
+        const val MAX_IDS_PER_ARRAY = 1_024
         private const val MAX_SAFE = 9_007_199_254_740_991L
         private val DASHBOARD = Regex("^[a-z0-9_-]{1,64}$")
         private val ENTITY = Regex("^[a-z0-9_]+\\.[a-z0-9_]+$")

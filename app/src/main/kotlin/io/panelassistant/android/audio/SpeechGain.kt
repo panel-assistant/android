@@ -10,8 +10,8 @@ object SpeechGain {
     fun now(): Float = runCatching { current() }.getOrDefault(1f).coerceIn(0f, 1f)
 
     /**
-     * Whether the stream the playback lane is starting is a reply or announcement (true) or a chime such as
-     * a timer (false). Set by the lane's streamed run just before it plays; the lane plays one at a time.
+     * Whether the stream the playback lane is starting is a reply or announcement (true), or a chime such as
+     * a timer or a person's broadcast (false), which play at the panel volume. Set by the lane's streamed run just before it plays; the lane plays one at a time.
      */
     @Volatile var streamAdaptive: Boolean = true
 

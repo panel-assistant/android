@@ -6,6 +6,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.platform.CheckedDaemon
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
@@ -15,16 +16,13 @@ import io.panelassistant.android.platform.HelperGpioState
 import io.panelassistant.android.platform.HelperRelayClass
 import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.platform.HelperWifiStatus
-import io.panelassistant.android.platform.EzspSerialMode
-import io.panelassistant.android.platform.HelperEzspJoinReply
-import io.panelassistant.android.platform.HelperEzspJoinState
-import io.panelassistant.android.platform.HelperEzspState
-import io.panelassistant.android.platform.HelperEzspStatus
-import io.panelassistant.android.platform.HelperEzspStatusRead
+import io.panelassistant.android.platform.HelperZigbeeCrashes
 import io.panelassistant.android.platform.HelperZigbeeHealth
 import io.panelassistant.android.platform.HelperZigbeeProcess
 import io.panelassistant.android.platform.HelperZigbeeState
 import io.panelassistant.android.platform.HelperZigbeeStateRead
+import io.panelassistant.android.platform.HelperZigbeeSupervisionCommand
+import io.panelassistant.android.platform.HelperZigbeeSupervisionState
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -52,7 +50,6 @@ enum class HelperIdentityIssue {
 
 sealed interface HelperIdentityStatus {
     data class Compatible(val identity: HelperIdentity) : HelperIdentityStatus
-    data object ReachableUnverified : HelperIdentityStatus
     data object Missing : HelperIdentityStatus
     data class Incompatible(
         val identity: HelperIdentity?,
@@ -101,19 +98,7 @@ private fun classifyHelperIdentity(reply: String): HelperIdentityStatus {
 private const val GOVREAD_PROTOCOL_MINOR = 5
 // ZIGBEESTATE, ZIGBEEHEALTH and ZIGBEEROLE arrived together in protocol 1.8; no helper reported 1.6 or 1.7.
 private const val ZIGBEE_PROTOCOL_MINOR = 8
-// Protocol 1.21 adds passive EZSPSTATUS + join_seq, EZSPJOIN seq, and fail-closed /proc holder guards.
-// EZSPSTOP wire format ("OK\n") is unchanged since protocol 1.20 so a retained 1.20 helper can still be stopped.
-private const val EZSP_PROTOCOL_MINOR = 21
-private const val EZSP_STOP_PROTOCOL_MINOR = 20
-private const val MAX_EZSP_REPLY_BYTES = 512L
-private val EZSP_BASE_FIELDS = listOf(
-    "state", "mode", "ezsp", "stack", "eui64", "joined", "role", "pan", "epan", "channel", "node",
-)
-private val EZSP_STATUS_FIELDS = EZSP_BASE_FIELDS + listOf("join", "join_seq", "rx", "tx", "errors")
-private val EZSP_HEX4 = Regex("[0-9a-f]{4}")
-private val EZSP_HEX16 = Regex("[0-9a-f]{16}")
-private val EZSP_ADDR16 = Regex("0x[0-9a-f]{4}")
-private val EZSP_ROLES = setOf("router", "coordinator", "end_device", "unknown")
+private const val ZIGBEE_SUPERVISION_PROTOCOL_MINOR = 25
 private val HELPER_ERR_REPLY = "ERR\n".toByteArray(StandardCharsets.US_ASCII)
 private const val MAX_GOVERNOR_PAYLOAD_BYTES = 4095
 private const val MAX_GOVREAD_REPLY_BYTES = MAX_GOVERNOR_PAYLOAD_BYTES + 9L // prefix plus LF
@@ -195,63 +180,6 @@ private fun parseZigbeeHealth(bytes: ByteArray?): HelperZigbeeHealth? {
         if (it == "-") null else zigbeeHex(it, 4096, allowControls = true) ?: return null
     }
     return HelperZigbeeHealth(state, gateway, guard, total, recursive, netinfo)
-}
-
-internal fun parseEzspStatusReply(bytes: ByteArray?, verb: String, expectCounters: Boolean): HelperEzspStatus? {
-    if (bytes == null || bytes.isEmpty() || bytes.size > MAX_EZSP_REPLY_BYTES || bytes.last() != 10.toByte() ||
-        bytes.dropLast(1).any { (it.toInt() and 255) !in 32..126 }
-    ) return null
-    val line = String(bytes, 0, bytes.size - 1, StandardCharsets.US_ASCII)
-    val prefix = "$verb "
-    if (!line.startsWith(prefix)) return null
-    val tokens = line.removePrefix(prefix).split(' ')
-    val expectedKeys = if (expectCounters) EZSP_STATUS_FIELDS else EZSP_BASE_FIELDS
-    if (tokens.size != expectedKeys.size) return null
-    val fields = HashMap<String, String>(expectedKeys.size)
-    for (i in expectedKeys.indices) {
-        val key = expectedKeys[i]
-        val tok = tokens[i]
-        if (!tok.startsWith("$key=")) return null
-        fields[key] = tok.removePrefix("$key=")
-    }
-    val state = HelperEzspState.ofWire(fields.getValue("state")) ?: return null
-    val mode = fields.getValue("mode").let { if (it == "-") null else EzspSerialMode.ofYaml(it)?.wireValue ?: return null }
-    val ezspVer = zigbeeNumber(fields.getValue("ezsp"))?.takeIf { it in 0..255 }?.toInt() ?: return null
-    val stack = fields.getValue("stack").let { if (it == "-") null else it.takeIf(EZSP_HEX4::matches) ?: return null }
-    val eui64 = fields.getValue("eui64").let { if (it == "-") null else it.takeIf(EZSP_HEX16::matches) ?: return null }
-    val joined = when (fields.getValue("joined")) {
-        "1" -> true
-        "0" -> false
-        "unknown" -> null
-        else -> return null
-    }
-    val role = fields.getValue("role").let {
-        when {
-            it == "none" -> null
-            it in EZSP_ROLES -> it
-            else -> return null
-        }
-    }
-    val pan = fields.getValue("pan").let { if (it == "-") null else it.takeIf(EZSP_ADDR16::matches) ?: return null }
-    val epan = fields.getValue("epan").let { if (it == "-") null else it.takeIf(EZSP_HEX16::matches) ?: return null }
-    val channel = zigbeeNumber(fields.getValue("channel"))?.takeIf { it in 0..26 }?.toInt() ?: return null
-    val node = fields.getValue("node").let { if (it == "-") null else it.takeIf(EZSP_ADDR16::matches) ?: return null }
-    if (!expectCounters) {
-        return HelperEzspStatus(
-            state = state, mode = mode, ezspVersion = ezspVer, stackVersion = stack, eui64 = eui64,
-            joined = joined, role = role, panId = pan, extendedPanId = epan, channel = channel, nodeId = node,
-        )
-    }
-    val joinState = HelperEzspJoinState.ofWire(fields.getValue("join")) ?: return null
-    val joinSeq = zigbeeNumber(fields.getValue("join_seq")) ?: return null
-    val rx = zigbeeNumber(fields.getValue("rx")) ?: return null
-    val tx = zigbeeNumber(fields.getValue("tx")) ?: return null
-    val errors = zigbeeNumber(fields.getValue("errors")) ?: return null
-    return HelperEzspStatus(
-        state = state, mode = mode, ezspVersion = ezspVer, stackVersion = stack, eui64 = eui64,
-        joined = joined, role = role, panId = pan, extendedPanId = epan, channel = channel, nodeId = node,
-        joinState = joinState, joinSeq = joinSeq, rxFrames = rx, txFrames = tx, errors = errors,
-    )
 }
 
 private const val HELPER_BOOTSTRAP_TIMEOUT_MS = 1_000L
@@ -343,7 +271,7 @@ internal fun exchangeHelperBootstrap(
     command: String, input: InputStream, output: java.io.OutputStream,
     setTimeoutMs: (Int) -> Unit, deadline: MonotonicDeadline,
 ): HelperBootstrapReply = try {
-    require(command == "VERSION" || command == "PING" || command == "COMPANIONCAPS" || command == "BUILDID")
+    require(command == "VERSION" || command == "COMPANIONCAPS" || command == "BUILDID")
     val remaining = deadline.remainingMs()
     if (remaining <= 0L) HelperBootstrapReply.Missing else {
         setTimeoutMs(remaining.toInt())
@@ -400,7 +328,6 @@ internal interface HelperCommandTransport {
 
 private data class HelperIdentityProbe(
     val status: HelperIdentityStatus,
-    val rawFallbackAllowed: Boolean = false,
     val reply: String? = null,
 )
 
@@ -414,7 +341,7 @@ internal class IdentityAdmittingHelperClient(
     private val bootstrapTimeoutMs: Long = HELPER_BOOTSTRAP_TIMEOUT_MS,
     private val expectedBuildId: String = BuildConfig.HELPER_BUILD_ID,
     private val identities: HelperIdentities = HelperIdentities.process,
-) : Daemon {
+) : Daemon, CheckedDaemon {
     init {
         require(bootstrapTimeoutMs in 1..Int.MAX_VALUE.toLong())
     }
@@ -512,6 +439,18 @@ internal class IdentityAdmittingHelperClient(
 
     override fun zigbeeHealth(): HelperZigbeeHealth? = parseZigbeeHealth(readVersioned("ZIGBEEHEALTH", ZIGBEE_PROTOCOL_MINOR, 9216))
 
+    override fun zigbeeCrashes(): HelperZigbeeCrashes? {
+        val line = asciiLine(readVersioned("ZIGBEECRASHES", 23, 64, 2_000L), 64) ?: return null
+        val fields = line.split(' ')
+        if (fields.size != 4 || fields[0] != "ZIGBEECRASHES") return null
+        val (aborts, entries, max) = fields.drop(1).map { value ->
+            value.toIntOrNull()?.takeIf { it.toString() == value } ?: return null
+        }
+        // The helper scans the 100 two-digit text tombstone slots. Either source can be unavailable.
+        if (aborts !in -1..100 || !(entries == -1 && max == -1 || entries >= 0 && max > 0)) return null
+        return HelperZigbeeCrashes(aborts.takeUnless { it == -1 }, entries.takeUnless { it == -1 }, max.takeUnless { it == -1 })
+    }
+
     override fun zigbeeRole(): String? {
         val bytes = readVersioned("ZIGBEEROLE", ZIGBEE_PROTOCOL_MINOR, 8204) ?: return null
         if (bytes.isEmpty() || bytes.size > 8204 || bytes.last() != 10.toByte() ||
@@ -526,58 +465,18 @@ internal class IdentityAdmittingHelperClient(
         }.getOrNull()
     }
 
-    override fun ezspProbe(mode: EzspSerialMode): HelperEzspStatus? = parseEzspStatusReply(
-        readVersioned("EZSPPROBE ${mode.wireValue}", EZSP_PROTOCOL_MINOR, MAX_EZSP_REPLY_BYTES, 6_000L),
-        verb = "EZSPPROBE",
-        expectCounters = false,
-    )
-
-    override fun ezspStart(mode: EzspSerialMode): HelperEzspStatus? = parseEzspStatusReply(
-        readVersioned("EZSPSTART ${mode.wireValue}", EZSP_PROTOCOL_MINOR, MAX_EZSP_REPLY_BYTES, 8_000L),
-        verb = "EZSPSTART",
-        expectCounters = false,
-    )
-
-    override fun ezspJoin(): HelperEzspJoinReply? {
-        val bytes = readVersioned("EZSPJOIN", EZSP_PROTOCOL_MINOR, 64L, 2_000L) ?: return null
-        if (bytes.isEmpty() || bytes.size > 64 || bytes.last() != 10.toByte() ||
-            bytes.dropLast(1).any { (it.toInt() and 255) !in 32..126 }
-        ) return null
-        val line = String(bytes, 0, bytes.size - 1, StandardCharsets.US_ASCII)
-        val tokens = line.split(' ')
-        if (tokens.size != 3 || tokens[0] != "EZSPJOIN" ||
-            !tokens[1].startsWith("state=") || !tokens[2].startsWith("seq=")
-        ) return null
-        val state = tokens[1].removePrefix("state=")
-        val seq = zigbeeNumber(tokens[2].removePrefix("seq=")) ?: return null
-        return when {
-            state == "searching" && seq > 0L -> HelperEzspJoinReply(state, seq)
-            state == "stopped" && seq == 0L -> HelperEzspJoinReply(state, seq)
-            else -> null
+    override fun zigbeeSupervision(command: HelperZigbeeSupervisionCommand): HelperZigbeeSupervisionState? =
+        when (val read = readVersionedOutcome("ZIGBEESUPERVISE ${command.name}", ZIGBEE_SUPERVISION_PROTOCOL_MINOR, 32, 1_500L)) {
+            VersionedRead.NoHelper -> null
+            is VersionedRead.TooOld -> HelperZigbeeSupervisionState.UNSUPPORTED
+            is VersionedRead.Replied -> read.bytes?.let { bytes ->
+                val reply = String(bytes, StandardCharsets.US_ASCII)
+                when (reply) {
+                    "ERR\n" -> HelperZigbeeSupervisionState.UNSUPPORTED
+                    else -> HelperZigbeeSupervisionState.entries.firstOrNull { reply == "ZIGBEESUPERVISE ${it.name}\n" }
+                }
+            }
         }
-    }
-
-    override fun ezspStop(): Boolean {
-        val bytes = readVersioned("EZSPSTOP", EZSP_STOP_PROTOCOL_MINOR, 32L, 3_000L) ?: return false
-        return bytes.contentEquals("OK\n".toByteArray(StandardCharsets.US_ASCII))
-    }
-
-    override fun ezspStatusRead(): HelperEzspStatusRead = when (
-        val read = readVersionedOutcome("EZSPSTATUS", EZSP_PROTOCOL_MINOR, MAX_EZSP_REPLY_BYTES, 2_000L)
-    ) {
-        VersionedRead.NoHelper -> HelperEzspStatusRead.Unavailable()
-        is VersionedRead.TooOld -> HelperEzspStatusRead.Unavailable(
-            HelperZigbeeStateRead.Reason.HelperTooOld(read.identity.version),
-        )
-        is VersionedRead.Replied ->
-            parseEzspStatusReply(read.bytes, verb = "EZSPSTATUS", expectCounters = true)
-                ?.let(HelperEzspStatusRead::Read)
-                ?: HelperEzspStatusRead.Unavailable(
-                    if (read.bytes.contentEquals(HELPER_ERR_REPLY)) {
-                        HelperZigbeeStateRead.Reason.Refused(read.identity.version)
-                    } else null,
-                )
-    }
 
     override fun wifiStatus(): HelperWifiStatus? {
         val bytes = readVersioned("WIFISTATUS", 9, 80) ?: return null
@@ -633,6 +532,36 @@ internal class IdentityAdmittingHelperClient(
         val session = openAdbRecoverySession() ?: throw HelperRecoveryUnavailable()
         // Exceptions after submission remain indeterminate to the caller: never retry or reopen.
         return session.use { it.adbRecoveryExchange(header, payload, timeoutMs, submit) }
+    }
+
+    /**
+     * Read-only recovery STATUS probe for an incumbent protocol 1.16+ helper with any valid 64-hex
+     * BUILDID. Mutations remain gated by [openAdbRecoverySession] on [expectedBuildId].
+     */
+    override fun incumbentAdbLeaseManaged(): Boolean? = runCatching {
+        val deadline = newDeadline()
+        val session = transport.open(deadline) ?: return null
+        session.use {
+            val version = version(it, deadline) as? HelperBootstrapReply.Line ?: return null
+            val identity = parseHelperIdentity(version.value) ?: return null
+            if (deadline.remainingMs() == 0L || identity.protocolMajor != SUPPORTED_HELPER_PROTOCOL_MAJOR ||
+                identity.protocolMinor < 16
+            ) return null
+            val build = it.bootstrap("BUILDID", deadline) as? HelperBootstrapReply.Line ?: return null
+            val buildId = parseHelperBuildId(build.value) ?: return null
+            if (deadline.remainingMs() == 0L) return null
+            val reply = it.adbRecoveryExchange("STATUS", byteArrayOf(), 5_000) { submit -> submit(); true } ?: return null
+            parseIncumbentAdbLeaseManaged(reply, buildId)
+        }
+    }.getOrNull()
+
+    private fun parseIncumbentAdbLeaseManaged(reply: ByteArray, buildId: String): Boolean? {
+        val line = asciiLine(reply, 160) ?: return null
+        val fields = line.split(' ')
+        if (fields.size != 6 || fields[0] != "READY" || fields[1] != "1" || fields[2] != buildId ||
+            fields[3] !in listOf("0", "1") || fields[4] !in listOf("0", "1") || fields[5] !in listOf("0", "1")
+        ) return null
+        return fields[3] == "1" && fields[4] == "0"
     }
 
     override fun supportsAdbRecoveryEnsure(): Boolean = adbRecoveryEnsure(submit = false)
@@ -742,6 +671,9 @@ internal class IdentityAdmittingHelperClient(
 
     override fun send(cmd: String): String? = execute(null) { it.send(cmd) }
 
+    override fun sendChecked(cmd: String, beforeSubmit: () -> Boolean): DaemonLongResult =
+        sendLong(cmd, HELPER_SHORT_TIMEOUT_MS, beforeSubmit)
+
     override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult =
         execute(DaemonLongResult.NotSubmitted) { it.sendLong(cmd, timeoutMs) }
 
@@ -795,62 +727,29 @@ internal class IdentityAdmittingHelperClient(
         session: HelperCommandSession,
         deadline: MonotonicDeadline,
     ): HelperIdentityProbe = when (val version = version(session, deadline)) {
-        HelperBootstrapReply.Missing -> HelperIdentityProbe(HelperIdentityStatus.Missing, rawFallbackAllowed = true)
+        HelperBootstrapReply.Missing -> HelperIdentityProbe(HelperIdentityStatus.Missing)
         HelperBootstrapReply.Malformed -> HelperIdentityProbe(
             HelperIdentityStatus.Incompatible(null, HelperIdentityIssue.MALFORMED_IDENTITY),
         )
-        is HelperBootstrapReply.Line -> {
-            val status = if (version.value == "ERR") {
-                if (session.bootstrap("PING", deadline) == HelperBootstrapReply.Line("OK")) {
-                    HelperIdentityStatus.ReachableUnverified
-                } else {
-                    HelperIdentityStatus.Missing
-                }
-            } else {
-                classifyHelperIdentity(version.value)
-            }
-            HelperIdentityProbe(status, reply = version.value)
-        }
+        is HelperBootstrapReply.Line -> HelperIdentityProbe(
+            classifyHelperIdentity(version.value),
+            reply = version.value,
+        )
     }
 
     private fun openAdmittedSession(requireCompanionCapability: Boolean): HelperCommandSession? =
         admit(requireCompanionCapability)?.first
 
-    /** An admitted session and the `VERSION` reply it carried; null reply after the raw fallback. */
-    private fun admit(requireCompanionCapability: Boolean): Pair<HelperCommandSession, String?>? {
-        var session = transport.open() ?: return null
-        var deadline = newDeadline()
+    /** An admitted session and the verified `VERSION` reply it carried. */
+    private fun admit(requireCompanionCapability: Boolean): Pair<HelperCommandSession, String>? {
+        val session = transport.open() ?: return null
+        val deadline = newDeadline()
         val identity = probeIdentity(session, deadline)
-        when (identity.status) {
-            is HelperIdentityStatus.Incompatible -> {
-                session.close()
-                return null
-            }
-            HelperIdentityStatus.Missing -> {
-                if (!identity.rawFallbackAllowed) {
-                    session.close()
-                    return null
-                }
-                // A VERSION-unaware helper may close or ignore the bootstrap connection. Preserve the
-                // historical command attempt on one fresh connection. An explicit VERSION reply,
-                // including ERR followed by any non-OK PING outcome, is never eligible for this fallback.
-                session.close()
-                session = transport.open() ?: return null
-                deadline = newDeadline()
-                return admitted(session, deadline, requireCompanionCapability, null)
-            }
-            is HelperIdentityStatus.Compatible,
-            HelperIdentityStatus.ReachableUnverified -> Unit
+        if (identity.status !is HelperIdentityStatus.Compatible) {
+            session.close()
+            return null
         }
-        return admitted(session, deadline, requireCompanionCapability, identity.reply)
-    }
-
-    private fun admitted(
-        session: HelperCommandSession,
-        deadline: MonotonicDeadline,
-        requireCompanionCapability: Boolean,
-        reply: String?,
-    ): Pair<HelperCommandSession, String?>? {
+        val reply = requireNotNull(identity.reply)
         if (requireCompanionCapability &&
             session.bootstrap("COMPANIONCAPS", deadline) != HelperBootstrapReply.Line(COMPANION_CAPABILITY_VERSION)
         ) {
@@ -878,7 +777,7 @@ internal class IdentityAdmittingHelperClient(
  * unauthenticated `127.0.0.1:8889` TCP. Used by the sysfs LED + screen controllers (and others).
  * Calls are blocking socket I/O with verb-appropriate bounds — invoke off the main thread.
  */
-object HelperClient : Daemon by admittedHelperClient {
+object HelperClient : Daemon by admittedHelperClient, CheckedDaemon by admittedHelperClient {
 
     /** Opens a closeable raw system log stream on the authenticated helper socket. */
     internal fun openLogcat(): HelperLogcatOpenResult = admittedHelperClient.openLogcat()
@@ -888,7 +787,7 @@ object HelperClient : Daemon by admittedHelperClient {
 
     /**
      * Read-only bootstrap probe for provisioning and diagnostics. Ordinary operations repeat this
-     * probe on their own connection; a deployed pre-VERSION helper remains reachable but unverified.
+     * probe on their own connection.
      */
     fun identityStatus(): HelperIdentityStatus = admittedHelperClient.identityStatus()
 
@@ -987,7 +886,7 @@ private class LocalSocketHelperSession(
         exchangeHelperBootstrap(command, input, output, { socket.soTimeout = it }, deadline)
 
     override fun send(cmd: String): String? = try {
-        socket.soTimeout = SHORT_TIMEOUT_MS
+        socket.soTimeout = HELPER_SHORT_TIMEOUT_MS.toInt()
         HelperSocketProtocol.sendLine(cmd, input, output).also { reachability.succeeded() }
     } catch (e: Exception) {
         reachability.failed(e.message)
@@ -1139,10 +1038,11 @@ private class LocalSocketHelperSession(
     private fun Long.asSocketTimeout(): Int = coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 
     private companion object {
-        const val SHORT_TIMEOUT_MS = 500
         const val BYTE_TIMEOUT_MS = 5_000
     }
 }
+
+private const val HELPER_SHORT_TIMEOUT_MS = 500L
 
 private const val COMPANION_CAPABILITY_VERSION = "COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL"
 private const val MAX_LOGCAT_LINE_BYTES = 8192

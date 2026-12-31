@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Le capteur ne détecte pas de façon fiable que vous êtes ici, la détection de présence reste donc désactivée. Gardez les mains baissées.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Le capteur n’a pas pu détecter de façon fiable votre présence à l’endroit où vous utilisez habituellement le panneau, la détection de présence restera donc désactivée. Restez où vous êtes et gardez les mains baissées. Je vais maintenant tester un geste de la main.</string>
     <string name="proximity_wizard_review_wave_only">Présence indisponible.\nGeste vérifié.</string>
-    <string name="proximity_wizard_review_neither">Ni la présence ni le geste ne sont vérifiés. Vos réglages précédents seront conservés.</string>
     <string name="proximity_wizard_saved_wave_only">Réglages du geste enregistrés.\nLa détection de présence est indisponible.</string>
     <string name="proximity_wizard_prepare">Préparez-vous</string>
     <string name="proximity_wizard_prepare_hint">La prochaine étape commence automatiquement.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Réglages de proximité enregistrés</string>
     <string name="proximity_wizard_saving">Enregistrement de l’étalonnage…</string>
     <string name="proximity_wizard_saving_hint">Veuillez patienter pendant l’enregistrement de vos réglages.</string>
-    <string name="proximity_wizard_saved_hint">Le réveil par geste utilise ces réglages lorsqu’il est activé. Le réveil par toucher reste disponible.</string>
-    <string name="proximity_wizard_cancelled">Configuration annulée</string>
+    <string name="proximity_wizard_saved_hint">Le réveil par geste utilise ces réglages lorsqu’il est activé.</string>
     <string name="proximity_wizard_unchanged">Vos réglages de proximité précédents ont été conservés.</string>
     <string name="proximity_wizard_timed_out">Délai de configuration dépassé</string>
-    <string name="proximity_wizard_failed">Le capteur n’a pas pu être vérifié</string>
     <string name="proximity_wizard_unavailable">La configuration n’est plus active</string>
-    <string name="proximity_wizard_unavailable_hint">Vos réglages précédents ont été conservés. Vous pouvez relancer la configuration depuis la page de configuration.</string>
     <string name="proximity_wizard_binary">Ce capteur indique uniquement « proche » ou « dégagé ». Sa distance de détection ne peut pas être réglée.</string>
     <string name="proximity_wizard_progress">Tests réussis : %1$d sur %2$d</string>
     <string name="proximity_wizard_time">%1$d secondes restantes</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Enregistrer</string>
     <string name="proximity_wizard_cancel">Annuler</string>
     <string name="proximity_wizard_done">Terminé</string>
-    <string name="proximity_wizard_action_failed">Cette étape n’a pas pu être terminée. Vos réglages précédents sont préservés.</string>
     <string name="proximity_wizard_speech_waiting">Approchez une main du panneau, puis éloignez-la. Je vérifie que le capteur réagit.</string>
     <string name="proximity_wizard_speech_intro">Je vais d’abord apprendre où vous vous tenez habituellement, puis tester une approche rapide de la main pour réveiller le panneau. Regardez la valeur brute affichée en grand pour repérer la portée utile du capteur. Appuyez sur Démarrer quand vous êtes prêt.</string>
     <string name="proximity_wizard_speech_intro_binary">Ce capteur indique seulement si quelque chose est proche ou si l’espace est dégagé. Sa distance de détection ne peut donc pas être réglée. Je vais vérifier qu’il distingue correctement ces deux états et qu’il fonctionne de manière fiable pour la détection de présence et les gestes de réveil. Appuyez sur Démarrer quand vous êtes prêt.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">La présence et le geste de réveil sont vérifiés. Sélectionnez Enregistrer pour utiliser ces mesures, ou Annuler pour conserver vos réglages précédents.</string>
     <string name="proximity_wizard_speech_review_presence">La présence est vérifiée, mais aucun geste de réveil distinct ne l’est. Sélectionnez Enregistrer pour utiliser la présence, ou Annuler pour conserver vos réglages précédents.</string>
     <string name="proximity_wizard_speech_review_wave">Le geste de réveil est vérifié, mais pas la présence normale. Sélectionnez Enregistrer pour utiliser le réveil par geste, ou Annuler pour conserver vos réglages précédents.</string>
-    <string name="proximity_wizard_speech_review_neither">Je n’ai pu vérifier de façon fiable ni la présence ni les gestes de réveil. Vos réglages précédents seront conservés.</string>
-    <string name="proximity_wizard_speech_saved_both">Vos réglages de proximité sont enregistrés. La présence et le réveil par geste peuvent maintenant utiliser ces mesures. Le réveil par toucher reste disponible.</string>
-    <string name="proximity_wizard_speech_saved_presence">Vos réglages de présence sont enregistrés. Aucun geste de réveil distinct n’était disponible. Le réveil par toucher reste disponible.</string>
-    <string name="proximity_wizard_speech_saved_wave">Vos réglages du geste de réveil sont enregistrés. La détection de présence normale n’était pas disponible. Le réveil par toucher reste disponible.</string>
-    <string name="proximity_wizard_speech_cancelled">La configuration a été annulée. Vos réglages de proximité précédents restent inchangés.</string>
-    <string name="proximity_wizard_speech_timed_out">Le délai a expiré avant la vérification du capteur. Vos réglages de proximité précédents restent inchangés.</string>
-    <string name="proximity_wizard_speech_failed">Je n’ai pas pu vérifier le capteur de façon fiable. Vos réglages de proximité précédents restent inchangés.</string>
+    <string name="proximity_wizard_speech_saved_both">Vos réglages de proximité sont enregistrés. La présence et le réveil par geste peuvent maintenant utiliser ces mesures.</string>
+    <string name="proximity_wizard_speech_saved_presence">Vos réglages de présence sont enregistrés. Aucun geste de réveil distinct n’était disponible.</string>
+    <string name="proximity_wizard_speech_saved_wave">Vos réglages du geste de réveil sont enregistrés. La détection de présence normale n’était pas disponible.</string>
     <string name="proximity_wizard_raw_label">Valeur brute en direct</string>
     <string name="proximity_wizard_raw_waiting">en attente d’une mesure</string>
+    <string name="proximity_wizard_review_nothing_to_save">Le capteur n’a pas pu déterminer quand vous étiez devant le panneau ou faisiez un signe de la main. Il n’y a donc rien à enregistrer. Vos réglages restent inchangés. Pour réessayer, appuyez sur Annuler et relancez la configuration depuis Configurer.</string>
+    <string name="proximity_wizard_stopped">Configuration interrompue</string>
+    <string name="proximity_wizard_not_finished">Impossible de terminer la configuration</string>
+    <string name="proximity_wizard_run_again_hint">Pour relancer la configuration, ouvrez Configurer, puis dans Présence et réveil, sélectionnez Configurer la proximité sur le panneau.</string>
+    <string name="proximity_wizard_last_tap_pending">Le panneau traite encore votre dernier appui. Patientez un instant, puis appuyez à nouveau si rien ne change.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Je n’ai pas pu déterminer quand vous étiez devant le panneau ou faisiez un signe de la main. Il n’y a donc rien à enregistrer. Vos réglages restent inchangés. Pour réessayer, sélectionnez Annuler et relancez la configuration.</string>
+    <string name="proximity_wizard_speech_stopped">Configuration interrompue. Vos réglages de proximité restent inchangés.</string>
+    <string name="proximity_wizard_speech_took_too_long">La configuration a dépassé cinq minutes et s’est interrompue. Vos réglages de proximité restent inchangés. Sélectionnez Réessayer pour recommencer.</string>
+    <string name="proximity_wizard_speech_not_finished">Impossible de terminer la configuration. Vos réglages de proximité restent inchangés. Sélectionnez Réessayer pour recommencer.</string>
 </resources>

@@ -1,7 +1,9 @@
 package io.panelassistant.android.camera
 
-/** One AAC-LC/16kHz/mono encode shared by clients that negotiate both camera tracks. */
+/** One sound track shared by every client that asked for it. */
 interface CameraAudioSource {
+    val format: RtpAudio get() = RtpAudio.AAC
+
     /** Capability and permission only; must not open the microphone. */
     fun available(): Boolean
     /**

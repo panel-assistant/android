@@ -176,7 +176,9 @@ internal fun presenceSourcesJson(catalog: HaPresenceSourceCatalog): String {
 internal interface AutoSleepHttpApi {
     fun statusJson(): String
     suspend fun historyJson(hours: Int = 6): String
-    suspend fun prerequisite(): HaPanelAreaPrerequisite
+
+    /** Whether Auto-sleep has what it needs, judged by [chosenArea] when the same save moves the panel there. */
+    suspend fun prerequisite(chosenArea: String? = null): HaPanelAreaPrerequisite
     fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean): HaPresenceSourceUpdate
 
     /** The panel's area changed; the runtime must re-read its configuration. Kept abstract so a service
@@ -209,7 +211,7 @@ internal interface AutoSleepHttpApi {
             override suspend fun historyJson(hours: Int): String =
                 """{"available":false,"hours":$hours,"bucket_ms":60000,"window_start_epoch_ms":null,"window_end_epoch_ms":null,"warmup_ms":3600000,"learned_lease_ms":null,"source_scope":"selected_area_sources","area_sources_only":true,"source_count":0,"exclusions":["past_touch","panel_proximity","manual_override_or_suppression","screen_wake","historical_learning_changes"],"segments":[],"detail":"runtime_unavailable"}"""
 
-            override suspend fun prerequisite() = HaPanelAreaPrerequisite(
+            override suspend fun prerequisite(chosenArea: String?) = HaPanelAreaPrerequisite(
                 HaPanelAreaPrerequisitePhase.UNAVAILABLE,
                 detail = "Auto-sleep Area discovery is unavailable",
             )

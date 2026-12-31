@@ -17,7 +17,7 @@ on:
       - 'gradle/verification-metadata.xml'
       - 'app/src/androidTest/**'
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]+.[0-9]+']
     paths:
       - '.github/workflows/android-instrumentation.yml'
       - 'app/build.gradle.kts'
@@ -36,12 +36,11 @@ on:
 permissions:
   contents: read
 
-# Branch and PR updates supersede their predecessors. Main checks belong to a
-# commit, so later pushes cannot evict a release cut even while it is pending.
-# Tags, manual trials and schedules each retain their own independent run.
+# Keep every release source commit's push checks, even while pending.
+# Only pull requests supersede earlier runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))) && 'latest' || github.run_id }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || github.event_name == 'pull_request' && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Both emulator legs test the same debug and instrumentation APKs, so they are built once here. Each
@@ -95,7 +94,7 @@ jobs:
           key: android-sdk-v2-${{ runner.os }}-${{ steps.android-sdk-plan.outputs.key }}
 
       - name: Build app and instrumentation APKs
-        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --stacktrace
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --configuration-cache --stacktrace
 
       # One directory, so GitHub and the private CI's artifact replay keep the same layout under it.
       - name: Upload the APKs
@@ -289,7 +288,9 @@ jobs:
             run_one io.panelassistant.android.ClonedDiscoveryInstrumentedTest cloned-discovery 180;
             clear_app_data io.panelassistant.android;
             clear_app_data io.panelassistant.android.test;
-            run_one io.panelassistant.android.ScheduledInstallInstrumentedTest scheduled-install 150;
+            run_one io.panelassistant.android.util.OwnUpdateStatePreparationTest own-update-state 90;
+            clear_app_data io.panelassistant.android;
+            clear_app_data io.panelassistant.android.test;
             for method in urlWithoutTokenShowsPhysicalSignIn entityLearningWithoutTokenStillShowsPhysicalSignIn configuredTokenWaitsForTheUnansweredSetupQuestion; do
             adb shell am force-stop io.panelassistant.android;
             adb shell am force-stop io.panelassistant.android.test;
@@ -385,7 +386,7 @@ jobs:
           if [ "$status" -ne 0 ] || grep -Eq 'FAILURES!!!|Process crashed|INSTRUMENTATION_FAILED|shortMsg=|No tests found' "$log"; then adb logcat -d -b main,crash,system | tail -n 3000; fi
           test "$status" -eq 0
           if grep -Eq 'FAILURES!!!|Process crashed|INSTRUMENTATION_FAILED|shortMsg=|No tests found' "$log"; then exit 1; fi
-          grep -Eq '^OK \(12 tests\)[[:space:]]*$' "$log"
+          grep -Eq '^OK \(15 tests\)[[:space:]]*$' "$log"
 
       - name: Show devices and host state on failure
         if: failure()

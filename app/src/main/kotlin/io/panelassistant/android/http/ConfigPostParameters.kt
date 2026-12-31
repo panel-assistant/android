@@ -2,7 +2,6 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.config.Capabilities
-import io.panelassistant.android.config.Migrations
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
@@ -32,31 +31,10 @@ internal fun normalizeConfigPostParameters(
     localEntityEditsBlocked: Boolean = false,
 ): ConfigPostParameters {
     val normalized = Parameters.build {
-        for (rawName in raw.names()) {
-            val all = raw.getAll(rawName).orEmpty()
-            if (all.size != 1) return ConfigPostParameters.Bad("$rawName: expected one value")
-            val rawValue = all.single()
-            // The retired sensitivity key is accepted on its old scale and carried onto the new one, the
-            // same way the migration carries a stored value. Without this a script or automation written
-            // against the previous release does not merely lose that key: this admission step is atomic,
-            // so the whole request is refused and every other setting in it is dropped too.
-            val renamed = rawName == SettingsRegistry.LEGACY_SENSITIVITY_KEY
-            // The address family moved key at schema 15 and keeps its values; the new key wins if both are sent.
-            val familyRenamed = rawName == SettingsRegistry.LEGACY_ADDRESS_FAMILY_KEY
-            if (familyRenamed && raw.contains(SettingsRegistry.ADDRESS_FAMILY_KEY)) continue
-            // The removed broker address and credentials are dropped rather than refused, so a request written
-            // for an earlier release still applies everything else.
-            if (!familyRenamed && rawName.startsWith(SettingsRegistry.BROKER_PREFIX)) continue
-            val name = when {
-                renamed -> SettingsRegistry.RESPONSE_PERCENT_KEY
-                familyRenamed -> SettingsRegistry.ADDRESS_FAMILY_KEY
-                else -> rawName
-            }
-            val value = if (renamed) {
-                rawValue.trim().toIntOrNull()?.let { Migrations.rescaleSensitivity(it).toString() } ?: rawValue
-            } else {
-                rawValue
-            }
+        for (name in raw.names()) {
+            val all = raw.getAll(name).orEmpty()
+            if (all.size != 1) return ConfigPostParameters.Bad("$name: expected one value")
+            val value = all.single()
             val spec = SettingsRegistry.spec(name)
             val accepted = when {
                 spec != null -> {
@@ -79,7 +57,7 @@ internal fun normalizeConfigPostParameters(
                             // and be silently coerced back on the next read.
                             if (spec.optionRequires.isNotEmpty() && result.normalized !in spec.optionsFor(caps)) {
                                 return ConfigPostParameters.Bad(
-                                    "$name: ${result.normalized} is not available on this panel",
+                                    "$name: ${result.normalized} is not available on this panel. Reload this page to see the choices it has",
                                 )
                             }
                             result.normalized

@@ -9,6 +9,10 @@ import io.ktor.http.Parameters
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import io.panelassistant.android.LiveSettingApplyResult
+import io.panelassistant.android.control.BrightnessSetting
+import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.Config
 import io.panelassistant.android.LiveSettingAuthority
 import io.panelassistant.android.autoSleep
@@ -21,10 +25,12 @@ import io.panelassistant.android.panelassistant.PanelAssistantReportResult
 import io.panelassistant.android.panelassistant.PanelAssistantStateReporter
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.testsupport.PanelRuntimeRig
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -120,6 +126,101 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         session.value("dashboard_idle_return", 15)
     }
 
+    @Test fun zoomReloadsOnlyTheBuiltInDashboardAndOnlyWhenChanged() {
+        val rig = started()
+        val session = Session(rig)
+        val key = "dashboard_zoom"
+        val before = BuiltinDashboard.reloadRequests()
+        try {
+            for (percent in listOf(50, 100, 300, 300)) {
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, percent.toString()))
+                assertEquals(percent, rig.config.dashboardZoom)
+                session.value(key, percent)
+            }
+            assertEquals(before + 3, BuiltinDashboard.reloadRequests())
+            for (invalid in listOf(49.0, 100.5, 301.0)) {
+                assertEquals(PanelAssistantCommandResult.Refused("invalid_value"), submitNative(rig, key, CommandValue.Quantity(invalid)))
+            }
+            assertEquals(300, rig.config.dashboardZoom)
+            rig.config.setDashboardPackage("com.example.dashboard")
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, "90"))
+            assertEquals(before + 3, BuiltinDashboard.reloadRequests())
+            Session(rig).value(key, 90)
+        } finally {
+            BuiltinDashboard.consumeSupersededReload()
+        }
+    }
+
+    @Test fun ceilingPreservesAutomaticModeAndRefusesAnEmptyRange() {
+        val key = "auto_brightness_maximum_percent"
+        val rig = rig(lightChannel = { false }, configure = {
+            it.setAutoBrightness(true)
+            it.setAutoBrightnessMinimumPercent(30)
+            it.setAutoBrightnessHaEntity("sensor.lux")
+        }).also { rigs += it; it.start() }
+        val session = Session(rig)
+        for (invalid in listOf(29.0, 30.0, 70.5, 101.0)) {
+            assertEquals(PanelAssistantCommandResult.Refused("invalid_value"), submitNative(rig, key, CommandValue.Quantity(invalid)))
+            assertEquals(30, rig.config.autoBrightnessMinimumPercent)
+            assertEquals(100, rig.config.autoBrightnessMaximumPercent)
+        }
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, "31"))
+        assertTrue(rig.config.autoBrightness)
+        assertEquals(30, rig.config.autoBrightnessMinimumPercent)
+        session.value(key, 31)
+        Session(rig).value(key, 31)
+
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "auto_brightness", "OFF"))
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, key, "70"))
+        assertEquals(false, rig.config.autoBrightness)
+        session.value(key, 70)
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness_ha_entity", ""))
+        assertTrue(key in rig.core.nativeChannelShape().unsupported)
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness_ha_entity", "sensor.lux"))
+        Session(rig).value(key, 70)
+    }
+
+    /** The light never changes and the clock stands still here, so nothing but the command can move the backlight again. */
+    @Test fun sensitivityReappliesTheBrightnessAtOnceWithoutRestartingTheLightSource() {
+        val written = java.util.concurrent.LinkedBlockingQueue<Int>()
+        val rig = rig(configure = { it.setAutoBrightness(true) }, brightnessSetting = object : BrightnessSetting {
+            override fun read() = 128
+            override fun write(value: Int): Boolean = written.add(value)
+        }).also { rigs += it; it.start() }
+        requireNotNull(rig.automatic).submitPanelLux(200.0)
+        assertNotNull("the first light sample sets the backlight", written.poll(5, TimeUnit.SECONDS))
+
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness_response_percent", "90"))
+        assertEquals(90, rig.config.autoBrightnessResponsePercent)
+        assertNotNull("the new sensitivity is applied without waiting for the light to change", written.poll(5, TimeUnit.SECONDS))
+        assertEquals("the light source keeps running", 0, rig.lightSourceRestarts.get())
+
+        assertEquals(LiveSettingApplyResult.APPLIED, rig.commands.applySetting("auto_brightness", "false"))
+        assertEquals("turning auto-brightness off does rebind it", 1, rig.lightSourceRestarts.get())
+    }
+
+    @Test fun thePanelAppsOwnUpdateIsOfferedAndTheCompanionsIsStatedRetired() {
+        val shape = rig().also { rigs += it; it.start() }.core.nativeChannelShape()
+        assertEquals(listOf("update_paneld"), shape.served.filter { it.startsWith("update_") })
+        assertTrue("update_companion" in shape.unsupported)
+    }
+
+    @Test fun ceilingWithoutAnyLightSourceIsUnavailable() {
+        val key = "auto_brightness_maximum_percent"
+        var light: Boolean? = null
+        val rig = rig(lightChannel = { light }).also { rigs += it; it.start() }
+        assertTrue(key !in rig.core.nativeChannelShape().served)
+        assertTrue(key !in rig.core.nativeChannelShape().unsupported)
+        light = true
+        rig.core.notifyLightAvailabilityChanged()
+        Session(rig).value(key, 100)
+        light = false
+        rig.core.notifyLightAvailabilityChanged()
+        assertTrue(key in rig.core.nativeChannelShape().unsupported)
+        assertEquals(PanelAssistantCommandResult.Failed("hardware_unavailable"), submitNative(rig, key, "50"))
+        assertEquals(100, rig.config.autoBrightnessMaximumPercent)
+    }
+
     @Test fun fractionalIdleReturnCommandsAgreeWithConfigureCanonicalSaves() {
         val rig = started()
         val session = Session(rig)
@@ -177,6 +278,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
             }
         }
 
+        fixtureSetField(server, "onReconfigure", rig.core::publishConfigurationChanges)
         testApplication {
             application {
                 routing { route("/api/v1") { with(server) { installDirectConfigPostRoute { Capabilities() } } } }
@@ -185,6 +287,7 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
                 url = "/api/v1/config",
                 formParameters = Parameters.build {
                     append("dashboard_theme", "Light")
+                    append("dashboard_zoom", "120")
                     append("dashboard_idle_return_min", "20")
                 },
             ) { accept(ContentType.Application.Json) }
@@ -194,6 +297,45 @@ internal class RuntimeSettingEntitiesTest : PanelRuntimeRig() {
         assertEquals("Light", rig.config.dashboardTheme)
         session.value("dashboard_theme", "light")
         session.value("dashboard_idle_return", 20)
+        session.value("dashboard_zoom", 120)
+    }
+
+    /** A restore stores the panel's own gestures without writing the wave switch, which shows them. */
+    @Test fun ownGestureChoicesReachTheWaveSwitchWithoutWaitingForAPass() {
+        val rig = started()
+        val session = Session(rig)
+        rig.config.setRaw(requireNotNull(SettingsRegistry.spec("gesture_overrides")), """{"wave":"event"}""")
+        rig.core.publishConfigurationChanges(setOf("gesture_overrides"))
+        session.value("wake_on_wave", true)
+    }
+
+    /** A scene that turns on a switch already on must leave the wave doing what the owner chose. */
+    @Test fun turningOnAWaveSwitchThatIsAlreadyOnKeepsThePanelsWaveAction() {
+        for (allPanels in listOf(null, "event")) {
+            val rig = started()
+            allPanels?.let {
+                rig.config.prefs.edit().putString(
+                    io.panelassistant.android.panelassistant.PanelAssistantSharedSettingsStore.GESTURES_PREF, """{"wave":"$it"}""",
+                ).commit()
+            }
+            rig.config.setRaw(requireNotNull(SettingsRegistry.spec("gesture_overrides")), """{"wave":"screensaver"}""")
+            rig.core.publishConfigurationChanges(setOf("gesture_overrides"))
+            val session = Session(rig)
+            session.value("wake_on_wave", true)
+            fun wave() = io.panelassistant.android.gesture.PanelGestureRuntime.waveAction(rig.config, proximityReady = true)
+
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "wake_on_wave", "on"))
+            assertEquals("All panels $allPanels", "screensaver", wave())
+            session.value("wake_on_wave", true)
+
+            // A real change still changes the wave.
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "wake_on_wave", "off"))
+            session.value("wake_on_wave", false)
+            assertEquals("none", wave())
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "wake_on_wave", "on"))
+            session.value("wake_on_wave", true)
+            assertEquals(allPanels ?: "wake", wave())
+        }
     }
 
     /** The select shows the owner's choice; an Ambient flip changes only the scheme it resolves to. */

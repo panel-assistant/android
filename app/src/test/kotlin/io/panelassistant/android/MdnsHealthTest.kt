@@ -26,7 +26,14 @@ class MdnsHealthTest {
     @Test fun stoppedAdvertiserWarnsTheOperator() {
         val warning = mdnsHealthWarning(health(advertising = false, boundIp = null))
         assertNotNull(warning)
-        assertTrue(warning!!.contains("not running"))
+        assertTrue(warning!!.contains("Panel discovery is off"))
+    }
+
+    @Test fun aRestartInProgressIsNotReportedAsSwitchedOff() {
+        val restarting = health(advertising = false, boundIp = null)
+            .copy(liveness = MdnsLivenessSnapshot(state = MdnsLivenessState.RECOVERING))
+        assertTrue(mdnsHealthWarning(restarting)!!.contains("Panel discovery is restarting"))
+        assertEquals("status-mdns-recovering", mdnsHealthPresentation(restarting)?.code)
     }
 
     @Test fun staleBindReportsBothAddresses() {
@@ -189,6 +196,6 @@ class MdnsHealthTest {
         )
 
         assertNotNull(warning)
-        assertTrue(warning!!.contains("automatic recovery stopped after 3 attempts"))
+        assertTrue(warning!!.contains("3 automatic restarts did not help"))
     }
 }

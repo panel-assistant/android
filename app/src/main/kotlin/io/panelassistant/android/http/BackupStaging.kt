@@ -88,12 +88,13 @@ internal fun encryptedBackupArtifact(
     return PanelBackup.Artifact(sealed, stateUnavailable = stateUnavailable)
 }
 
-/** Keep room for the received envelope, authenticated plaintext, and extracted Companion payloads. */
-internal fun restoreBodyStagingLimit(
-    usableBytes: Long,
-    maxPayloadBytes: Long = MAX_RESTORE_BYTES,
-    safetyMarginBytes: Long = 64L * 1024L * 1024L,
-): Long {
-    if (usableBytes <= safetyMarginBytes || maxPayloadBytes <= 0L) return 0L
-    return minOf(maxPayloadBytes, (usableBytes - safetyMarginBytes) / 3L)
+/**
+ * The largest restore body [usableBytes] has room for. The received bundle and its decrypted copy are each the
+ * body's size. Extracted entries are compressed in it, so the margin is what the largest set of them, the
+ * Companion files, can grow to. The third share is left for what the restore writes when it applies.
+ * A body of unknown size keeps the wider fixed reserve.
+ */
+internal fun restoreBodyStagingLimit(usableBytes: Long, sizeDeclared: Boolean): Long {
+    val margin = if (sizeDeclared) MAX_COMPANION_BACKUP_BYTES else BACKUP_STORAGE_MARGIN_BYTES
+    return ((usableBytes - margin) / 3L).coerceIn(0L, MAX_RESTORE_BYTES)
 }

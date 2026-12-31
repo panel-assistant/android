@@ -16,6 +16,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -125,6 +126,9 @@
 #define GUARD_FORWARD_MIN_MS (2ULL * 60ULL * 1000ULL)
 #define GUARD_SQLITE_PROOF_MAX_BYTES (8ULL * 1024ULL * 1024ULL)
 #define GUARD_SQLITE_PROOF_TIMEOUT_MS 5000U
+#ifndef GUARD_STREAM_TIMEOUT_MS
+#define GUARD_STREAM_TIMEOUT_MS 120000U
+#endif
 #ifndef GUARD_PM_PATH_TIMEOUT_MS
 #define GUARD_PM_PATH_TIMEOUT_MS 5000U
 #endif
@@ -268,7 +272,9 @@ enum guard_publish_result {
 
 extern int guard_initialized;
 extern pthread_mutex_t guard_lock;
+extern pthread_mutex_t package_gate;
 extern int guard_owner_fd;
+extern _Atomic int *guard_worker_retirement;
 #ifdef HAPANELD_TEST
 extern enum guard_test_fault test_fault;
 #define TEST_FAULT(value) (test_fault == (value))
@@ -284,8 +290,14 @@ int deserialize_replacement(char *record, size_t length, guard_replacement *repl
 int empty_inventory_safe(int dir);
 int known_file_present(int dir, const char *name);
 int load_replacement_reconciled(int dir, guard_replacement *replacement);
+int guard_empty_sync_ensure_shared(void);
+int guard_empty_sync_is_pending(void);
+void guard_empty_sync_mark_pending(void);
+void guard_empty_sync_clear_durable(void);
 int open_app_helper_parent(void);
 int open_guard_dir(void);
+int open_guard_dir_try(void);
+void sweep_app_helper_stage_uploads(int parent);
 int previous_helper_bytes_exact(int parent, const guard_replacement *replacement);
 int remove_fixed_nondir(int dir, const char *name);
 int replacement_boot_current(const guard_replacement *replacement);
@@ -319,5 +331,86 @@ int guard_reconcile_prior_boot_replacement_at(int parent, int dir, guard_replace
 int guard_reconcile_prior_boot_stale_at(int parent, int dir, guard_replacement *replacement,
     const struct stat *journal, const char *boot);
 int guard_reconcile_prior_boot_stale_tmp_at(int parent, int dir);
+
+/* Database backup, semantic verification, premigrate custody, and rollback recovery (guard_db.c). */
+int validate_settings_authority_at(int dir, const guard_plan *plan);
+int live_db_semantic_exact(int custody, const guard_plan *plan,
+                           uint32_t expected_schema, int expected_probe);
+int capture_baseline(int custody, guard_plan *plan);
+int seal_recovery_custody(int custody, const guard_plan *plan,
+                          guard_journal *journal);
+int prepare_recovery_custody_intent(int custody, const guard_plan *plan,
+                                    guard_journal *journal);
+int live_premigrate_state(const guard_plan *plan);
+int remove_live_premigrate(const guard_plan *plan);
+int resume_restore_intent_locked(int dir, const guard_plan *plan,
+                                 guard_journal *journal);
+int restore_baseline_primary(int custody, const guard_plan *plan,
+                             const guard_journal *journal);
+int final_restore_receipt_exact(const guard_plan *plan,
+                                const guard_journal *journal);
+int final_recovery_artifacts_exact(const guard_plan *plan,
+                                   const guard_journal *journal);
+int rollback_inventory_exact(const guard_plan *plan);
+
+/* Shared Guard locks, journal, record persistence, and reconciliation (guard_journal.c). */
+int check_space(uint64_t wanted);
+int hash_regular_at(int dir, const char *name, uint64_t bytes, const char *sha);
+int plan_boot_is_current(const guard_plan *plan);
+uint64_t guard_monotonic_ms(void);
+int load_plan_at(int dir, const char *name, guard_plan *plan);
+int load_journal_at(int dir, guard_journal *journal);
+int load_capture_at(int dir, guard_capture *capture);
+int load_replacement_at(int dir, guard_replacement *replacement);
+int store_plan_at(int dir, const char *name, const char *temporary, const guard_plan *plan);
+int store_journal_at(int dir, const guard_journal *journal);
+int store_capture_at(int dir, const guard_capture *capture);
+int initialize_capture(const guard_plan *draft, guard_capture *capture);
+int capture_matches_draft(const guard_capture *capture, const guard_plan *draft);
+int initialize_journal(const guard_plan *plan, guard_journal *journal);
+int journal_matches_plan(const guard_plan *plan, const guard_journal *journal);
+void journal_set_role(guard_journal *journal, const char *role,
+                      const guard_artifact *artifact);
+void journal_clear_role(guard_journal *journal);
+void journal_clear_pm_process(guard_journal *journal);
+int namespace_has_only_known_names(int dir);
+int cleanup_committed_capture_at(int dir, int draft_present, int capture_present);
+int load_manifest_reconciled(int dir, guard_plan *plan, guard_journal *journal,
+                             int repair_missing_journal);
+int plan_role(guard_plan *plan, const char *role, guard_artifact **artifact,
+              const char **name, const char **upload);
+int plans_compatible(const guard_plan *plan);
+int load_draft_reconciled(int dir, guard_plan *plan);
+int format_guard_evidence(const guard_plan *plan, const guard_journal *journal,
+                          int manifested,
+                          char evidence[GUARD_EVIDENCE_MAX_BYTES]);
+int guard_evidence_sha(const guard_plan *plan, const guard_journal *journal,
+                       char sha[65]);
+int reconcile_orphaned_cancel_at(int dir);
+int finish_cancel_locked(int dir, const guard_plan *plan,
+                         const guard_capture *capture);
+int replacement_namespace_empty(int dir);
+int terminal_outcome(const char *outcome);
+int retirement_namespace_exact(int dir, int manifest_allowed);
+int retirement_regular_exact_at(int dir, const char *name, uint64_t bytes,
+                                const char *sha);
+int reconcile_terminal_retirement_mode(int dir, int sync_empty);
+int reconcile_terminal_retirement_at(int dir);
+
+/* Shared Guard package custody, supervisor work, and helper identity helpers (guard_package.c). */
+const char *guard_caller_package(const conn_ctx *ctx);
+int guard_caller_owns_plan(const conn_ctx *ctx, const guard_plan *plan);
+int installed_apk_exact(const char *package, const guard_artifact *artifact);
+int installed_apk_stable_exact(const char *package, const guard_artifact *artifact);
+int force_stop_guard_app(const char *package);
+int complete_capture_locked(int dir, guard_plan *plan, guard_capture *capture);
+int start_capture_locked(int dir, const guard_plan *plan, guard_capture *capture);
+const char *rollback_outcome_for_error(const char *error);
+int guard_app_autonomous_profile(void);
+int finalized_retirement_preflight(int dir, const guard_plan *plan,
+                                   const guard_journal *journal, int uninstalled);
+int app_helper_self_identity(uint64_t *bytes, char sha[65]);
+int seal_app_helper_stage_at(int parent, uint64_t bytes, const char *sha,
+                             uint64_t dev, uint64_t ino);
 
 #endif

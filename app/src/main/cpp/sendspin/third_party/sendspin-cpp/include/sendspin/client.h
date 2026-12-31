@@ -27,7 +27,9 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sendspin {
@@ -56,19 +58,26 @@ class SourceRole;
 class VisualizerRole;
 #endif
 
-// Forward declarations for listener types
-struct GroupUpdateObject;
-
 /// @brief Listener for SendspinClient events
 /// All methods fire on the main loop thread
 class SendspinClientListener {
 public:
     virtual ~SendspinClientListener() = default;
 
-    /// @brief Called when the group state is updated by the server
-    virtual void on_group_update(const GroupUpdateObject& /*group*/) {}
+    /// @brief Called when the server's group/update messages are applied, with the fields changed
+    /// by those since the last call; SendspinClient::group_state() returns the merged state
+    ///
+    /// The library calls this and then the deprecated on_group_update() with the same changes:
+    /// override one of them. A listener overriding both gets both, this one first.
+    virtual void on_group_state(const GroupState& /*changes*/) {}
 
-    /// @brief Called after a time sync burst completes with the Kalman filter error
+    /// @brief Called after on_group_state() with the same changes
+    /// @deprecated Override on_group_state(); removed in v0.11.0.
+    [[deprecated("override on_group_state(); removed in v0.11.0")]] virtual void on_group_update(
+        const GroupUpdateObject& /*group*/) {}
+
+    /// @brief Called after a time sync burst completes, once the Kalman filter has a measurement,
+    /// with the filter's error
     virtual void on_time_sync_updated(float /*error*/) {}
 
     /// @brief Called when the library needs high-performance networking (e.g., disable WiFi
@@ -90,39 +99,49 @@ public:
     // Encryption / pairing callbacks
     // ========================================
 
+    // Each callback below that carries text is followed by its deprecated std::string form with
+    // the same content: override one of the two. A listener overriding both gets both, the view
+    // form first. The text views the pairing notification being delivered and is valid for the
+    // duration of the callback.
+
     /// @brief Called when a server begins a pairing exchange
     ///
     /// server_id is the base64url public key of the server entering pairing. Fires once per
-    /// attempt whatever the method; the exchange ends at on_pairing_succeeded or
-    /// on_pairing_failed, or at neither when the server cancels it with a server/activate
-    /// (pairing.md "Entering and leaving pairing").
-    virtual void on_pairing_started(const std::string& /*server_id*/) {}
+    /// attempt whatever the method; the exchange ends at on_paired or on_pairing_aborted, or at
+    /// neither when the server cancels it with a server/activate (pairing.md "Entering and leaving
+    /// pairing").
+    virtual void on_pairing_attempt(std::string_view /*server_id*/) {}
+
+    /// @brief Called after on_pairing_attempt() with the same server_id
+    /// @deprecated Override on_pairing_attempt(); removed in v0.11.0.
+    [[deprecated("override on_pairing_attempt(); removed in v0.11.0")]] virtual void
+    on_pairing_started(const std::string& /*server_id*/) {}
 
     /// @brief Called when a pairing exchange completes and a long-term record is stored
     ///
-    /// server_id is the base64url public key of the newly paired server. After this
-    /// callback the server re-handshakes on the new long-term PSK. Subsequent connections from
-    /// this server will report ConnectionTrust::USER.
-    virtual void on_pairing_succeeded(const std::string& /*server_id*/) {}
+    /// server_id is the base64url public key of the newly paired server. The server then
+    /// re-handshakes on the new long-term PSK, after which is_paired() reads true.
+    virtual void on_paired(std::string_view /*server_id*/) {}
+
+    /// @brief Called after on_paired() with the same server_id
+    /// @deprecated Override on_paired(); removed in v0.11.0.
+    [[deprecated("override on_paired(); removed in v0.11.0")]] virtual void on_pairing_succeeded(
+        const std::string& /*server_id*/) {}
 
     /// @brief Called when a pairing exchange is aborted (by the server or by the protocol)
     ///
     /// The connection usually stays open after this callback, so the server can re-activate
     /// pairing or resume normal operation on it (pairing.md "pair/abort"). It is closed for
     /// CONCURRENT_ATTEMPT, and closed without any further message for the UNKNOWN reported on a
-    /// pairing protocol error (a malformed or out-of-sequence pairing message).
-    virtual void on_pairing_failed(const std::string& /*server_id*/,
-                                   SendspinPairAbortReason /*reason*/) {}
+    /// protocol error during the attempt (a malformed message, or a pairing message out of
+    /// sequence).
+    virtual void on_pairing_aborted(std::string_view /*server_id*/,
+                                    SendspinPairAbortReason /*reason*/) {}
 
-    /// @brief Called when the active connection's trust level is known after handshake
-    ///
-    /// Fires on the initial handshake and after each successful re-handshake (for example, after
-    /// pairing). trust reflects the PSK category matched during the Noise handshake:
-    ///   ConnectionTrust::USER:  long-term record (paired server)
-    ///   ConnectionTrust::NONE:  Sentinel or Pairing PSK (unpaired access)
-    /// The last reported trust describes the connection only while is_connected() is true: a
-    /// disconnect fires no on_trust_changed.
-    virtual void on_trust_changed(ConnectionTrust /*trust*/) {}
+    /// @brief Called after on_pairing_aborted() with the same server_id and reason
+    /// @deprecated Override on_pairing_aborted(); removed in v0.11.0.
+    [[deprecated("override on_pairing_aborted(); removed in v0.11.0")]] virtual void
+    on_pairing_failed(const std::string& /*server_id*/, SendspinPairAbortReason /*reason*/) {}
 
     /// @brief Called when a dynamic pairing code should be emitted to the operator.
     ///
@@ -136,22 +155,22 @@ public:
     /// and is always followed by on_clear_pairing_code.
     /// Only called when SendspinClientConfig::pairing_code_out_channels and
     /// ::pairing_code_formats are both non-empty.
-    virtual void on_display_pairing_code(const std::string& /*code*/,
-                                         SendspinPairingCodeFormat /*format*/) {}
+    virtual void on_pairing_code(std::string_view /*code*/, SendspinPairingCodeFormat /*format*/) {}
+
+    /// @brief Called after on_pairing_code() with the same code and format
+    /// @deprecated Override on_pairing_code(); removed in v0.11.0.
+    [[deprecated("override on_pairing_code(); removed in v0.11.0")]] virtual void
+    on_display_pairing_code(const std::string& /*code*/, SendspinPairingCodeFormat /*format*/) {}
 
     /// @brief Called to withdraw the emitted dynamic pairing code.
     ///
-    /// Fires after every pairing attempt that triggered on_display_pairing_code, whatever its
-    /// outcome.
+    /// Fires after every pairing attempt that triggered on_pairing_code, whatever its outcome.
     virtual void on_clear_pairing_code() {}
 
     /// @brief Called when the operator must perform the device pairing-window gesture to allow a
     /// gesture-gated pairing attempt (pairing.md "Pairing Window"): every static_pairing_code
     /// attempt, and a dynamic_pairing_code attempt held back by the round limit.
     ///
-    /// Only called when SendspinClientConfig::pairing_window_supported is true; a device
-    /// offering dynamic_pairing_code should therefore also implement this
-    /// gesture UI, or such an attempt stalls until the server cancels it.
     /// Always followed by on_close_pairing_window when the attempt concludes. The application
     /// confirms the gesture by calling SendspinClient::confirm_pairing_window().
     virtual void on_open_pairing_window() {}
@@ -169,9 +188,9 @@ public:
 
     /// @brief Returns true if the network (WiFi/Ethernet) is ready for connections
     ///
-    /// Called from any thread: from start() on the main loop, then from the library's protocol
-    /// task, which polls it while the WebSocket server is down. Must be cheap and non-blocking, a
-    /// read of state the platform keeps current, and must not call back into the library.
+    /// Called from the main loop only: by start() and by every loop() while the client runs. Must
+    /// be cheap and non-blocking, a read of state the platform keeps current, and must not call
+    /// back into the library.
     virtual bool is_network_ready() = 0;
 };
 
@@ -192,7 +211,7 @@ public:
 /// `SendspinClientConfig::pairing_psk` is unset.
 ///
 /// Re-entrancy: implementations must not call back into the library from inside
-/// load_blob/save_blob/commit. Every call is made from the middle of a library step that is
+/// read_blob/write_blob/commit. Every call is made from the middle of a library step that is
 /// part-way through updating the state the call is about. No internal lock is held across the
 /// call.
 ///
@@ -204,13 +223,11 @@ class SendspinPersistenceProvider {
 public:
     virtual ~SendspinPersistenceProvider() = default;
 
-    /// @brief Load the blob stored under key.
-    /// @return The bytes, or nullopt if absent.
-    virtual std::optional<std::vector<uint8_t>> load_blob(const std::string& /*key*/) {
-        return std::nullopt;
-    }
+    /// @brief Read the blob stored under key into out.
+    /// @return The stored length, or nullopt when absent or longer than out.
+    virtual std::optional<size_t> read_blob(std::string_view key, std::span<uint8_t> out);
 
-    /// @brief Persist bytes under key. Returning true means the write was accepted: stored, or
+    /// @brief Persist data under key. Returning true means the write was accepted: stored, or
     /// queued until the next commit(). Every blob the library writes has the fixed size its key's
     /// `persistence_keys` comment gives, so a provider may store each key as a fixed-size value.
     ///
@@ -223,20 +240,39 @@ public:
     /// it back at the next boot, silently making the revoked PSK valid again (the record is dropped
     /// from RAM either way).
     /// @return true on success, false on failure.
-    virtual bool save_blob(const std::string& /*key*/, const uint8_t* /*data*/, size_t /*len*/) {
+    virtual bool write_blob(std::string_view key, std::span<const uint8_t> data);
+
+    /// @brief Loads the blob stored under key; called only by the default read_blob()
+    /// @deprecated Override read_blob(); removed in v0.11.0.
+    [[deprecated(
+        "override read_blob(); removed in v0.11.0")]] virtual std::optional<std::vector<uint8_t>>
+    load_blob(const std::string& /*key*/) {
+        return std::nullopt;
+    }
+
+    /// @brief Persists bytes under key; called only by the default write_blob()
+    /// @deprecated Override write_blob(); removed in v0.11.0.
+    [[deprecated("override write_blob(); removed in v0.11.0")]] virtual bool save_blob(
+        const std::string& /*key*/, const uint8_t* /*data*/, size_t /*len*/) {
         return false;
     }
 
     /// @brief Make every write accepted so far durable. A provider that writes through in
-    /// save_blob() keeps the default. Called once after a batch of accepted writes that holds
+    /// write_blob() keeps the default. Called once after a batch of accepted writes that holds
     /// pairing material (`KEYPAIR`, `PAIRING_PSK`, or a record slot) and never for the other
     /// keys alone, so a queueing provider may batch those on its own schedule. A false return
-    /// is logged like a rejected save_blob(), not retried.
+    /// is logged like a rejected write_blob(), not retried.
     /// @return true when the accepted writes are durable.
     virtual bool commit() {
         return true;
     }
 };
+
+// <windows.h> (wingdi.h) defines ERROR as a macro unless NOGDI is set; set it aside so the
+// enumerator below compiles when a consumer includes <windows.h> first. Code that names
+// LogLevel::ERROR after <windows.h> still needs NOGDI or its own #undef ERROR.
+#pragma push_macro("ERROR")
+#undef ERROR
 
 /// @brief Log severity levels for host builds
 /// Has no effect on ESP-IDF builds
@@ -249,6 +285,8 @@ enum class LogLevel : uint8_t {
     VERBOSE = 5,
 };
 
+#pragma pop_macro("ERROR")
+
 // Forward declarations
 class ConnectionManager;
 class InboundRing;
@@ -260,8 +298,11 @@ class ProtocolTask;
 class RecordStore;
 class SendspinArenaAllocator;
 class SendspinConnection;
+struct ClientHelloMessage;
 struct ClientStateMessage;
+struct GroupUpdatePayload;
 struct Identity;
+struct PublishedServer;
 
 /**
  * @brief Main orchestration class for the sendspin-cpp library
@@ -273,8 +314,9 @@ struct Identity;
  *
  * @code
  * struct MyPlayerListener : PlayerRoleListener {
- *     size_t on_audio_write(uint8_t* data, size_t len, uint32_t timeout_ms) override {
- *         return audio_output.write(data, len, timeout_ms);
+ *     size_t on_audio_output(std::span<const uint8_t> pcm, const AudioFormat& format,
+ *                            uint32_t timeout_ms) override {
+ *         return audio_output.write(pcm, format, timeout_ms);
  *     }
  * };
  *
@@ -321,6 +363,9 @@ public:
     /// @brief Returns the current log level (host builds only, INFO on ESP-IDF)
     static LogLevel get_log_level();
 
+    /// @brief Returns the current time on the client clock in microseconds. Any thread.
+    static int64_t now_us();
+
     // ========================================
     // Lifecycle
     // ========================================
@@ -328,11 +373,13 @@ public:
     /// @brief Starts the role threads and the protocol task, and arms the WebSocket server
     ///
     /// The server starts listening before this returns when the network provider already reports
-    /// ready, and otherwise as soon as it does, on the protocol task. If a role fails to start,
-    /// the roles that did start are stopped again so a corrected retry begins from the stopped
-    /// state. A rejected configured pairing secret (SendspinClientConfig::pairing_psk or
+    /// ready, and otherwise on the protocol task once a loop() finds it ready. With
+    /// SendspinClientConfig::accept_inbound_connections off, no server starts. If a role fails to
+    /// start, the roles that did start are stopped again so a corrected retry begins from the
+    /// stopped state. A rejected configured pairing secret (SendspinClientConfig::pairing_psk or
     /// static_pairing_code) fails every start() of this instance, since the config is fixed at
-    /// construction. Main-loop thread only.
+    /// construction. Main-loop thread only, and never from a listener, role or provider callback
+    /// (docs/integration-guide.md, Thread Safety Summary).
     /// @return true if the client is running (including when it already was), false on failure
     bool start();
 
@@ -349,14 +396,15 @@ public:
     /// repeated indefinitely.
     ///
     /// Blocking is bounded by the transports' own send and close, and any listener callback
-    /// already running on a role thread, which the join cannot interrupt. The per-transport
+    /// already running on a role thread, which the join cannot interrupt. An outbound
+    /// connect_to() attempt still connecting is not waited for: it is closed without blocking and
+    /// freed once its transport has finished, by loop() or the next start(). The per-transport
     /// bounds are described in docs/integration-guide.md (Stopping and Restarting).
     ///
     /// Listener callbacks fire from inside this call, after every role has been reset, so the
-    /// state they observe through the getters is the stopped state. One that calls start() has
-    /// no effect and returns false; one that calls stop(), connect_to(), or disconnect() is
-    /// ignored. Main-loop thread only: calling it from a role-thread callback would join the
-    /// calling thread.
+    /// state they observe through the getters is the stopped state; one that calls connect_to()
+    /// or disconnect() is ignored. Main-loop thread only, and never from a listener, role or
+    /// provider callback (docs/integration-guide.md, Thread Safety Summary).
     void stop();
 
     /// @brief Returns true between a successful start() and stop()
@@ -373,7 +421,8 @@ public:
     /// Ignored (with a warning) unless the client is running, including from a callback fired
     /// inside stop(). start() is where the identity and record store the Noise handshake needs
     /// are created. Any thread: the request is posted to the library's protocol task, which
-    /// replaces any earlier outbound attempt. It is never refused, and a second call before the
+    /// replaces any earlier outbound attempt, or skips the connect, keeping that attempt, when it
+    /// cannot allocate the connection. The post is never refused, and a second call before the
     /// task takes it replaces the URL. With disconnect(), the pair resolves by call order: a
     /// connect_to() after a disconnect() opens the new attempt once the goodbyes are sent, and a
     /// disconnect() after a connect_to() the task has not taken cancels it, so nothing opens. The
@@ -383,7 +432,7 @@ public:
     /// has passed (30 s on host; on ESP-IDF three connect steps of 10 s each, plus whatever a DNS
     /// lookup, which has no bound of its own, takes).
     /// @param url WebSocket server URL (e.g., "ws://server.local:8927/sendspin")
-    void connect_to(const std::string& url);
+    void connect_to(std::string url);
 
     /// @brief Disconnects from the current server with the given reason
     ///
@@ -402,11 +451,23 @@ public:
 
     /// @brief Delivers what the library's threads produced since the last call: the listener and
     /// role callbacks, the persistence provider's writes, and the high-performance requests. Call
-    /// from the main loop. A no-op while the client is stopped.
+    /// from the main loop. While the client is stopped it only frees an outbound attempt stop()
+    /// left connecting, once its transport has closed or opened.
     ///
     /// Connection work (handshakes, time sync, sends, watchdogs) runs on the library's protocol
-    /// task and does not wait for this call.
+    /// task and does not wait for this call. Each call while running also polls the network
+    /// provider, which is what starts a WebSocket server the network kept down at start().
+    ///
+    /// Never call it from a listener, role or provider callback (docs/integration-guide.md, Thread
+    /// Safety Summary).
     void loop();
+
+    /// @brief Blocks until loop() has something to deliver or wake() is called, or for at most
+    /// `timeout_ms`. Call from the main loop.
+    void wait_for_work(uint32_t timeout_ms);
+
+    /// @brief Ends the current wait_for_work(), or the next one. Any thread.
+    void wake();
 
     // ========================================
     // Role registration (call before start())
@@ -428,8 +489,9 @@ public:
 #endif
 
 #ifdef SENDSPIN_ENABLE_METADATA
-    /// @brief Adds the metadata role. Returns a reference for setting callbacks
-    MetadataRole& add_metadata();
+    /// @brief Adds the metadata role; `config` selects which text fields it keeps. Returns a
+    /// reference for setting callbacks
+    MetadataRole& add_metadata(MetadataRoleConfig config = {});
 #endif
 
 #ifdef SENDSPIN_ENABLE_ARTWORK
@@ -539,34 +601,72 @@ public:
         return this->client_id_;
     }
 
-    /// @brief Builds the pairing token (pairing.md "Pairing Token") for a Sendspin Pairing
-    /// PSK: the single "SP:"-prefixed, base32 string that carries this client's static public key
-    /// alongside `pairing_psk`, for an operator to transfer into a server via copy/paste or QR
-    /// code to begin the Pairing PSK flow. Clients offering `pairing_psk` SHOULD surface this
-    /// token rather than the bare PSK.
-    /// Main loop only.
-    /// @param pairing_psk The 32-byte Sendspin Pairing PSK.
-    /// @return The 107-character token string, or nullopt if no identity has been initialized
-    ///         yet (before start() is called).
-    [[nodiscard]] std::optional<std::string> format_pairing_token(
-        const std::array<uint8_t, 32>& pairing_psk) const;
+    /// @brief Length in characters of a pairing token for a Sendspin Pairing PSK (pairing.md
+    /// "Pairing Token"): "SP:", the version and the base32 body
+    static constexpr size_t PAIRING_TOKEN_LENGTH = 107;
 
-    /// @brief Builds the pairing token for the client's own Sendspin Pairing PSK.
+    /// @brief Builds the pairing token (pairing.md "Pairing Token") for the client's own Sendspin
+    /// Pairing PSK: the single "SP:"-prefixed, base32 string that carries this client's static
+    /// public key alongside the Pairing PSK, for an operator to transfer into a server via
+    /// copy/paste or QR code to begin the Pairing PSK flow. Clients offering `pairing_psk` SHOULD
+    /// surface this token rather than the bare PSK.
     /// The Pairing PSK is SendspinClientConfig::pairing_psk when set, otherwise the stored one,
     /// generated and persisted on first boot when none is stored, so this token is stable for
-    /// the lifetime of that key: display it (or its QR code) for the operator to transfer into a
-    /// server that is setting this client up.
-    /// Main loop only.
-    /// @return The 107-character token string, or nullopt before start().
-    [[nodiscard]] std::optional<std::string> pairing_token() const;
+    /// the lifetime of that key. Main loop only.
+    /// @return The token's PAIRING_TOKEN_LENGTH characters, with no terminating NUL, or nullopt
+    ///         before start().
+    [[nodiscard]] std::optional<std::array<char, PAIRING_TOKEN_LENGTH>> client_pairing_token()
+        const;
+
+    /// @brief Builds the pairing token, as client_pairing_token() does, for any 32-byte Sendspin
+    /// Pairing PSK, such as one a provisioning tool writes into the device. Main loop only.
+    /// @return The token's PAIRING_TOKEN_LENGTH characters, with no terminating NUL, or nullopt
+    ///         before start(), since the token also carries the client's identity.
+    [[nodiscard]] std::optional<std::array<char, PAIRING_TOKEN_LENGTH>> pairing_token_for(
+        const std::array<uint8_t, 32>& pairing_psk) const;
+
+    /// @brief Returns pairing_token_for(`pairing_psk`) copied into a std::string. Main loop only.
+    /// @deprecated Use pairing_token_for(); removed in v0.11.0.
+    [[deprecated("use pairing_token_for(); removed in v0.11.0"),
+      nodiscard]] std::optional<std::string>
+    format_pairing_token(const std::array<uint8_t, 32>& pairing_psk) const;
+
+    /// @brief Returns client_pairing_token() copied into a std::string. Main loop only.
+    /// @deprecated Use client_pairing_token(); removed in v0.11.0.
+    [[deprecated("use client_pairing_token(); removed in v0.11.0"),
+      nodiscard]] std::optional<std::string>
+    pairing_token() const;
 
     /// @brief Returns true if there is an active connection whose handshake completed and whose
     /// latest server/activate has arrived. Any thread; reflects the protocol task's last tick.
+    /// server_information() can lag it by one loop() (see there).
     bool is_connected() const;
 
-    /// @brief Returns the server information from the active connection's hello handshake, or
-    /// nullopt when no connection is active. Any thread.
-    std::optional<ServerInformationObject> get_server_information() const;
+    /// @brief Returns the server information from the active connection's hello handshake, as
+    /// the protocol task had published it when loop() last ran, or nullopt when no connection was
+    /// active then. Main loop only. The views are valid until control next returns to loop()
+    /// (from inside a callback: until the callback returns) or until stop(). loop() takes the
+    /// copy as it starts, so it can read nullopt, or the previous server, for one loop() after
+    /// is_connected() turns true: read it on each loop() rather than only on that rising edge.
+    std::optional<ServerInformation> server_information() const;
+
+    /// @brief Returns the server information the protocol task last published, each field copied
+    /// into a std::string, or nullopt when no connection is active. Any thread.
+    /// @deprecated Use server_information() on the main loop; removed in v0.11.0. Code off the
+    /// main loop has no replacement and keeps calling this until then.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    [[deprecated(
+        "use server_information(); removed in v0.11.0")]] std::optional<ServerInformationObject>
+    get_server_information() const;
+#pragma GCC diagnostic pop
+
+    /// @brief Returns true if the active connection is a paired session: one keyed by the
+    /// long-term PSK of a pairing record, not the Pairing or Sentinel PSK. Any thread; reflects
+    /// the protocol task's last tick. Read it before is_connected(): between a re-handshake and the
+    /// server/activate that follows it, it already describes the new session while is_connected()
+    /// reads false, and a true is_connected() read after it means that session is activated.
+    bool is_paired() const;
 
     /// @brief Returns true if the time filter has received at least one measurement. Any thread.
     bool is_time_synced() const;
@@ -576,10 +676,16 @@ public:
     /// @return Equivalent client-side timestamp in microseconds, or 0 with no active connection
     int64_t get_client_time(int64_t server_time) const;
 
-    /// @brief Returns the current group state; fields are optional and may be unset
-    const GroupUpdateObject& get_group_state() const {
-        return this->group_state_;
-    }
+    /// @brief Returns the group state merged from every group/update applied since start(); a
+    /// field has no value until an update sets it. Main loop only. The views are valid until
+    /// control next returns to loop() (from inside a callback: until the callback returns) or
+    /// until stop().
+    GroupState group_state() const;
+
+    /// @brief Returns group_state() with each text field copied into a std::string. Main loop only.
+    /// @deprecated Use group_state(); removed in v0.11.0.
+    [[deprecated("use group_state(); removed in v0.11.0")]] const GroupUpdateObject&
+    get_group_state() const;
 
     // ========================================
     // State updates
@@ -628,10 +734,12 @@ public:
     /// nothing, not even the round-limit reset, and a cancel then a confirm starts a waiting
     /// attempt. Opens a pairing window (pairing.md "Pairing Window"): a gesture-gated attempt
     /// already waiting proceeds immediately; otherwise the window stands open for 5 minutes and
-    /// admits pairing attempts on one connection without a further gesture. It closes before
-    /// those 5 minutes are up when a pairing under it succeeds, when the connection it is bound
-    /// to is lost, after five attempts fail verification, or on cancel_pairing_window(). The
-    /// gesture also clears a standing dynamic-pairing-code round limit.
+    /// admits static-pairing-code attempts on one connection without a further gesture. It closes
+    /// before those 5 minutes are up when a pairing under it succeeds, when the connection it is
+    /// bound to is lost, after five attempts fail verification, or on cancel_pairing_window().
+    /// The gesture also clears a standing dynamic-pairing-code round limit unless an attempt is
+    /// already under way (one still withheld for this gesture is not); a dynamic attempt the
+    /// limit holds back waits for that gesture, not a standing window.
     void confirm_pairing_window();
 
     /// @brief Signals that the operator cancelled the pairing window.
@@ -674,18 +782,20 @@ public:
     // Listener and provider setters
     // ========================================
 
-    /// @brief Sets the listener for client events. The listener must outlive this client
+    /// @brief Sets the listener for client events. The listener must outlive this client. Set it
+    /// before start() and leave it in place while the client runs.
     void set_listener(SendspinClientListener* listener) {
         this->listener_ = listener;
     }
 
-    /// @brief Sets the network provider (required before start())
-    /// The provider must outlive this client
+    /// @brief Sets the network provider (required). The provider must outlive this client. Set it
+    /// before start() and leave it in place while the client runs.
     void set_network_provider(SendspinNetworkProvider* provider) {
         this->network_provider_ = provider;
     }
 
-    /// @brief Sets the optional persistence provider. The provider must outlive this client
+    /// @brief Sets the optional persistence provider. The provider must outlive this client. Set it
+    /// before start() and leave it in place while the client runs.
     void set_persistence_provider(SendspinPersistenceProvider* provider) {
         this->persistence_provider_ = provider;
     }
@@ -756,6 +866,10 @@ private:
     /// and under any library lock: it takes only the Inbox mutex.
     void request_persist();
 
+    /// @brief Polls the network provider and publishes the result to the protocol task
+    /// (network_ready_), waking it when the network comes up. Main loop only.
+    void poll_network_provider();
+
     /// @brief Performs the provider writes owed since the last call: the record store's dirty
     /// keys and a changed last-played server. Main loop only, with no library lock held: on ESP
     /// each write is a flash write.
@@ -767,8 +881,7 @@ private:
     /// @brief Drains the inbox: high-performance requests, the time-sync report, lifecycle events
     /// (each role's teardown half caught up ahead of its stamped events), provider writes,
     /// pairing notes, role slots, and group updates, dispatching listener callbacks on the
-    /// calling (main-loop) thread. Shared by loop() and stop(). A callback that calls stop()
-    /// abandons the rest of this drain (EventState::drain_generation).
+    /// calling (main-loop) thread. Shared by loop() and stop().
     void drain_inbox();
 
     /// @brief Applies the high-performance edges the protocol task queued: every acquire, then
@@ -834,7 +947,7 @@ private:
 
     /// @brief Acts on the lifecycle requests taken from the protocol task's request slot.
     /// Protocol task only.
-    void apply_lifecycle_requests(const LifecycleRequests& requests);
+    void apply_lifecycle_requests(LifecycleRequests&& requests);
 
     /// @brief Acts on one command from the queue. Protocol task only.
     void handle_command(ProtocolCommand& command);
@@ -845,8 +958,13 @@ private:
     /// only.
     void process_inbound(SendspinConnection& conn, InboundMessage& message);
 
-    /// @brief Builds the formatted client hello message from config. Protocol task.
-    std::string build_hello_message();
+    /// @brief Fills `msg` with the client/hello fields from config and every role, viewing them.
+    /// Protocol task, or start() before the task runs.
+    void build_client_hello(ClientHelloMessage& msg);
+
+    /// @brief Whether the longest client/hello a connection could send fits messaging.md's cap
+    /// (client_hello_fits()). start() only, once the roles have started.
+    bool hello_within_cap();
 
     /// @brief Builds the client/state snapshot publish_state() hands the protocol task: the
     /// availability and every role's state object. Main loop only, where that state lives.
@@ -860,7 +978,7 @@ private:
     /// process_inbound() reset). Protocol task only. `data` is not null-terminated and is valid for
     /// the duration of the call only.
     void process_json_message(SendspinConnection& connection, const char* data, size_t len,
-                              uint32_t receive_time_us);
+                              int64_t timestamp);
 
     /// @brief Hands a pairing message that failed to parse to the pairing state machine.
     ///
@@ -881,16 +999,16 @@ private:
     /// @brief Sends the latest client/state snapshot to an admitted connection, with the role
     /// objects of the roles it owns. Protocol task only.
     ///
-    /// Nothing for a connection that is not admitted and operational. Held while the snapshot is
-    /// available and `conn` owns an active player or source with no clock sync yet
-    /// (AdmittedEntry::state_held); ConnectionManager::run_time_sync() sends it with the first
-    /// measurement.
+    /// Nothing for a connection that is not admitted and operational. Held while `conn` owns an
+    /// active player or source with no clock sync yet (AdmittedEntry::state_held; messaging.md
+    /// "Clock Synchronization", "stream/start"); ConnectionManager::run_time_sync() sends it with
+    /// the first measurement.
     void publish_client_state(SendspinConnection* conn);
 
     /// @brief Makes `snapshot` the client/state every admitted connection's is built from, and
     /// sends each admitted connection its copy (publish_client_state()). An unavailable snapshot
     /// first ends the source's input stream. Protocol task only.
-    void adopt_client_state(ClientStateMessage&& snapshot);
+    void adopt_client_state(const ClientStateMessage& snapshot);
 
     /// @brief Whether the adopted client/state snapshot reports the client available; false before
     /// the first is adopted (adopt_client_state()). Protocol task only.
@@ -898,7 +1016,7 @@ private:
 
     /// @brief Folds a group/update delta from the primary admitted connection into group_slot
     /// for the main loop. Protocol task only.
-    void merge_group_update(GroupUpdateObject&& delta);
+    void merge_group_update(const GroupUpdatePayload& delta);
 
     // ========================================
     // Persistence & identity
@@ -919,18 +1037,18 @@ private:
     /// @brief Makes server_id the last-played server in RAM and queues its provider write for
     /// flush_pending_persistence() on the main loop. Protocol task, where arbitration reads the
     /// value. An empty or unchanged server_id is a no-op: one flash write per handoff.
-    void note_last_played_server(const std::string& server_id);
+    void note_last_played_server(std::string_view server_id);
 
     /// @brief Writes the last-played server_id through the persistence provider.
-    void write_last_played_server(const std::string& server_id);
+    void write_last_played_server(std::string_view server_id);
 
     // ========================================
     // Connection event handlers (called by ConnectionManager via friend access)
     // ========================================
 
     /// @brief Publishes the initial client state once an admitted connection goes operational,
-    /// clears its pairing state, dismissing any prompt the attempt left showing, and reports its
-    /// trust level. Protocol task only.
+    /// clears its pairing state, dismissing any prompt the attempt left showing. Protocol task
+    /// only.
     /// @param conn The connection that completed the handshake
     void on_handshake_complete(SendspinConnection* conn);
 
@@ -946,26 +1064,38 @@ private:
     ///        does, as role_mask_bit() bits.
     void apply_role_removals(SendspinConnection* conn, uint16_t removed_roles);
 
+    /// @brief Ends the streams of the roles `conn` still owns after an activation dropped
+    /// 'playback' from it: the player's and the visualizer's, as the stream/end the server owed
+    /// ahead of the drop (messaging.md "server/activate") would, and the source's input stream
+    /// (roles/source/v1.md "Source command semantics"). Called by ConnectionManager after the
+    /// activation's role removals. Protocol task only.
+    void end_playback_streams(SendspinConnection* conn);
+
     /// @brief A server/activate was applied on `conn`, ending any re-handshake quiet window
     /// (connection.md "Re-handshake"): sends what the roles owed until then, the source's
     /// client-stream/end. Called by ConnectionManager right after the activation is applied, ahead
     /// of its role removals and of anything else it sends. Protocol task only.
     void on_activation_applied(SendspinConnection* conn);
 
-    // Pairing and trust notifications. Each is called on the protocol task and queues the
-    // listener callback for delivery from the main loop's drain_inbox().
+    /// @brief Queues the primary connection's server information, nullptr for none, for the copy
+    /// the main loop's drain_inbox() keeps and server_information() views. Called by
+    /// ConnectionManager::refresh_published_state() as the primary connection changes.
+    void note_server_information(const PublishedServer* server);
 
-    /// @brief Queue an on_pairing_started notification
-    void note_pairing_started(const std::string& server_id);
+    // Pairing notifications. Each is called on the protocol task and queues the listener callback
+    // for delivery from the main loop's drain_inbox().
 
-    /// @brief Queue an on_pairing_succeeded notification
-    void note_pairing_succeeded(const std::string& server_id);
+    /// @brief Queue an on_pairing_attempt notification
+    void note_pairing_started(std::string_view server_id);
 
-    /// @brief Queue an on_pairing_failed notification
-    void note_pairing_failed(const std::string& server_id, SendspinPairAbortReason reason);
+    /// @brief Queue an on_paired notification
+    void note_pairing_succeeded(std::string_view server_id);
 
-    /// @brief Queue an on_display_pairing_code notification
-    void note_display_pairing_code(const std::string& code, SendspinPairingCodeFormat format);
+    /// @brief Queue an on_pairing_aborted notification
+    void note_pairing_failed(std::string_view server_id, SendspinPairAbortReason reason);
+
+    /// @brief Queue an on_pairing_code notification
+    void note_display_pairing_code(std::string_view code, SendspinPairingCodeFormat format);
 
     /// @brief Queue an on_clear_pairing_code notification
     void note_clear_pairing_code();
@@ -980,15 +1110,11 @@ private:
     /// records as showing
     void note_pairing_ui_dismissals(const PairingUiSnapshot& ui);
 
-    /// @brief Queue an on_trust_changed notification
-    void note_trust_changed(ConnectionTrust trust);
-
     struct EventState;
     struct TaskState;
 
     // Struct fields
     SendspinClientConfig config_;
-    GroupUpdateObject group_state_{};
 
     // String fields
     std::string client_id_;  ///< Derived from the static keypair: base64url(public_key).
@@ -1068,10 +1194,13 @@ private:
     std::atomic<bool> unpaired_access_enabled_{false};
     /// High-performance requests applied and not yet released. Main loop only.
     uint8_t high_performance_ref_count_{0};
+    /// The network provider's last answer (poll_network_provider()). Written on the main loop by
+    /// start() and loop(), read by the protocol task before it starts the WebSocket server.
+    std::atomic<bool> network_ready_{false};
     /// Where the client is in its lifecycle. Written only by start()/stop() on the main loop;
     /// atomic so is_started() can be read from any thread. STOPPING covers the whole of stop():
-    /// start() is refused and stop()/connect_to()/disconnect() are ignored while it is set, so a
-    /// listener callback fired from inside the teardown cannot recurse into it.
+    /// is_started() reads false, loop() is a no-op, and connect_to(), disconnect() and every
+    /// request that queues a command are ignored while it is set.
     enum class LifecycleState : uint8_t { STOPPED, RUNNING, STOPPING };
     std::atomic<LifecycleState> lifecycle_{LifecycleState::STOPPED};
 };

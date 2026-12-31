@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Senzor nedokáže spolehlivě rozpoznat, že tu stojíte, proto zůstane detekce přítomnosti vypnutá. Nechte ruce dole.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Senzor nedokázal spolehlivě rozpoznat, že stojíte na místě, odkud panel obvykle používáte, proto zůstane detekce přítomnosti vypnutá. Zůstaňte, kde jste, a nechte ruce dole. Dále místo toho otestuji mávnutí rukou.</string>
     <string name="proximity_wizard_review_wave_only">Přítomnost není dostupná.\nMávnutí ověřeno.</string>
-    <string name="proximity_wizard_review_neither">Přítomnost ani mávnutí nebyly ověřeny. Vaše předchozí nastavení zůstane zachováno.</string>
     <string name="proximity_wizard_saved_wave_only">Nastavení mávnutí uloženo.\nDetekce přítomnosti není dostupná.</string>
     <string name="proximity_wizard_prepare">Připravte se</string>
     <string name="proximity_wizard_prepare_hint">Další krok začne automaticky.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Nastavení přiblížení uloženo</string>
     <string name="proximity_wizard_saving">Ukládání kalibrace…</string>
     <string name="proximity_wizard_saving_hint">Počkejte prosím, než se vaše nastavení uloží.</string>
-    <string name="proximity_wizard_saved_hint">Probuzení mávnutím používá tato nastavení, když je zapnuté. Probuzení dotykem je stále dostupné.</string>
-    <string name="proximity_wizard_cancelled">Nastavení zrušeno</string>
+    <string name="proximity_wizard_saved_hint">Probuzení mávnutím používá tato nastavení, když je zapnuté.</string>
     <string name="proximity_wizard_unchanged">Vaše předchozí nastavení přiblížení zůstalo zachováno.</string>
     <string name="proximity_wizard_timed_out">Časový limit nastavení vypršel</string>
-    <string name="proximity_wizard_failed">Senzor se nepodařilo ověřit</string>
     <string name="proximity_wizard_unavailable">Nastavení již není aktivní</string>
-    <string name="proximity_wizard_unavailable_hint">Vaše předchozí nastavení zůstalo zachováno. Nastavení můžete znovu spustit z konfigurační stránky.</string>
     <string name="proximity_wizard_binary">Tento senzor rozlišuje jen blízkost nebo volný prostor. Jeho detekční vzdálenost nelze upravit.</string>
     <string name="proximity_wizard_progress">Úspěšné kontroly: %1$d z %2$d</string>
     <string name="proximity_wizard_time">Zbývající čas: %1$d s</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Uložit</string>
     <string name="proximity_wizard_cancel">Zrušit</string>
     <string name="proximity_wizard_done">Hotovo</string>
-    <string name="proximity_wizard_action_failed">Tento krok se nepodařilo dokončit. Vaše předchozí nastavení je v bezpečí.</string>
     <string name="proximity_wizard_speech_waiting">Přibližte ruku k panelu a znovu ji oddalte. Kontroluji, zda senzor reaguje.</string>
     <string name="proximity_wizard_speech_intro">Zjistím, kde obvykle stojíte, a pak otestuji rychlé přiblížení ruky pro probuzení. Sledujte velkou nezpracovanou hodnotu, abyste našli použitelný rozsah senzoru. Až budete připraveni, klepněte na Spustit.</string>
     <string name="proximity_wizard_speech_intro_binary">Tento senzor hlásí jen blízkost nebo volný prostor, takže jeho detekční vzdálenost nelze upravit. Ověřím, který stav odpovídá přiblížení a zda senzor spolehlivě rozpoznává přítomnost a gesta probuzení. Až budete připraveni, klepněte na Spustit.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Přítomnost i gesta probuzení byly ověřeny. Volbou Uložit použijete tato měření, volbou Zrušit zachováte své předchozí nastavení.</string>
     <string name="proximity_wizard_speech_review_presence">Přítomnost byla ověřena, ale samostatné gesto probuzení ne. Volbou Uložit použijete detekci přítomnosti, volbou Zrušit zachováte své předchozí nastavení.</string>
     <string name="proximity_wizard_speech_review_wave">Gesto probuzení bylo ověřeno, ale běžná přítomnost ne. Volbou Uložit použijete probuzení mávnutím, volbou Zrušit zachováte své předchozí nastavení.</string>
-    <string name="proximity_wizard_speech_review_neither">Nedokázal jsem ověřit spolehlivou přítomnost ani gesta probuzení. Vaše předchozí nastavení zůstane zachováno.</string>
-    <string name="proximity_wizard_speech_saved_both">Vaše nastavení přiblížení je uloženo. Přítomnost a probuzení mávnutím nyní mohou používat tato měření. Probuzení dotykem je nadále dostupné.</string>
-    <string name="proximity_wizard_speech_saved_presence">Vaše nastavení přítomnosti je uloženo. Samostatné gesto probuzení nebylo dostupné. Probuzení dotykem je nadále dostupné.</string>
-    <string name="proximity_wizard_speech_saved_wave">Vaše nastavení gesta probuzení je uloženo. Běžná detekce přítomnosti nebyla dostupná. Probuzení dotykem je nadále dostupné.</string>
-    <string name="proximity_wizard_speech_cancelled">Nastavení bylo zrušeno. Vaše předchozí nastavení přiblížení se nezměnilo.</string>
-    <string name="proximity_wizard_speech_timed_out">Časový limit nastavení vypršel před ověřením senzoru. Vaše předchozí nastavení přiblížení se nezměnilo.</string>
-    <string name="proximity_wizard_speech_failed">Nedokázal jsem spolehlivě ověřit senzor. Vaše předchozí nastavení přiblížení se nezměnilo.</string>
+    <string name="proximity_wizard_speech_saved_both">Vaše nastavení přiblížení je uloženo. Přítomnost a probuzení mávnutím nyní mohou používat tato měření.</string>
+    <string name="proximity_wizard_speech_saved_presence">Vaše nastavení přítomnosti je uloženo. Samostatné gesto probuzení nebylo dostupné.</string>
+    <string name="proximity_wizard_speech_saved_wave">Vaše nastavení gesta probuzení je uloženo. Běžná detekce přítomnosti nebyla dostupná.</string>
     <string name="proximity_wizard_raw_label">Aktuální nezpracovaná hodnota</string>
     <string name="proximity_wizard_raw_waiting">čekání na hodnotu</string>
+    <string name="proximity_wizard_review_nothing_to_save">Senzor nerozpoznal, kdy jste tu stáli nebo mávli, takže není co uložit. Původní nastavení se nezmění. Pro další pokus klepněte na Zrušit a znovu spusťte nastavení přes Konfigurovat.</string>
+    <string name="proximity_wizard_stopped">Nastavení se zastavilo</string>
+    <string name="proximity_wizard_not_finished">Nastavení se nepodařilo dokončit</string>
+    <string name="proximity_wizard_run_again_hint">Chcete-li nastavení spustit znovu, otevřete Konfigurovat, najděte část Přítomnost a probuzení a vyberte Nastavit detekci přiblížení na panelu.</string>
+    <string name="proximity_wizard_last_tap_pending">Panel stále zpracovává vaše poslední klepnutí. Chvíli počkejte, a pokud se nic nezmění, klepněte znovu.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Nepodařilo se mi rozpoznat, kdy jste tu stáli nebo mávli, takže není co uložit. Původní nastavení se nezmění. Pro další pokus vyberte Zrušit a spusťte nastavení znovu.</string>
+    <string name="proximity_wizard_speech_stopped">Nastavení se zastavilo. Původní nastavení detekce přiblížení se nezměnilo.</string>
+    <string name="proximity_wizard_speech_took_too_long">Nastavení trvalo déle než pět minut, proto se zastavilo. Původní nastavení detekce přiblížení se nezměnilo. Pro nový pokus vyberte Zkusit znovu.</string>
+    <string name="proximity_wizard_speech_not_finished">Nastavení se nepodařilo dokončit. Původní nastavení detekce přiblížení se nezměnilo. Pro další pokus vyberte Zkusit znovu.</string>
 </resources>

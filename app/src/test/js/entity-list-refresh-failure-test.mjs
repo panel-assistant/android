@@ -87,7 +87,7 @@ await polls(2);
 assert.match(message.textContent, /^Showing /, 'healthy list did not load');
 listFails = true;
 await polls(4);
-assert.ok(message.textContent.includes('Entity list unavailable'), 'active list kept stale text: ' + message.textContent);
+assert.ok(message.textContent.includes('This list could not be loaded'), 'active list kept stale text: ' + message.textContent);
 assert.ok(message.textContent.includes(failureMessage), 'active list lost the learner diagnostic: ' + message.textContent);
 assert.ok(ids['entity-status'].textContent.startsWith('active'), 'status should stay readable: ' + ids['entity-status'].textContent);
 // While the family stays unavailable, which reads fail can change: status and issues start failing too, and
@@ -184,7 +184,7 @@ assert.match(message.textContent, /^Showing /, 'list stayed unavailable after fo
 // answer after the outage is a different failure and must be read, not taken for more of the outage.
 networkDown = true;
 await polls(4);
-assert.match(ids['entity-status'].textContent, /^Status unavailable$/, 'an outage was read as a panel answer: ' + ids['entity-status'].textContent);
+assert.match(ids['entity-status'].textContent, /could not be read from the panel.*reload this page\.$/, 'an outage was read as a panel answer: ' + ids['entity-status'].textContent);
 networkDown = false;
 learnerFails = true;
 await polls(4);

@@ -13,8 +13,8 @@ import org.junit.Test
  * Which capture a dashboard page is admitted to, before anything asks whether the microphone is free.
  *
  * A request is granted whole or not at all, because the WebView denies a request granted in part.
- * The camera is refused outright: one owner holds it and the panel HALs cannot share it with a
- * second. The microphone is admitted to Home Assistant's own pages when the owner's setting allows it
+ * The camera is admitted to Home Assistant's own pages when the Android permission is held; its owner then
+ * decides whether a page may have it. The microphone is admitted to Home Assistant's own pages when the owner's setting allows it
  * and the Android permission is held; provisioning grants `RECORD_AUDIO` to every panel, so the
  * permission alone is never the decision.
  */
@@ -91,24 +91,28 @@ class DashboardWebViewCaptureGrantsTest {
         assertFalse("an HTTPS dashboard never hands the microphone to cleartext", dashboardNavigationAllowed("https://ha.example", "http://ha.example/"))
     }
 
-    // ---- the camera is refused for its own reason ------------------------------------------------
+    // ---- the camera ------------------------------------------------------------------------------
 
     @Test
-    fun videoCaptureIsRefusedOutrightHoweverPermittedThePageIs() {
-        assertArrayEquals(
-            "one owner holds the camera and the panel HALs cannot share it with a second",
-            emptyArray<String>(),
-            grants(video),
-        )
+    fun aHomeAssistantPageIsAdmittedToTheCameraWhateverTheMicrophoneSetting() {
+        assertArrayEquals(video, grants(video, allowed = false))
     }
 
     @Test
-    fun aRequestForTheCameraAndTheMicrophoneIsRefusedWhole() {
+    fun theCameraNeedsAHomeAssistantPageAndTheAndroidPermission() {
+        assertArrayEquals(emptyArray<String>(), grants(video, fromHomeAssistant = false))
+        assertArrayEquals(emptyArray<String>(), grants(video, permissionHeld = { it != Manifest.permission.CAMERA }))
+    }
+
+    @Test
+    fun aRequestForTheCameraAndTheMicrophoneIsAdmittedOrRefusedWhole() {
+        assertArrayEquals(video + audio, grants(video + audio))
         assertArrayEquals(
             "the WebView denies a request granted in part, so the page asks again for the microphone alone",
             emptyArray<String>(),
-            grants(video + audio),
+            grants(video + audio, permissionHeld = { it != Manifest.permission.CAMERA }),
         )
+        assertArrayEquals(emptyArray<String>(), grants(video + audio, allowed = false))
     }
 
     @Test

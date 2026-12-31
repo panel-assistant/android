@@ -7,6 +7,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class PanelInfoDisplayTest {
+    @Test fun firmwareIsTheVendorAppsVersionOnlyOnAShelly() {
+        val versions = mapOf("cloud.shelly.stargate" to "2.8.4", "com.example.home" to "9.9")
+
+        assertEquals("2.8.4", PanelInfo.firmware(listOf("cloud.shelly.stargate"), versions::get))
+        val android = PanelInfo.firmware(emptyList(), versions::get)
+        assertEquals(android, PanelInfo.firmware(listOf("com.example.home"), versions::get))
+        assertEquals("no readable version falls back", android, PanelInfo.firmware(listOf("cloud.shelly.stargate")) { null })
+    }
+
     @Test fun separatesLogicalDensityFromProfiledPhysicalPpi() {
         val text = PanelInfo.displaySummary(1920, 1200, 212, 226)
 

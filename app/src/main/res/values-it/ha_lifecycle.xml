@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Riavvio dell’host</string>
     <string name="ha_reason_core_update">Aggiornamento di Home Assistant Core</string>
     <string name="ha_reason_unknown">Motivo sconosciuto</string>
-    <string name="ha_not_measured">Il tempo necessario per tornare disponibile non è ancora stato misurato</string>
     <string name="ha_taking_longer">Sta impiegando più tempo del solito</string>
     <string name="ha_step_stopping">Arresto</string>
     <string name="ha_step_starting">Avvio</string>
@@ -12,11 +11,16 @@
     <string name="ha_step_offline">Offline</string>
     <string name="ha_step_retrying">Nuovo tentativo</string>
     <string name="ha_unreachable_retrying">Impossibile raggiungere Home Assistant</string>
-    <string name="ha_until_back">fino al ritorno di Home Assistant</string>
     <string name="ha_past_usual">Oltre il tempo abituale</string>
     <string name="ha_reloading_detail">La tua plancia si sta ricaricando</string>
     <string name="ha_usually">%1$s · di solito %2$s</string>
     <string name="ha_restarted_in">Riavviato in %1$s</string>
     <string name="ha_exact_seconds">%1$d secondi</string>
     <string name="ha_exact_minutes_seconds">%1$d min %2$d s</string>
+    <string name="ha_not_measured">La plancia tornerà automaticamente</string>
+    <string name="ha_step_ready">Pronto</string>
+    <string name="ha_until_dashboard">prima che la plancia sia pronta</string>
+    <string name="ha_dashboard_ready">Plancia pronta</string>
+    <string name="ha_still_starting">In attesa di: %1$s</string>
+    <string name="ha_integrations_set_up">%1$d di %2$d integrazioni configurate</string>
 </resources>

@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "audio_types.h"
-#include "platform/base64.h"
 #include "platform/compiler.h"
 #include "platform/logging.h"
 #include "player_role_impl.h"
@@ -21,6 +20,7 @@
 #include "sendspin/client.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -28,10 +28,13 @@
 static const char* const TAG = "sendspin.player";
 
 /// @brief Reads the output-delay blob (persistence_keys::OUTPUT_DELAY): a native uint16_t.
-/// @return The stored value, or nullopt when the blob is not OUTPUT_DELAY_SIZE bytes.
-static std::optional<uint16_t> parse_output_delay_blob(const std::vector<uint8_t>& blob) {
+/// @return The stored value, or nullopt when the blob is absent or not OUTPUT_DELAY_SIZE bytes.
+static std::optional<uint16_t> read_output_delay_blob(
+    sendspin::SendspinPersistenceProvider& provider) {
     static_assert(sendspin::persistence_keys::OUTPUT_DELAY_SIZE == sizeof(uint16_t));
-    if (blob.size() != sendspin::persistence_keys::OUTPUT_DELAY_SIZE) {
+    std::array<uint8_t, sendspin::persistence_keys::OUTPUT_DELAY_SIZE> blob{};
+    if (provider.read_blob(sendspin::persistence_keys::OUTPUT_DELAY, blob) !=
+        sendspin::persistence_keys::OUTPUT_DELAY_SIZE) {
         return std::nullopt;
     }
     uint16_t value = 0;
@@ -45,9 +48,12 @@ static constexpr size_t BINARY_SEND_AHEAD_SIZE = 4;
 /// @brief Bytes an audio chunk spends on its header, after the message type byte.
 static constexpr size_t AUDIO_CHUNK_HEADER_SIZE =
     sendspin::BINARY_TIMESTAMP_SIZE + BINARY_SEND_AHEAD_SIZE;
-/// @brief Upper bound on the output delay, per roles/player/v1.md "Output delay": clients MUST
-/// clamp output_delay_ms to the range 0-5000.
+/// @brief Upper bound on output_delay_ms, which roles/player/v1.md "client/state player object"
+/// limits to 0-5000
 static constexpr uint16_t MAX_OUTPUT_DELAY_MS = 5000U;
+/// @brief Upper bound on min_buffer_ms, which roles/player/v1.md "client/state player object"
+/// limits to 0-5000
+static constexpr uint16_t MAX_MIN_BUFFER_MS = 5000U;
 /// @brief Offset of an audio chunk's encoded frame in its plaintext: the message type byte, then
 /// the chunk header.
 static constexpr size_t AUDIO_FRAME_OFFSET = 1 + AUDIO_CHUNK_HEADER_SIZE;
@@ -101,11 +107,21 @@ namespace sendspin {
 /// roles/player/v1.md "client/hello player@v1 support object" requires supported_formats to be a
 /// non-empty list in which the player lists either flac or pcm, since those are the two codecs
 /// every server supports and a player is not told which others a server has. Opus may be listed
-/// only when this build decodes it (SENDSPIN_ENABLE_OPUS).
+/// only when this build decodes it (SENDSPIN_ENABLE_OPUS). Every entry has channels and a sample
+/// rate, and a pcm or flac entry a bit depth of 1 to 32, since a stream/start may name only a
+/// listed format.
 static bool audio_formats_valid(const std::vector<AudioSupportedFormatObject>& formats) {
     bool has_baseline = false;
     bool has_opus = false;
     for (const auto& format : formats) {
+        if (format.channels == 0 || format.sample_rate == 0 ||
+            (format.codec != SendspinCodecFormat::OPUS &&
+             (format.bit_depth == 0 || format.bit_depth > 32))) {
+            SS_LOGE(TAG,
+                    "audio_formats has an entry with a zero channel count or sample rate, or a "
+                    "bit depth outside 1 to 32");
+            return false;
+        }
         if (format.codec == SendspinCodecFormat::FLAC || format.codec == SendspinCodecFormat::PCM) {
             has_baseline = true;
         } else if (format.codec == SendspinCodecFormat::OPUS) {
@@ -124,6 +140,31 @@ static bool audio_formats_valid(const std::vector<AudioSupportedFormatObject>& f
     return true;
 }
 
+/// @brief Whether `params` is one of `formats`: roles/player/v1.md "stream/start player object"
+/// allows only a format the player listed, its bit_depth ignored for opus
+static bool format_advertised(const std::vector<AudioSupportedFormatObject>& formats,
+                              const PlayerStreamParams& params) {
+    return std::any_of(formats.begin(), formats.end(), [&](const AudioSupportedFormatObject& f) {
+        return f.codec == params.codec && f.channels == params.channels &&
+               f.sample_rate == params.sample_rate &&
+               (f.codec == SendspinCodecFormat::OPUS || f.bit_depth == params.bit_depth);
+    });
+}
+
+/// @brief Whether a FLAC codec header's STREAMINFO describes `params`: the same sample rate and
+/// channels, and a bit depth equal to bit_depth or filling it as each write's container depth (a
+/// 20-bit stream announced as 24)
+static bool flac_header_describes(const FlacCodecHeader& header, const PlayerStreamParams& params) {
+    // RFC 9639 section 8.2 "Streaminfo", after "fLaC" and the 4-byte block header: the sample rate
+    // is the 20 bits from byte 18, then 3 bits of channels - 1 and 5 bits of bits per sample - 1.
+    const uint32_t sample_rate = (static_cast<uint32_t>(header[18]) << 12) |
+                                 (static_cast<uint32_t>(header[19]) << 4) | (header[20] >> 4);
+    const uint32_t channels = ((header[20] >> 1) & 0x07U) + 1;
+    const uint32_t bits = (((header[20] & 0x01U) << 4) | (header[21] >> 4)) + 1;
+    return params.sample_rate == sample_rate && params.channels == channels &&
+           (params.bit_depth == bits || params.bit_depth == (bits + 7) / 8 * 8);
+}
+
 // ============================================================================
 // Impl constructor / destructor
 // ============================================================================
@@ -139,6 +180,20 @@ PlayerRole::Impl::~Impl() {
     // External callbacks (e.g., PortAudio) may still call notify_audio_played() on another thread,
     // so the sync task must be stopped while it's still valid.
     this->sync_task.reset();
+}
+
+// ============================================================================
+// PlayerRoleListener
+// ============================================================================
+
+size_t PlayerRoleListener::on_audio_output(std::span<const uint8_t> pcm,
+                                           const AudioFormat& /*format*/, uint32_t timeout_ms) {
+    // The sync task writes from its decode buffer and its silence scratch, both mutable storage,
+    // so handing the deprecated form a pointer with const cast away is defined.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    return this->on_audio_write(const_cast<uint8_t*>(pcm.data()), pcm.size(), timeout_ms);
+#pragma GCC diagnostic pop
 }
 
 // ============================================================================
@@ -177,9 +232,29 @@ void PlayerRole::set_output_delay_adjustable(bool adjustable) {
     this->impl_->client->publish_state();
 }
 
+void PlayerRole::set_volume_adjustable(bool adjustable) {
+    this->impl_->volume_adjustable = adjustable;
+    this->impl_->client->publish_state();
+}
+
+void PlayerRole::set_mute_adjustable(bool adjustable) {
+    this->impl_->mute_adjustable = adjustable;
+    this->impl_->client->publish_state();
+}
+
+std::optional<PlayerStreamInfo> PlayerRole::stream_info() const {
+    if (!this->impl_->stream_active) {
+        return std::nullopt;
+    }
+    return this->impl_->stream_info;
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 const ServerPlayerStreamObject& PlayerRole::get_current_stream_params() const {
     return this->impl_->current_stream_params;
 }
+#pragma GCC diagnostic pop
 
 bool PlayerRole::get_muted() const {
     return this->impl_->muted;
@@ -235,6 +310,11 @@ bool PlayerRole::Impl::start(SendspinPersistenceProvider* persistence, InboundRi
     if (!audio_formats_valid(this->config.audio_formats)) {
         return false;
     }
+    if (this->config.min_buffer_ms > MAX_MIN_BUFFER_MS) {
+        SS_LOGE(TAG, "min_buffer_ms %u is over the %u roles/player/v1.md allows",
+                this->config.min_buffer_ms, MAX_MIN_BUFFER_MS);
+        return false;
+    }
 
     this->persistence = persistence;
     this->largest_ring_item_bytes = ring->max_item_message_bytes();
@@ -274,7 +354,7 @@ void PlayerRole::Impl::build_hello_fields(ClientHelloMessage& msg) {
         .supported_formats = this->config.audio_formats,
         .buffer_capacity = this->advertised_buffer_capacity(),
     };
-    msg.player_v1_support = std::move(player_support);
+    msg.player_v1_support = player_support;
 }
 
 size_t PlayerRole::Impl::buffer_capacity_share() const {
@@ -293,8 +373,6 @@ size_t PlayerRole::Impl::advertised_buffer_capacity() const {
 
 void PlayerRole::Impl::build_state_fields(ClientStateMessage& msg) const {
     ClientPlayerStateObject player_state{};
-    player_state.volume = this->volume;
-    player_state.muted = this->muted;
     bool adjustable = this->output_delay_adjustable.load(std::memory_order_relaxed);
     player_state.output_delay_ms =
         adjustable ? this->output_delay_ms.load(std::memory_order_relaxed) : 0;
@@ -305,12 +383,20 @@ void PlayerRole::Impl::build_state_fields(ClientStateMessage& msg) const {
         std::max(this->config.required_lead_time_ms.value_or(0),
                  PlayerRoleConfig::pipeline_lead_time_ms(this->config.extra_startup_silence_ms));
     player_state.min_buffer_ms = this->config.min_buffer_ms;
-    // roles/player/v1.md "client/state player object": the commands the server may send.
-    player_state.supported_commands = {SendspinPlayerCommand::VOLUME, SendspinPlayerCommand::MUTE};
-    if (adjustable) {
-        player_state.supported_commands.push_back(SendspinPlayerCommand::SET_OUTPUT_DELAY);
+    // roles/player/v1.md "client/state player object": the commands the server may send. volume
+    // and muted are required only alongside their command, so a withheld command omits its value.
+    if (this->volume_adjustable) {
+        player_state.volume = this->volume;
+        player_state.supported_commands.insert(SendspinPlayerCommand::VOLUME);
     }
-    msg.player = std::move(player_state);
+    if (this->mute_adjustable) {
+        player_state.muted = this->muted;
+        player_state.supported_commands.insert(SendspinPlayerCommand::MUTE);
+    }
+    if (adjustable) {
+        player_state.supported_commands.insert(SendspinPlayerCommand::SET_OUTPUT_DELAY);
+    }
+    msg.player = player_state;
 }
 
 std::optional<AudioChunk> PlayerRole::Impl::parse_audio_chunk(const uint8_t* data, size_t len) {
@@ -322,24 +408,32 @@ std::optional<AudioChunk> PlayerRole::Impl::parse_audio_chunk(const uint8_t* dat
                       .audio_len = len - AUDIO_CHUNK_HEADER_SIZE};
 }
 
-SS_HOT void PlayerRole::Impl::handle_binary(InboundMessage& message) {
+SS_HOT bool PlayerRole::Impl::handle_binary(InboundMessage& message, bool takes_audio) {
     const uint32_t generation = this->cleanup_generation.load(std::memory_order_acquire);
+    // roles/player/v1.md "Audio Chunks (Binary)": a message shorter than its header is a protocol
+    // error, so this runs ahead of the discards below (messaging.md "Communication": a discarded
+    // payload still gets the role's required message checks).
+    auto chunk = parse_audio_chunk(message.data + 1, message.len - 1);
+    if (!chunk.has_value()) {
+        return false;
+    }
+    if (!takes_audio) {
+        // Audio is discarded while the client is unavailable (roles/player/v1.md "Audio Chunks
+        // (Binary)") and on a connection without 'playback' (messaging.md "stream/start").
+        SS_LOGV(TAG, "Discarding audio chunk while unavailable or without playback");
+        return true;
+    }
     InboundConsumer& inbound = this->sync_task->inbound();
     if (inbound.ring() == nullptr) {
         // Verbose on the per-chunk path: start() already warned once.
         SS_LOGV(TAG, "Discarding audio chunk: the sync task is not running");
-        return;
-    }
-    auto chunk = parse_audio_chunk(message.data + 1, message.len - 1);
-    if (!chunk.has_value()) {
-        inbound.note_drop(InboundConsumer::DropReason::TOO_SHORT);
-        return;
+        return true;
     }
     if (chunk->audio_len == 0) {
         // A complete header carrying no frame is nothing to decode. Verbose because this is the
         // per-chunk path.
         SS_LOGV(TAG, "Audio chunk carries no encoded frame");
-        return;
+        return true;
     }
     // roles/player/v1.md "client/hello player@v1 support object": the server keeps the
     // advertised buffer_capacity, which the quota covers at the smallest chunk size.
@@ -349,10 +443,12 @@ SS_HOT void PlayerRole::Impl::handle_binary(InboundMessage& message) {
                                 .type = CHUNK_TYPE_ENCODED_AUDIO,
                                 .data_offset = AUDIO_FRAME_OFFSET},
                                generation);
+    return true;
 }
 
-void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& player_obj,
-                                          int64_t received_us) {
+void PlayerRole::Impl::handle_stream_start(const PlayerStreamPayload& player,
+                                           int64_t received_us) {
+    PlayerStreamParams player_obj = player.params;
     const uint32_t generation = this->cleanup_generation.load(std::memory_order_acquire);
     bool header_sent = false;
     // Numbers the codec header and the STREAM_START, so the sync task starts the stream only on
@@ -362,8 +458,20 @@ void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& playe
     if (!player_obj.bit_depth.has_value() || !player_obj.channels.has_value() ||
         !player_obj.sample_rate.has_value() || !player_obj.codec.has_value()) {
         SS_LOGE(TAG, "Stream start message missing required audio parameters");
+    } else if (!format_advertised(this->config.audio_formats, player_obj)) {
+        SS_LOGE(TAG,
+                "Stream start format %s %" PRIu32 " Hz %" PRIu8 " ch %" PRIu8
+                "-bit is not one the player advertised",
+                to_cstr(*player_obj.codec), *player_obj.sample_rate, *player_obj.channels,
+                *player_obj.bit_depth);
     } else {
         auto codec = player_obj.codec.value();
+        if (codec == SendspinCodecFormat::OPUS) {
+            // The codec header below, which sets the format of every write, and the deprecated
+            // stream params both carry the depth the decoder writes, not stream/start's bit_depth,
+            // which is ignored for opus (roles/player/v1.md "stream/start player object").
+            player_obj.bit_depth = OPUS_DECODED_BITS_PER_SAMPLE;
+        }
 
         if (codec == SendspinCodecFormat::PCM ||
             (OPUS_DECODER_ENABLED && codec == SendspinCodecFormat::OPUS)) {
@@ -386,11 +494,20 @@ void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& playe
                 SS_LOGE(TAG, "Failed to send codec header");
             }
         } else if (codec == SendspinCodecFormat::FLAC) {
-            if (!player_obj.codec_header.has_value()) {
+            if (!player.flac_header.has_value()) {
                 SS_LOGE(TAG, "FLAC codec header missing");
+            } else if (!flac_header_describes(*player.flac_header, player_obj)) {
+                // The decoder takes its format from STREAMINFO, so a header that disagrees with the
+                // listed format the message names would hand the sink an unlisted one.
+                SS_LOGE(TAG, "FLAC codec header does not describe the stream/start format");
             } else {
-                header_sent =
-                    this->hand_flac_header(player_obj.codec_header.value(), ordinal, generation);
+                header_sent = this->sync_task->inbound().hand_local(
+                    player.flac_header->data(), FLAC_CODEC_HEADER_BYTES,
+                    {.data_len = FLAC_CODEC_HEADER_BYTES,
+                     .serial = ordinal,
+                     .type = CHUNK_TYPE_FLAC_HEADER,
+                     .data_offset = 0},
+                    generation);
                 if (!header_sent) {
                     SS_LOGE(TAG, "Failed to send codec header");
                 }
@@ -412,7 +529,7 @@ void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& playe
     // high_performance_requested_for_playback main-thread-only. Both carry `generation`, so a
     // teardown that runs before the drain takes them leaves a START the drain discards and params
     // it never applies (see drain_events()).
-    this->event_state->stream_params_slot.write(player_obj, generation);
+    this->event_state->stream_params_slot.write(PlayerStreamParams{player_obj}, generation);
     this->enqueue_stream_event(PlayerStreamCallbackType::STREAM_START, generation, ordinal,
                                received_us);
 }
@@ -420,6 +537,9 @@ void PlayerRole::Impl::handle_stream_start(const ServerPlayerStreamObject& playe
 void PlayerRole::Impl::handle_stream_end() const {
     const uint32_t generation = this->cleanup_generation.load(std::memory_order_acquire);
     this->sync_task->signal_stream_end(this->stream_ordinal);
+    // The sync task discards the ended stream's audio when it reaches it; its charge goes now,
+    // since the next stream may refill the whole buffer first (see handle_stream_clear()).
+    this->sync_task->inbound().release_charges();
     this->enqueue_stream_event(PlayerStreamCallbackType::STREAM_END, generation, 0);
 }
 
@@ -432,6 +552,10 @@ void PlayerRole::Impl::handle_stream_clear() {
     // so the sync task starts draining (freeing ring space) before the marker is written.
     // No listener callback: a seek is not a stream lifecycle event for the consumer.
     this->sync_task->signal_stream_clear();
+    // roles/player/v1.md "Player Buffer Accounting": the clear resets the server's count, so it
+    // may refill the whole advertised buffer before the sync task discards the old audio. Release
+    // the old audio's charge now so that refill is not dropped over quota.
+    this->sync_task->inbound().release_charges();
     if (!this->sync_task->inbound().hand_local(
             nullptr, 0,
             {.data_len = 0, .serial = 0, .type = CHUNK_TYPE_STREAM_CLEAR_MARKER, .data_offset = 0},
@@ -441,6 +565,20 @@ void PlayerRole::Impl::handle_stream_clear() {
         // so new audio may be discarded along with the old.
         SS_LOGW(TAG, "Failed to append stream/clear marker; seek boundary may be imprecise");
     }
+}
+
+void PlayerRole::Impl::handle_stream_clear_from(int64_t from_us) const {
+    // roles/player/v1.md "stream/clear player": only the chunks at or after the cut go, and they
+    // count as never sent, so returning them releases their charge before the server refills.
+    // Codec headers stay listed: the clear does not change the stream's format.
+    const size_t discarded =
+        this->sync_task->inbound().discard_from(from_us, [](void* item, int64_t cut) {
+            return SyncTask::chunk_type(item) == CHUNK_TYPE_ENCODED_AUDIO &&
+                   SyncTask::server_timestamp(item) >= cut;
+        });
+    SS_LOGD(TAG, "Stream clear from %" PRId64 ": discarded %zu chunks", from_us, discarded);
+    // The chunk the sync task already took is judged against the same cut there.
+    this->sync_task->signal_stream_cut();
 }
 
 void PlayerRole::Impl::handle_server_command(const ServerCommandMessage& cmd) const {
@@ -486,46 +624,44 @@ void PlayerRole::Impl::drain_events() {
     (void)this->event_state->sync_idle_slot.take(sync_idle_note);
     ServerCommandMessage cmd_msg{};
     bool have_command = false;
-    const uint32_t generation = take_current_payload(*this, this->event_state->command_slot,
-                                                     cmd_msg, have_command, TAG, "server command");
+    take_current_payload(*this, this->event_state->command_slot, cmd_msg, have_command, TAG,
+                         "server command");
 
     // --- Server command events (volume, mute, output delay) ---
     // Check each field independently since multiple command types may have been merged into one
-    // inbox slot between drain ticks. Each callback may re-enter teardown (a listener calling
-    // stop()), whose own drain already reset this role, so the rest is abandoned when the
-    // generation moved on.
+    // inbox slot between drain ticks. roles/player/v1.md "server/command player object": a
+    // command absent from the current supported_commands is ignored.
     if (have_command && cmd_msg.player.has_value()) {
         const ServerPlayerCommandObject& player_cmd = cmd_msg.player.value();
 
-        if (player_cmd.volume.has_value()) {
+        if (player_cmd.volume.has_value() && !this->volume_adjustable) {
+            SS_LOGD(TAG, "Ignoring volume: not in supported_commands");
+        } else if (player_cmd.volume.has_value()) {
             this->update_volume(player_cmd.volume.value());
             if (this->listener) {
                 this->listener->on_volume_changed(player_cmd.volume.value());
             }
         }
 
-        if (player_cmd.mute.has_value() && this->accepts(generation)) {
+        if (player_cmd.mute.has_value() && !this->mute_adjustable) {
+            SS_LOGD(TAG, "Ignoring mute: not in supported_commands");
+        } else if (player_cmd.mute.has_value()) {
             this->update_muted(player_cmd.mute.value());
             if (this->listener) {
                 this->listener->on_mute_changed(player_cmd.mute.value());
             }
         }
 
-        // roles/player/v1.md "server/command player object": a command absent from the current
-        // supported_commands is ignored.
         const bool delay_advertised = this->output_delay_adjustable.load(std::memory_order_relaxed);
         if (player_cmd.output_delay_ms.has_value() && !delay_advertised) {
             SS_LOGD(TAG, "Ignoring set_output_delay: not in supported_commands");
-        } else if (player_cmd.output_delay_ms.has_value() && this->accepts(generation)) {
+        } else if (player_cmd.output_delay_ms.has_value()) {
             this->update_output_delay(player_cmd.output_delay_ms.value());
             if (this->listener) {
                 this->listener->on_output_delay_changed(
                     this->output_delay_ms.load(std::memory_order_relaxed));
             }
         }
-    }
-    if (!this->accepts(generation)) {
-        return;
     }
 
     // --- Process awaiting sync idle events ---
@@ -537,15 +673,7 @@ void PlayerRole::Impl::drain_events() {
     if (!this->awaiting_sync_idle_events.empty()) {
         bool sync_idle = !this->sync_task->is_running();
         size_t processed = 0;
-        bool teardown_reentered = false;
-
-        // Indexed with a fresh size() check per iteration (not a range-for): the listener
-        // callbacks below may re-enter connection teardown, whose own drain clears this vector
-        // mid-loop. Cached range-for iterators would dangle; re-checking size() ends the loop
-        // and the clamp before the erase below keeps the range valid.
-        // NOLINTNEXTLINE(modernize-loop-convert): body mutates the vector, see above
-        for (size_t idx = 0; idx < this->awaiting_sync_idle_events.size(); ++idx) {
-            const InboxEvent event = this->awaiting_sync_idle_events[idx];
+        for (const InboxEvent& event : this->awaiting_sync_idle_events) {
             const auto type = static_cast<PlayerStreamCallbackType>(event.code);
             if (type == PlayerStreamCallbackType::STREAM_END && !sync_idle) {
                 // Wait for the sync task to go idle before firing this and anything after it. The
@@ -559,8 +687,7 @@ void PlayerRole::Impl::drain_events() {
                     // Only fire the callback when a stream is actually open: every teardown owes
                     // a STREAM_END (complete_teardown()), and a failed stream start enqueues one
                     // with no preceding START, so gating here keeps on_stream_end() paired 1:1
-                    // with on_stream_start(). Cleared before the callback, which may re-enter
-                    // teardown and owe a STREAM_END of its own: that one finds the stream closed.
+                    // with on_stream_start().
                     if (this->stream_active) {
                         this->stream_active = false;
                         if (this->listener) {
@@ -571,9 +698,6 @@ void PlayerRole::Impl::drain_events() {
                         this->client->release_high_performance();
                         this->high_performance_requested_for_playback = false;
                     }
-                    if (!this->accepts(generation)) {
-                        teardown_reentered = true;
-                    }
                     break;
                 case PlayerStreamCallbackType::STREAM_START: {
                     // Request high-performance networking for playback (deferred from the
@@ -583,36 +707,27 @@ void PlayerRole::Impl::drain_events() {
                         this->client->acquire_high_performance();
                         this->high_performance_requested_for_playback = true;
                     }
-                    // The params handle_stream_start() wrote with this START. A teardown since
-                    // then was caught up above and removed the START from this vector, so a stamp
-                    // that is not current belongs to an older stream whose START was dropped.
-                    ServerPlayerStreamObject stream_params;
-                    uint32_t params_stamp = 0;
-                    if (this->event_state->stream_params_slot.take(stream_params, params_stamp)) {
-                        if (params_stamp == generation) {
-                            this->current_stream_params = std::move(stream_params);
-                        } else {
-                            SS_LOGD(TAG, "Dropping stream params queued before the role was torn "
-                                         "down");
-                        }
+                    // The params handle_stream_start() wrote with this START, taken under the
+                    // START's own stamp: params a later teardown's next stream wrote while a
+                    // callback above ran stay pending for that stream's START. A START left without
+                    // its own params keeps the previous ones.
+                    PlayerStreamParams stream_params;
+                    if (this->event_state->stream_params_slot.take_stamped(stream_params,
+                                                                           event.epoch)) {
+                        this->current_stream_params.codec = stream_params.codec;
+                        this->current_stream_params.sample_rate = stream_params.sample_rate;
+                        this->current_stream_params.channels = stream_params.channels;
+                        this->current_stream_params.bit_depth = stream_params.bit_depth;
+                        // Complete: handle_stream_start() writes only params it handed on
+                        this->stream_info = {
+                            .codec = stream_params.codec.value_or(SendspinCodecFormat{}),
+                            .sample_rate = stream_params.sample_rate.value_or(0),
+                            .channels = stream_params.channels.value_or(0),
+                            .bit_depth = stream_params.bit_depth.value_or(0)};
                     }
-                    // Mark the stream active before invoking the listener. on_stream_start() may
-                    // re-enter teardown, and the STREAM_END the teardown owes fires
-                    // on_stream_end() only when stream_active is set (see the gate above). Setting
-                    // it first keeps start/end paired even when the batch is abandoned below.
                     this->stream_active = true;
                     if (this->listener) {
                         this->listener->on_stream_start_received(event.received_us);
-                        // on_stream_start() may re-enter connection teardown, whose own drain
-                        // already ended the stream and replaced this vector's content.
-                        // Re-arming the sync task below would resurrect the dead stream, so
-                        // abandon the batch instead (the clamp below keeps the erase in range).
-                        // stream_active stays true so a STREAM_END the teardown still owes
-                        // delivers a paired on_stream_end().
-                        if (!this->accepts(generation)) {
-                            teardown_reentered = true;
-                            break;
-                        }
                     }
                     this->sync_task->signal_stream_start(event.serial);
                     // The sync task sets TASK_RUNNING asynchronously after this signal, so the
@@ -622,17 +737,9 @@ void PlayerRole::Impl::drain_events() {
                     break;
                 }
             }
-            if (teardown_reentered) {
-                break;
-            }
             ++processed;
         }
 
-        // Clamp: a re-entrant teardown may have cleared the vector mid-loop, so processed can
-        // exceed the current size.
-        if (processed > this->awaiting_sync_idle_events.size()) {
-            processed = this->awaiting_sync_idle_events.size();
-        }
         if (processed > 0) {
             this->awaiting_sync_idle_events.erase(
                 this->awaiting_sync_idle_events.begin(),
@@ -642,10 +749,8 @@ void PlayerRole::Impl::drain_events() {
 }
 
 void PlayerRole::Impl::cleanup() {
-    // Flag the teardown before anything else: it tells a drain_events() frame that may be on the
-    // call stack right now (a listener callback re-entering teardown) that the stream is gone,
-    // and it stamps every event queued from here on, so a START this teardown just invalidated is
-    // discarded (see cleanup_generation).
+    // Flag the teardown before anything else: it stamps every event queued from here on, so a
+    // START this teardown just invalidated is discarded (see cleanup_generation).
     const uint32_t generation =
         this->cleanup_generation.fetch_add(1, std::memory_order_acq_rel) + 1;
 
@@ -688,49 +793,8 @@ void PlayerRole::Impl::complete_teardown() {
 // Impl: Helpers
 // ============================================================================
 
-bool PlayerRole::Impl::hand_flac_header(const std::string& codec_header, uint16_t ordinal,
-                                        uint32_t generation) const {
-    InboundConsumer& inbound = this->sync_task->inbound();
-    InboundRing* ring = inbound.ring();
-    if (ring == nullptr) {
-        return false;
-    }
-    // Decoded straight into the item, saving hand_local()'s second buffer and copy.
-    const auto* input = reinterpret_cast<const unsigned char*>(codec_header.data());
-    size_t decoded_len = 0;
-    platform_base64_decode(nullptr, 0, &decoded_len, input, codec_header.size());
-    if (decoded_len == 0 || decoded_len > INBOUND_MAX_MESSAGE_BYTES) {
-        SS_LOGW(TAG, "FLAC codec header of %zu bytes is out of range", decoded_len);
-        return false;
-    }
-    void* item = ring->acquire_local(decoded_len, INBOUND_ACQUIRE_TIMEOUT_MS);
-    if (item == nullptr) {
-        return false;
-    }
-    size_t written = 0;
-    const int ret = platform_base64_decode(inbound_item_bytes(item), decoded_len, &written, input,
-                                           codec_header.size());
-    if (ret != 0) {
-        SS_LOGW(TAG, "base64 decode failed: %d", ret);
-        written = 0;
-    }
-    ring->complete(item);
-    if (written == 0) {
-        // Completed regardless (every acquired item must be), and handed back unused.
-        ring->return_item(item);
-        return false;
-    }
-    // Exempt, like every codec header.
-    return inbound.hand(item, decoded_len,
-                        {.data_len = static_cast<uint32_t>(written),
-                         .serial = ordinal,
-                         .type = CHUNK_TYPE_FLAC_HEADER,
-                         .data_offset = 0},
-                        generation, /*exempt=*/true);
-}
-
 void PlayerRole::Impl::enqueue_stream_event(PlayerStreamCallbackType event, uint32_t generation,
-                                           uint16_t ordinal, int64_t received_us) const {
+                                            uint16_t ordinal, int64_t received_us) const {
     // A dropped STREAM_START would leave the sync task waiting for its start signal forever;
     // a dropped STREAM_END would leave the consumer believing the stream is still active. Both
     // wedge the stream, so log the drop at ERROR (the helper defaults to WARN, which suits the
@@ -742,21 +806,8 @@ void PlayerRole::Impl::enqueue_stream_event(PlayerStreamCallbackType event, uint
 }
 
 void PlayerRole::Impl::load_output_delay() {
-    if (!this->persistence) {
-        // No persistence provider - use initial value from config
-        if (this->config.initial_output_delay_ms > 0) {
-            this->output_delay_ms.store(this->config.initial_output_delay_ms,
-                                        std::memory_order_relaxed);
-            SS_LOGI(TAG, "Using initial output delay from config: %u ms",
-                    this->config.initial_output_delay_ms);
-        }
-        return;
-    }
-
-    std::optional<uint16_t> delay;
-    if (auto blob = this->persistence->load_blob(persistence_keys::OUTPUT_DELAY)) {
-        delay = parse_output_delay_blob(blob.value());
-    }
+    const std::optional<uint16_t> delay =
+        this->persistence ? read_output_delay_blob(*this->persistence) : std::nullopt;
     if (delay.has_value()) {
         if (delay.value() <= MAX_OUTPUT_DELAY_MS) {
             this->output_delay_ms.store(delay.value(), std::memory_order_relaxed);
@@ -765,10 +816,10 @@ void PlayerRole::Impl::load_output_delay() {
             SS_LOGW(TAG, "Persisted output delay out of range (%u), ignoring", delay.value());
         }
     } else if (this->config.initial_output_delay_ms > 0) {
-        this->output_delay_ms.store(this->config.initial_output_delay_ms,
-                                    std::memory_order_relaxed);
-        SS_LOGI(TAG, "Using initial output delay from config: %u ms",
-                this->config.initial_output_delay_ms);
+        const uint16_t initial =
+            std::min(this->config.initial_output_delay_ms, MAX_OUTPUT_DELAY_MS);
+        this->output_delay_ms.store(initial, std::memory_order_relaxed);
+        SS_LOGI(TAG, "Using initial output delay from config: %u ms", initial);
     }
 }
 
@@ -781,8 +832,9 @@ uint16_t PlayerRole::Impl::get_effective_output_delay_ms() const {
 void PlayerRole::Impl::persist_output_delay() const {
     if (this->persistence) {
         uint16_t delay = this->output_delay_ms.load(std::memory_order_relaxed);
-        if (this->persistence->save_blob(persistence_keys::OUTPUT_DELAY,
-                                         reinterpret_cast<const uint8_t*>(&delay), sizeof(delay))) {
+        if (this->persistence->write_blob(
+                persistence_keys::OUTPUT_DELAY,
+                std::span(reinterpret_cast<const uint8_t*>(&delay), sizeof(delay)))) {
             SS_LOGD(TAG, "Persisted output delay: %u ms", delay);
         } else {
             SS_LOGW(TAG, "Failed to persist output delay");

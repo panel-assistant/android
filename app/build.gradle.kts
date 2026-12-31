@@ -119,6 +119,7 @@ val appVersion = Properties().apply { file("version.properties").inputStream().u
 val debugVersionName = "1.1.0"
 val debugVersionCode = 1
 val debugAssetsDirectory = layout.buildDirectory.dir("debug-assets")
+val releaseAssetsDirectory = layout.buildDirectory.dir("release-assets")
 
 android {
     namespace = "io.panelassistant.android"
@@ -197,10 +198,10 @@ android {
 
     sourceSets {
         // Lint fingerprints assets too. Debug uses the same assets with stable OpenAPI metadata;
-        // release keeps the original published contract. Keep debug's directory a normal source
-        // directory because lint excludes generated asset directories from its inputs.
+        // release keeps the original published contract. Keep both directories normal source
+        // directories because lint excludes generated asset directories from its inputs.
         getByName("main").assets.setSrcDirs(emptyList<String>())
-        getByName("release").assets.srcDir("src/main/assets")
+        getByName("release").assets.srcDir(releaseAssetsDirectory.get().asFile)
         getByName("debug").assets.srcDir(debugAssetsDirectory.get().asFile)
         // Exactly one of these declares bundledDashboardEngine: GeckoView's, or the mainline's none.
         if (geckoRenderer) {
@@ -264,6 +265,12 @@ android {
     }
 
     packaging {
+        jniLibs {
+            // Compress native libraries in the universal APK so bundling Conscrypt for Android 8/9
+            // adds ~1.1 MiB instead of ~4.7 MiB to downloads. Android extracts only the device's
+            // active ABI at install time; GeckoView builds are already single-ABI.
+            useLegacyPackaging = !geckoRenderer
+        }
         resources {
             // These metadata files collide across the dependency graph.
             excludes += setOf(
@@ -347,6 +354,8 @@ dependencies {
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
     implementation(libs.ktor.client.websockets)
+    // TLS 1.3 provider for Android 8–9 (API < 29) panels whose platform TLS stops at TLS 1.2.
+    implementation(libs.conscrypt.android)
 
     // mDNS advertise (_ha-paneld._tcp).
     implementation(libs.jmdns)
@@ -377,6 +386,7 @@ dependencies {
     testImplementation(libs.sqlite.jdbc)
     // Deterministic interleaving exploration for process-global ownership races; never packaged in the APK.
     testImplementation(libs.lincheck)
+    testImplementation("org.ow2.asm:asm-commons:9.9.1")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.0")
@@ -572,9 +582,39 @@ val verifyOpenApiVersion = tasks.register("verifyOpenApiVersion") {
 }
 tasks.named("preBuild") { dependsOn(compileCdpRelay, verifyBundledRootHelperBuildIdentity, verifyOpenApiVersion) }
 
-val prepareDebugAssets = tasks.register<Sync>("prepareDebugAssets") {
+// Check the translation catalogues and write what a panel reads: one {key: text} file per language. The
+// catalogues themselves hold hashes, review states and translators' notes no panel needs, and checking them
+// at every start cost a slow panel about two seconds.
+val compactCataloguesDirectory = layout.buildDirectory.dir("generated/catalogues")
+val compactCatalogues = tasks.register<Exec>("compactCatalogues") {
+    val tool = "tools/i18n_catalogue.py"
+    val catalogues = "app/src/main/assets/i18n"
+    inputs.file(rootProject.file(tool)).withPropertyName("tool").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree(catalogues) { include("*.json") })
+        .withPropertyName("catalogues").withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.dir(compactCataloguesDirectory)
+    outputs.cacheIf { true }
+    workingDir(rootDir)
+    commandLine(
+        "python3", tool, "compact", "--source", "$catalogues/en.json", "--target-dir", catalogues,
+        "--output-dir", compactCataloguesDirectory.get().dir("i18n").asFile.relativeTo(rootDir).invariantSeparatorsPath,
+    )
+}
+
+/** The assets an APK carries. */
+fun Sync.fromPackagedAssets() {
     dependsOn(compileCdpRelay, verifyBundledRootHelperBuildIdentity, verifyOpenApiVersion)
-    from("src/main/assets")
+    from("src/main/assets") { exclude("i18n/**") }
+    from(compactCatalogues)
+}
+val prepareReleaseAssets = tasks.register<Sync>("prepareReleaseAssets") {
+    fromPackagedAssets()
+    into(releaseAssetsDirectory)
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(prepareReleaseAssets) }
+
+val prepareDebugAssets = tasks.register<Sync>("prepareDebugAssets") {
+    fromPackagedAssets()
     into(debugAssetsDirectory)
     val openApi = debugAssetsDirectory.get().file("openapi.json").asFile
     val versionName = debugVersionName
@@ -651,6 +691,7 @@ val buildHostJniLibraries = tasks.register<Exec>("buildHostJniLibraries") {
         file("src/main/cpp/microwakeword/MicroWakeWordEngine.h"),
         file("src/main/cpp/microwakeword/MicroFrontendWrapper.h"),
         file("src/main/cpp/microwakeword/Logging.h"),
+        file("src/main/cpp/voiceprocessing/VoiceProcessing_jni.cpp"),
     )
     outputs.dir(hostJniLibraries)
 }
@@ -663,18 +704,22 @@ val buildHostJniLibraries = tasks.register<Exec>("buildHostJniLibraries") {
 // literal in app/src/test against these lists, so a new undeclared read fails that test instead of
 // silently caching. Entries are app-module relative; `../` reaches the repository root.
 val unitTestRuntimeReadDirectories = listOf(
-    "src/main/kotlin", // StringTemplateEscapeContractTest and HaTimestampTest walk every source file
+    "src/main/kotlin", // TestSources and the whole-tree source scans
     "src/main/assets", // web assets, OpenAPI, i18n catalogues, device profiles, wake-word models
     "src/main/res", // native strings, drawables, backup rules and locale configuration
     "../docs/profiles/examples", // BundledProfileParityTest
     "../docs/profiles/unofficial", // BundledProfileFixtures
     "../helper/src", // HelperSocketCompositionTest reads screen.c and runs a server built from this tree
     "src/test/js", // Node scripts the entity UI contract tests execute; not on the test classpath
+    "src/test/shell", // a sync that saves nothing, for the shell scripts under test
 )
 val unitTestRuntimeReadFiles = listOf(
     "build.gradle.kts",
     "src/main/AndroidManifest.xml",
+    "src/main/cpp/gpio_control_jni.c", // NativeGpioControlReadTest compiles and runs it
+    "src/test/resources/i18n/native-strings-pending-translation.txt", // new English texts still to be translated
     "src/test/resources/panel-assistant-contract/android_producer_v1.json", // producer recorder reads the checked-in corpus
+    "../docs/profiles/schema.json", // ProfileSchemaFileTest
     "../settings.gradle.kts",
     "../gradle/libs.versions.toml",
     "../helper/Makefile", // the socket test server recipe, with the three test sources below
@@ -687,9 +732,6 @@ val unitTestRuntimeReadFiles = listOf(
     "../tools/test/fixtures/adb-transition-wire.json", // NetworkAdbProjectionTransitionTest; shared with the Configure browser tests
     "../tools/test/fixtures/dashboard-path-parity.json",
     "../tools/test/fixtures/info-fixture.html",
-    "../tools/profile-editor/package.json", // ProfileUiSourceTest reads these three, never builds the bundle
-    "../tools/profile-editor/package-lock.json",
-    "../tools/profile-editor/build.mjs",
 )
 // Build outputs written into the assets directory by the native compile tasks above. Tests compare
 // their names only, never their bytes, so a recompiled binary must not invalidate the test task.
@@ -702,18 +744,59 @@ val unitTestGeneratedAssetExcludes = listOf("cdprelay-arm*", "hapaneld-helper-ar
 val unitTestForks = providers.gradleProperty("hapaneld.testForks").map { it.toInt() }
     .orElse((Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6))
 
+// Kotlin compiles only what changed, and misses one case (2.4.10): a class made with `Host by other` is left as it was
+// when Host gains a member, so a test runs without that member and can pass or fail wrongly. The text of every
+// interface used that way is therefore an input of its own, and changing one compiles everything.
+val delegatedInterfaces by lazy {
+    val declaration = Regex("""\s*(?:\w+ )*interface (\w+).*""")
+    val delegation = Regex("""[:,]\s*(?:\w+\.)*([A-Z]\w*)(?:<.*>)?\s+by\b""")
+    val indent = { line: String -> line.length - line.trimStart().length }
+    val declared = mutableMapOf<String, List<String>>()
+    val waiting = ArrayDeque<String>()
+    fileTree("src") { include("**/*.kt") }.files.sorted().forEach { file ->
+        val lines = file.readLines()
+        lines.forEachIndexed { at, line ->
+            declaration.matchEntire(line)?.let { found ->
+                val body = lines.drop(at + 1).takeWhile { it.isBlank() || indent(it) > indent(line) }
+                declared.merge(found.groupValues[1], listOf(line) + body) { one, other -> one + other }
+            }
+            if (" by " in line) delegation.findAll(line).forEach { waiting += it.groupValues[1] }
+        }
+    }
+    val used = sortedMapOf<String, List<String>>()
+    while (waiting.isNotEmpty()) {
+        val name = waiting.removeFirst()
+        val text = declared[name] ?: continue
+        // The declaration's first line also names the interfaces it extends.
+        if (used.put(name, text) == null) waiting += Regex("""[A-Z]\w*""").findAll(text.first()).map { it.value }
+    }
+    used.toString()
+}
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    inputs.property("delegatedInterfaces", provider { delegatedInterfaces })
+}
+
+// A run of the bundled engine's own tests compiles those and what they use: -Phapaneld.skipTestSources=<file> names the
+// other test sources, one path under src/test/kotlin a line (tools/engine_tests.py writes it).
+providers.gradleProperty("hapaneld.skipTestSources").orNull?.let { list ->
+    val skipped = providers.fileContents(rootProject.layout.projectDirectory.file(list)).asText.get().lines().filter(String::isNotEmpty)
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().matching { it.name == "compileDebugUnitTestKotlin" }
+        .configureEach { exclude(skipped) }
+}
+
 // CI splits each JVM unit-test task across jobs so no job passes ten minutes: -Phapaneld.testShard=K/N
 // runs the test classes whose top-level class name hashes to K-1 modulo N, so the N shards together run
 // every class exactly once. Classes that write fixtures another job reads stay in shard 1, the job that
 // uploads them. Without the property every class runs, as before.
 val unitTestShard: Pair<Int, Int>? = providers.gradleProperty("hapaneld.testShard").orNull?.let { spec ->
-    val parts = spec.split('/').mapNotNull { it.trim().toIntOrNull() }
-    require(parts.size == 2 && parts[1] >= 1 && parts[0] in 1..parts[1]) {
-        "hapaneld.testShard must be K/N with 1 <= K <= N, not '$spec'"
-    }
+    val parts = Regex("""(\d{1,4})/(\d{1,4})""").matchEntire(spec)?.destructured?.toList()?.map(String::toInt)
+    require(parts != null && parts[0] in 1..parts[1]) { "hapaneld.testShard must be K/N with 1 <= K <= N, not '$spec'" }
     parts[0] to parts[1]
 }
-val unitTestShardFirstClasses = setOf("io/panelassistant/android/http/PicklesPageFixtureTest")
+val unitTestShardFirstClasses = setOf(
+    "io/panelassistant/android/http/PicklesPageFixtureTest",
+    "io/panelassistant/android/http/NoticeFixtureTest",
+)
 
 tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
     val shard = unitTestShard ?: return@configureEach
@@ -724,14 +807,17 @@ tasks.withType<Test>().matching { it.name.endsWith("UnitTest") }.configureEach {
         if (element.isDirectory || !element.path.endsWith(".class")) return@exclude false
         val topLevel = element.path.removeSuffix(".class").substringBefore('$')
         val owner = if (topLevel in first) 0 else Math.floorMod(topLevel.hashCode(), count)
-        owner != index - 1
+        owner + 1 != index
     }
 }
 
 tasks.withType<Test>().configureEach {
     maxParallelForks = unitTestForks.get()
-    // PicklesPageFixtureTest writes the localized pages the browser tests render. Declaring the
-    // directory as an output makes a build-cache hit restore that fixture instead of leaving it absent.
+    // Private CI keeps the log and no test reports: a failure that does not come back needs its message and stack there.
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    environment("PATH", file("src/test/shell").path + File.pathSeparator + System.getenv("PATH"))
+    // PicklesPageFixtureTest and NoticeFixtureTest write the pages and rows the browser tests render. Declaring
+    // the directory as an output makes a build-cache hit restore them instead of leaving them absent.
     outputs.dir(layout.buildDirectory.dir("test-fixtures")).withPropertyName("testFixtures")
     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
         dependsOn(buildHelperSocketTestServer)
@@ -753,6 +839,8 @@ tasks.withType<Test>().configureEach {
     unitTestRuntimeReadFiles.forEach { relative ->
         inputs.file(relative).withPropertyName("runtimeRead:$relative").withPathSensitivity(PathSensitivity.RELATIVE)
     }
+    inputs.files(compactCatalogues).withPropertyName("compactCatalogues").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("hapaneld.test.catalogues", compactCataloguesDirectory.get().asFile.relativeTo(projectDir).invariantSeparatorsPath)
     systemProperty("hapaneld.test.runtimeReadDirectories", unitTestRuntimeReadDirectories.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadFiles", unitTestRuntimeReadFiles.joinToString(File.pathSeparator))
     systemProperty("hapaneld.test.runtimeReadAssetExcludes", unitTestGeneratedAssetExcludes.joinToString(File.pathSeparator))
@@ -783,6 +871,10 @@ tasks.withType<Test>().configureEach {
     providers.gradleProperty("autoSleepReplayOutput").orNull?.let {
         systemProperty("hapaneld.autoSleepReplay.output", it)
         inputs.property("autoSleepReplayOutputPath", it)
+    }
+    providers.gradleProperty("churnFactor").orNull?.let {
+        systemProperty("hapaneld.churnFactor", it)
+        inputs.property("churnFactor", it)
     }
 }
 
@@ -831,7 +923,7 @@ afterEvaluate {
     val tlsSelections = selectedCallers.filterValues { tlsCallerClass in it }.keys
     val webViewCallerInShard = unitTestShard == null || unitTestShard.first == 1
     val tlsCallerInShard = unitTestShard?.let { (index, count) ->
-        Math.floorMod(tlsCallerClass.replace('.', '/').hashCode(), count) == index - 1
+        Math.floorMod(tlsCallerClass.replace('.', '/').hashCode(), count) + 1 == index
     } ?: true
     // One pair per variant, each on its own variant's classes: borrowing the debug classes made the nightly
     // release suite compile the whole app and its tests a second time, past the ten-minute job limit.

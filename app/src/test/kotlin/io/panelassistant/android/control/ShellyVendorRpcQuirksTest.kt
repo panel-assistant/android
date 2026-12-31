@@ -29,24 +29,35 @@ import java.util.concurrent.Executors
  */
 class ShellyVendorRpcQuirksTest {
 
-    /** Fake Stargate 2.8.5 loopback RPC + sysfs backlight + Android setting state machine. */
+    /** Fake Stargate loopback RPC + sysfs backlight + Android setting state machine,
+     *  shaped like real 2.5.4 / 2.8.5 `Ui.GetConfig` replies (`auto_dim` and `auto_off` nested
+     *  inside `brightness`, `screen_saver` at top level). */
     private class FakeStargateRpc(
         initialSysfs: Int = 128,
         initialSetting: Int = 128,
         initialAuto: Boolean = false,
         initialAutoDim: Boolean? = null,
+        initialAutoOff: Boolean? = false,
+        initialScreenSaver: Boolean? = false,
     ) : AutoCloseable {
         @Volatile var sysfs: Int = initialSysfs
         @Volatile var androidSetting: Int = initialSetting
         @Volatile var overlayVisible: Boolean = false
         @Volatile var autoBrightness: Boolean = initialAuto
         @Volatile var autoDimEnable: Boolean? = initialAutoDim
+        @Volatile var autoOffEnable: Boolean? = initialAutoOff
+        @Volatile var screenSaverEnable: Boolean? = initialScreenSaver
+        @Volatile var legacyTopLevelAutoDimEnable: Boolean? = null
         @Volatile var configuredLevelPct: Int = ((initialSysfs * 100 + 127) / 255).coerceIn(1, 100)
         @Volatile var refuseScreenSetOn: Boolean = false
         @Volatile var refuseScreenSetOff: Boolean = false
+        @Volatile var requireAuth: Boolean = false
+        @Volatile var dropScreenSetReply: Boolean = false
         @Volatile var loseScreenSetOffReply: Boolean = false
         @Volatile var refuseSetConfig: Boolean = false
         @Volatile var refuseAutoDimSetConfig: Boolean = false
+        @Volatile var refuseScreenSaverSetConfig: Boolean = false
+        @Volatile var refuseAutoOffSetConfig: Boolean = false
         @Volatile var sysfsReadable: Boolean = true
         /** When false, Android `Settings.System` writes do not drive sysfs (e.g. DPC no-op). */
         @Volatile var androidDrivesSysfs: Boolean = true
@@ -63,7 +74,12 @@ class ShellyVendorRpcQuirksTest {
                 val method = exchange.requestURI.path.substringAfter("/rpc/")
                 val rawQuery = exchange.requestURI.rawQuery.orEmpty()
                 rpcCalls += if (rawQuery.isEmpty()) method else "$method?$rawQuery"
-                val (code, body) = handleRpc(method, rawQuery)
+                if (method == "Ui.Screen.Set" && dropScreenSetReply) {
+                    if (rawQuery.contains("on=false")) overlayVisible = true
+                    exchange.close()
+                    return@createContext
+                }
+                val (code, body) = if (requireAuth) 401 to """{"auth_type":"digest"}""" else handleRpc(method, rawQuery)
                 val bytes = body.toByteArray()
                 exchange.sendResponseHeaders(code, bytes.size.toLong())
                 exchange.responseBody.use { it.write(bytes) }
@@ -75,8 +91,11 @@ class ShellyVendorRpcQuirksTest {
 
         private fun handleRpc(method: String, rawQuery: String): Pair<Int, String> = when (method) {
             "Ui.GetConfig" -> {
+                val autoOffPart = autoOffEnable?.let { ""","auto_off":{"enable":$it,"by_lux":false,"timeout":0}""" }.orEmpty()
                 val autoDimPart = autoDimEnable?.let { ""","auto_dim":{"enable":$it,"timeout":5}""" }.orEmpty()
-                200 to """{"brightness":{"auto":$autoBrightness,"level":$configuredLevelPct}$autoDimPart}"""
+                val screenSaverPart = screenSaverEnable?.let { ""","screen_saver":{"enable":$it,"timeout":20,"priority_element":"CLOCK"}""" }.orEmpty()
+                val legacyTopLevelPart = legacyTopLevelAutoDimEnable?.let { ""","auto_dim":{"enable":$it,"timeout":5}""" }.orEmpty()
+                200 to """{"brightness":{"auto":$autoBrightness,"level":$configuredLevelPct,"min_level":3$autoOffPart$autoDimPart},"lock_type":"none","disable_gestures_when_locked":false,"use_F":false$screenSaverPart,"relay_state_overlay":{"enable":true,"always_visible":false}$legacyTopLevelPart}"""
             }
             "Ui.Screen.Set" -> {
                 val on = rawQuery.contains("on=true")
@@ -106,7 +125,17 @@ class ShellyVendorRpcQuirksTest {
             "Ui.SetConfig" -> {
                 val decoded = URLDecoder.decode(rawQuery.substringAfter("config=", ""), "UTF-8")
                 val json = JSONObject(decoded)
-                if (refuseSetConfig || (refuseAutoDimSetConfig && json.has("auto_dim"))) {
+                val nestedAutoDim = json.optJSONObject("brightness")?.has("auto_dim") == true
+                val nestedAutoOff = json.optJSONObject("brightness")?.has("auto_off") == true
+                val hasScreenSaver = json.has("screen_saver")
+                if (refuseSetConfig ||
+                    (refuseAutoDimSetConfig && nestedAutoDim) ||
+                    (refuseAutoOffSetConfig && nestedAutoOff) ||
+                    (refuseScreenSaverSetConfig && hasScreenSaver) ||
+                    (nestedAutoDim && autoDimEnable == null) ||
+                    (nestedAutoOff && autoOffEnable == null) ||
+                    (hasScreenSaver && screenSaverEnable == null)
+                ) {
                     200 to """{"code":-1,"message":"refused"}"""
                 } else {
                     onSetConfig(json)
@@ -118,9 +147,15 @@ class ShellyVendorRpcQuirksTest {
                             // Quirk 1: Ui.SetConfig writes sysfs unconditionally regardless of overlayVisible.
                             sysfs = ((configuredLevelPct * 255 + 50) / 100).coerceIn(1, 255)
                         }
+                        b.optJSONObject("auto_dim")?.let { ad ->
+                            if (ad.has("enable")) autoDimEnable = ad.getBoolean("enable")
+                        }
+                        b.optJSONObject("auto_off")?.let { ao ->
+                            if (ao.has("enable")) autoOffEnable = ao.getBoolean("enable")
+                        }
                     }
-                    json.optJSONObject("auto_dim")?.let { ad ->
-                        if (ad.has("enable")) autoDimEnable = ad.getBoolean("enable")
+                    json.optJSONObject("screen_saver")?.let { ss ->
+                        if (ss.has("enable")) screenSaverEnable = ss.getBoolean("enable")
                     }
                     200 to "{}"
                 }
@@ -136,10 +171,11 @@ class ShellyVendorRpcQuirksTest {
             }
         }
 
-        fun vendorScreen(config: Config): VendorScreen {
-            val rpc = LocalRpcVendorScreen(port, config.vendorBrightnessCustody())
+        fun vendorScreen(config: Config, isLockedFirmware: () -> Boolean = { false }): VendorScreen {
+            val rpc = LocalRpcVendorScreen(port, config.vendorBrightnessCustody(), isLockedFirmware)
             return object : VendorScreen {
                 override fun set(on: Boolean): Boolean = rpc.set(on)
+                override fun setOutcome(on: Boolean) = rpc.setOutcome(on)
                 override fun level(): Int? = if (sysfsReadable) sysfs else null
                 override fun holdBrightness(): Boolean = rpc.holdBrightness()
                 override fun holdBrightness(whileHeld: () -> Unit): Boolean = rpc.holdBrightness(whileHeld)
@@ -415,10 +451,15 @@ class ShellyVendorRpcQuirksTest {
                     ScreenOff.VENDOR_RPC, nap = {}, vendor = vendor,
                 )
 
-                // Initial takeover disables auto_dim alongside brightness.auto.
+                // Initial takeover disables brightness.auto_dim alongside brightness.auto, never top-level.
                 assertTrue(vendor.holdBrightness())
                 assertEquals(false, stargate.autoDimEnable)
                 assertFalse(stargate.autoBrightness)
+                assertTrue("must never send top-level auto_dim", stargate.setConfigPayloads.none { it.has("auto_dim") })
+                assertTrue(
+                    "must send auto_dim inside brightness",
+                    stargate.setConfigPayloads.any { it.optJSONObject("brightness")?.optJSONObject("auto_dim")?.optBoolean("enable") == false },
+                )
 
                 // Launcher restarts / resets auto_dim back to true while brightness.auto stays false and level matches.
                 stargate.autoDimEnable = true
@@ -430,12 +471,316 @@ class ShellyVendorRpcQuirksTest {
                 assertTrue(vendor.holdBrightness { sc.restoreLevelOverVendor() })
                 assertEquals("launcher restart hold re-asserts auto_dim off", false, stargate.autoDimEnable)
 
-                // Removal restores the owner's original auto_dim value and fences future runtime holds.
+                // Removal restores the owner's original brightness.auto_dim value and fences future runtime holds.
                 val rpc = LocalRpcVendorScreen(stargate.port, Config(storage.instance).vendorBrightnessCustody())
                 assertEquals("restored", rpc.restoreBrightness())
                 assertEquals("owner's original auto_dim restored", originalAutoDim, stargate.autoDimEnable)
+                assertTrue("restore must never send top-level auto_dim", stargate.setConfigPayloads.none { it.has("auto_dim") })
                 assertFalse("removal fences subsequent holdBrightness", vendor.holdBrightness())
             }
+        }
+    }
+
+    /** Top-level `auto_dim` is not a real Shelly key and must neither be read nor written; 2.5.4 omits `brightness.auto_dim`. */
+    @Test fun topLevelAutoDimIsIgnoredAnd254ShapeWithoutAutoDimLeavesItAbsent() {
+        FakeStargateRpc(
+            initialSysfs = 100,
+            initialSetting = 100,
+            initialAuto = true,
+            initialAutoDim = null,
+            initialAutoOff = false,
+            initialScreenSaver = false,
+        ).use { stargate ->
+            stargate.legacyTopLevelAutoDimEnable = true
+            val storage = fakePreferences()
+            val config = Config(storage.instance).also { it.initializeVendorBrightnessCustody() }
+            val rpc = LocalRpcVendorScreen(stargate.port, config.vendorBrightnessCustody())
+
+            assertEquals("top-level auto_dim must not be parsed", null, rpc.autoDim())
+            assertTrue(rpc.holdBrightness())
+            assertFalse(stargate.autoBrightness)
+            assertEquals("custody must not record absent brightness.auto_dim", null, config.vendorBrightnessCustody().readAutoDim())
+            assertTrue("must never send top-level auto_dim", stargate.setConfigPayloads.none { it.has("auto_dim") })
+            assertTrue("must not send brightness.auto_dim when absent", stargate.setConfigPayloads.none { it.optJSONObject("brightness")?.has("auto_dim") == true })
+            assertEquals("restored", rpc.restoreBrightness())
+            assertTrue(stargate.autoBrightness)
+        }
+    }
+
+    /**
+     * On locked firmware (>= 2.8.6), `screen_saver.enable` and `brightness.auto_off.enable` are
+     * switched off only when present and on, saved durably first, re-asserted across periodic holds
+     * and live 2.8.5 -> 2.8.7 updates, and restored on removal (or refused/fenced when restore fails).
+     */
+    @Test fun lockedFirmwareDisablesAndRestoresScreenSaverAndAutoOffOnlyWhenPresentAndOn() {
+        // 1. Present and on on locked firmware: saved before writing, switched off, re-asserted, restored on removal.
+        FakeStargateRpc(
+            initialSysfs = 100,
+            initialSetting = 100,
+            initialAuto = true,
+            initialAutoDim = true,
+            initialAutoOff = true,
+            initialScreenSaver = true,
+        ).use { stargate ->
+            val storage = fakePreferences()
+            val config = Config(storage.instance).also { it.initializeVendorBrightnessCustody() }
+            val vendor = stargate.vendorScreen(config, isLockedFirmware = { true })
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.ACCESSIBILITY_LOCK, nap = {}, vendor = vendor,
+            )
+
+            // Commit failure must refuse BEFORE changing Shelly's settings.
+            storage.commitsSucceed.set(false)
+            assertFalse(vendor.holdBrightness())
+            assertEquals(true, stargate.screenSaverEnable)
+            assertEquals(true, stargate.autoOffEnable)
+            assertTrue("no Ui.SetConfig sent when custody write fails", stargate.setConfigPayloads.isEmpty())
+            storage.commitsSucceed.set(true)
+
+            assertTrue(vendor.holdBrightness())
+            assertEquals(false, stargate.autoBrightness)
+            assertEquals(false, stargate.autoDimEnable)
+            assertEquals(false, stargate.screenSaverEnable)
+            assertEquals(false, stargate.autoOffEnable)
+            assertEquals("active:true", config.vendorBrightnessCustody().readScreenSaver())
+            assertEquals("active:true", config.vendorBrightnessCustody().readAutoOff())
+            assertTrue(
+                "must write brightness.auto_off.enable=false and screen_saver.enable=false without timeout",
+                stargate.setConfigPayloads.any { payload ->
+                    val ao = payload.optJSONObject("brightness")?.optJSONObject("auto_off")
+                    val ss = payload.optJSONObject("screen_saver")
+                    ao?.optBoolean("enable") == false && !ao.has("timeout") &&
+                        ss?.optBoolean("enable") == false && !ss.has("timeout")
+                },
+            )
+
+            // Periodic hold re-asserts screen_saver and auto_off if re-enabled.
+            stargate.screenSaverEnable = true
+            stargate.autoOffEnable = true
+            sc.holdAgainstVendor()
+            assertEquals(false, stargate.screenSaverEnable)
+            assertEquals(false, stargate.autoOffEnable)
+
+            // Relight never writes screen_saver or auto_off.
+            stargate.setConfigPayloads.clear()
+            assertTrue(vendor.relight(128))
+            val relightPayload = stargate.setConfigPayloads.single()
+            assertFalse(relightPayload.has("screen_saver"))
+            assertFalse(relightPayload.getJSONObject("brightness").has("auto_off"))
+
+            // Failed restore on screen_saver or auto_off refuses removal, keeps fence, and succeeds on retry.
+            val rpc = LocalRpcVendorScreen(stargate.port, Config(storage.instance).vendorBrightnessCustody())
+            stargate.refuseScreenSaverSetConfig = true
+            assertEquals("unrestored", rpc.restoreBrightness())
+            assertFalse("failed restore fences runtime hold", vendor.holdBrightness())
+            stargate.refuseScreenSaverSetConfig = false
+            stargate.refuseAutoOffSetConfig = true
+            assertEquals("unrestored", rpc.restoreBrightness())
+            stargate.refuseAutoOffSetConfig = false
+
+            assertEquals("restored", rpc.restoreBrightness())
+            assertEquals(true, stargate.autoBrightness)
+            assertEquals(true, stargate.autoDimEnable)
+            assertEquals(true, stargate.screenSaverEnable)
+            assertEquals(true, stargate.autoOffEnable)
+            assertFalse("completed restore fences runtime hold", vendor.holdBrightness())
+        }
+
+        // 2. Present but already off, or absent, on locked firmware: untouched in RPC and custody.
+        for (present in listOf(true, false)) {
+            FakeStargateRpc(
+                initialSysfs = 100,
+                initialSetting = 100,
+                initialAuto = false,
+                initialAutoDim = null,
+                initialAutoOff = if (present) false else null,
+                initialScreenSaver = if (present) false else null,
+            ).use { stargate ->
+                val storage = fakePreferences()
+                val config = Config(storage.instance).also { it.initializeVendorBrightnessCustody() }
+                val rpc = LocalRpcVendorScreen(stargate.port, config.vendorBrightnessCustody(), isLockedFirmware = { true })
+                assertTrue(rpc.holdBrightness())
+                assertEquals(null, config.vendorBrightnessCustody().readScreenSaver())
+                assertEquals(null, config.vendorBrightnessCustody().readAutoOff())
+                assertTrue(
+                    "must not write screen_saver when absent or already off (present=$present)",
+                    stargate.setConfigPayloads.none { it.has("screen_saver") },
+                )
+                assertTrue(
+                    "must not write brightness.auto_off when absent or already off (present=$present)",
+                    stargate.setConfigPayloads.none { it.optJSONObject("brightness")?.has("auto_off") == true },
+                )
+            }
+        }
+
+        // 3. Unlocked firmware (2.8.5) leaves screen_saver and auto_off untouched; live update to 2.8.7 disables & restores them.
+        FakeStargateRpc(
+            initialSysfs = 100,
+            initialSetting = 100,
+            initialAuto = false,
+            initialAutoDim = true,
+            initialAutoOff = true,
+            initialScreenSaver = true,
+        ).use { stargate ->
+            var locked = false
+            val storage = fakePreferences()
+            val config = Config(storage.instance).also { it.initializeVendorBrightnessCustody() }
+            val vendor = stargate.vendorScreen(config, isLockedFirmware = { locked })
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), FakeWakeTap(),
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = vendor,
+            )
+
+            assertTrue(vendor.holdBrightness())
+            assertEquals("2.8.5 must leave screen_saver untouched", true, stargate.screenSaverEnable)
+            assertEquals("2.8.5 must leave brightness.auto_off untouched", true, stargate.autoOffEnable)
+            assertEquals(null, config.vendorBrightnessCustody().readScreenSaver())
+            assertEquals(null, config.vendorBrightnessCustody().readAutoOff())
+            assertEquals("2.8.5 periodic hold sees nothing active", false, vendor.vendorDimmerActive())
+
+            // Live 2.8.5 -> 2.8.7 update while running: periodic hold switches them off and saves originals.
+            locked = true
+            sc.holdAgainstVendor()
+            assertEquals(false, stargate.screenSaverEnable)
+            assertEquals(false, stargate.autoOffEnable)
+            assertEquals("active:true", config.vendorBrightnessCustody().readScreenSaver())
+            assertEquals("active:true", config.vendorBrightnessCustody().readAutoOff())
+
+            // Removal restores every saved value.
+            val rpc = LocalRpcVendorScreen(stargate.port, Config(storage.instance).vendorBrightnessCustody())
+            assertEquals("restored", rpc.restoreBrightness())
+            assertEquals(true, stargate.autoDimEnable)
+            assertEquals(true, stargate.screenSaverEnable)
+            assertEquals(true, stargate.autoOffEnable)
+        }
+
+        // 4. Both custody keys are withheld from same-panel and cross-panel backup restores.
+        val rows = listOf(
+            io.panelassistant.android.persistence.ConfigVault.StateRow("config", "device_local_vendor_screen_saver_custody", "string", "active:true", 1L),
+            io.panelassistant.android.persistence.ConfigVault.StateRow("config", "device_local_vendor_auto_off_custody", "string", "active:true", 1L),
+        )
+        for (samePanel in listOf(true, false)) {
+            assertTrue(io.panelassistant.android.persistence.StateBackupPolicy.restorableRows(rows, samePanel).isEmpty())
+        }
+    }
+
+    /**
+     * Once captured on locked firmware, later holds must select only currently present and enabled
+     * keys: if screensaver returns while auto_off disappeared (or vice versa), do not write the
+     * unavailable setting.
+     */
+    @Test fun lockedFirmwareHoldOnlyWritesCurrentlyPresentEnabledKeysWhenSettingDisappears() {
+        FakeStargateRpc(
+            initialSysfs = 100,
+            initialSetting = 100,
+            initialAuto = false,
+            initialAutoDim = true,
+            initialAutoOff = true,
+            initialScreenSaver = true,
+        ).use { stargate ->
+            val storage = fakePreferences()
+            val config = Config(storage.instance).also { it.initializeVendorBrightnessCustody() }
+            val rpc = LocalRpcVendorScreen(stargate.port, config.vendorBrightnessCustody(), isLockedFirmware = { true })
+
+            assertTrue(rpc.holdBrightness())
+            assertEquals(false, stargate.screenSaverEnable)
+            assertEquals(false, stargate.autoOffEnable)
+
+            // Screensaver returns on, while auto_off has disappeared from Ui.GetConfig.
+            stargate.screenSaverEnable = true
+            stargate.autoOffEnable = null
+            stargate.setConfigPayloads.clear()
+            assertTrue("hold must succeed without writing vanished auto_off", rpc.holdBrightness())
+            assertEquals(false, stargate.screenSaverEnable)
+            assertEquals("vanished auto_off must stay absent", null, stargate.autoOffEnable)
+            assertEquals(1, stargate.setConfigPayloads.size)
+            val payload1 = stargate.setConfigPayloads.single()
+            assertEquals(false, payload1.optJSONObject("screen_saver")?.optBoolean("enable"))
+            assertFalse("must not send absent brightness.auto_off", payload1.getJSONObject("brightness").has("auto_off"))
+
+            // Reverse: auto_off returns on while screen_saver disappeared.
+            stargate.autoOffEnable = true
+            stargate.screenSaverEnable = null
+            stargate.setConfigPayloads.clear()
+            assertTrue("hold must succeed without writing vanished screen_saver", rpc.holdBrightness())
+            assertEquals(false, stargate.autoOffEnable)
+            assertEquals("vanished screen_saver must stay absent", null, stargate.screenSaverEnable)
+            val payload2 = stargate.setConfigPayloads.single()
+            assertEquals(false, payload2.getJSONObject("brightness").optJSONObject("auto_off")?.optBoolean("enable"))
+            assertFalse("must not send absent screen_saver", payload2.has("screen_saver"))
+
+            // When both are present and already off, neither key is resent.
+            stargate.screenSaverEnable = false
+            stargate.autoOffEnable = false
+            stargate.setConfigPayloads.clear()
+            assertTrue(rpc.holdBrightness())
+            val payload3 = stargate.setConfigPayloads.single()
+            assertFalse("must not resend already-off screen_saver", payload3.has("screen_saver"))
+            assertFalse("must not resend already-off brightness.auto_off", payload3.getJSONObject("brightness").has("auto_off"))
+        }
+    }
+
+    /** A Shelly password refusal (HTTP 401) must fail holdBrightness cleanly without stopping the dashboard from opening. */
+    @Test fun shellyPassword401RefusalDoesNotStopDashboardFromOpeningOnLockedFirmware() {
+        FakeStargateRpc(
+            initialSysfs = 100,
+            initialSetting = 100,
+            initialAuto = true,
+            initialAutoOff = true,
+            initialScreenSaver = true,
+        ).use { stargate ->
+            stargate.requireAuth = true
+            val storage = fakePreferences()
+            val config = Config(storage.instance).also { it.initializeVendorBrightnessCustody() }
+            val rpc = LocalRpcVendorScreen(stargate.port, config.vendorBrightnessCustody(), isLockedFirmware = { true })
+            var onUpRan = 0
+            var dashboardOpened = 0
+            var holdResult: Boolean? = null
+            val service = io.panelassistant.android.device.VendorService(
+                io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+                "${io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE}.activities.MainActivity",
+                stargate.port,
+            )
+            val starter = VendorServiceStarter(
+                service = service,
+                seams = object : VendorServiceStarter.Seams {
+                    override fun listening(port: Int) = true
+                    override fun canDrawOverlays() = true
+                    override fun interactive() = true
+                    override fun addCover() = true
+                    override fun removeCover() {}
+                    override fun startVendor(service: io.panelassistant.android.device.VendorService) { error("must not start Stargate") }
+                    override fun bringDashboardBack() { dashboardOpened++ }
+                    override fun dashboardInFront() = true
+                    override fun now() = 0L
+                    override fun sleep(ms: Long) {}
+                    override fun stopping() = false
+                },
+                executor = { it.run() },
+                onUp = {
+                    onUpRan++
+                    holdResult = rpc.holdBrightness()
+                },
+                allowLaunch = { candidate -> io.panelassistant.android.effectiveVendorServiceForStartup(candidate, "2.8.7-ae4f77ca9") != null },
+                openDashboardOnLockedHome = { candidate ->
+                    io.panelassistant.android.shouldOpenDashboardAboveLockedVendorHome(
+                        candidate,
+                        "2.8.7-ae4f77ca9",
+                        io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+                        homeHandedBack = false,
+                    )
+                },
+            )
+
+            starter.request(atServiceStart = true)
+            assertEquals(1, onUpRan)
+            assertEquals("HTTP 401 password refusal must return false from holdBrightness", false, holdResult)
+            assertEquals("HTTP 401 refusal must not stop dashboard from opening", 1, dashboardOpened)
+            assertEquals("must not record screen_saver custody on 401", null, config.vendorBrightnessCustody().readScreenSaver())
+            assertEquals("must not record auto_off custody on 401", null, config.vendorBrightnessCustody().readAutoOff())
+            assertEquals(true, stargate.screenSaverEnable)
+            assertEquals(true, stargate.autoOffEnable)
         }
     }
 
@@ -643,7 +988,8 @@ class ShellyVendorRpcQuirksTest {
             assertTrue(rpc.relight(128))
             assertEquals(1, stargate.setConfigPayloads.size)
             val payload = stargate.setConfigPayloads.single()
-            assertFalse("relight must never send auto_dim", payload.has("auto_dim"))
+            assertFalse("relight must never send top-level auto_dim", payload.has("auto_dim"))
+            assertFalse("relight must never send brightness.auto_dim", payload.getJSONObject("brightness").has("auto_dim"))
             assertFalse("relight must never send brightness.auto", payload.getJSONObject("brightness").has("auto"))
             assertEquals(50, payload.getJSONObject("brightness").getInt("level"))
         }
@@ -841,6 +1187,194 @@ class ShellyVendorRpcQuirksTest {
             stargate.sysfs = 153
             assertTrue(sc.reconcilePhysicalWake())
             assertEquals(153, stargate.androidSetting)
+        }
+    }
+
+    /**
+     * Shelly with authentication/password enabled answers HTTP 401 on loopback while the backlight
+     * still reads lit: nothing was blanked, so `sleepByVendor` must take the Android-sleep fallback
+     * (never leaving a lit panel stuck with a frozen dashboard and armed touch overlay).
+     */
+    @Test fun shellyPassword401OnLitPanelFallsBackToAndroidSleep() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.requireAuth = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakingPower = object : io.panelassistant.android.platform.ScreenPower by power {
+                override fun pulseWake() { power.pulseWake(); power.interactive = true }
+            }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), wakingPower, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertEquals(ScreenOff.SCREEN_TIMEOUT, sc.routeSelection().selected)
+            assertFalse("Android sleeps via fallback", power.interactive)
+            assertFalse("wake overlay is disarmed once handed to Android sleep", wakeTap.armed)
+            assertTrue("no undo Ui.Screen.Set(on=true) needed after explicit refusal", stargate.rpcCalls.none { it.contains("on=true") })
+            assertTrue(sc.wake())
+            assertTrue("panel wakes cleanly", power.interactive)
+            assertFalse(sc.isIntendedOff())
+        }
+    }
+
+    /**
+     * Explicit JSON RPC error body on `Ui.Screen.Set(on=false)` while the backlight reads lit
+     * likewise proves Stargate refused without raising its overlay, so Android sleep takes over.
+     */
+    @Test fun rpcErrorBodyRefusalOnLitPanelFallsBackToAndroidSleep() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.refuseScreenSetOff = true
+            stargate.refuseScreenSetOn = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertEquals(ScreenOff.SCREEN_TIMEOUT, sc.routeSelection().selected)
+            assertFalse("Android sleeps via fallback", power.interactive)
+            assertFalse("wake overlay is disarmed", wakeTap.armed)
+        }
+    }
+
+    /**
+     * Explicit HTTP 401 when the backlight is already dark or unreadable must NOT hand off to
+     * Android sleep while Stargate is reachable and cannot confirm dismissal.
+     */
+    @Test fun shellyPassword401WhileDarkOrUnreadableDoesNotHandOffToAndroidSleep() {
+        for (readable in listOf(true, false)) {
+            FakeStargateRpc(initialSysfs = if (readable) 0 else 150, initialSetting = 150).use { stargate ->
+                stargate.sysfsReadable = readable
+                stargate.requireAuth = true
+                val config = newConfig()
+                val power = FakeScreenPower().apply { canWrite = true }
+                val wakeTap = FakeWakeTap()
+                val sc = ScreenController(
+                    stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                    ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+                )
+                sc.sleep()
+                assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+                assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+                assertTrue("touch wake stays armed (readable=$readable)", wakeTap.armed)
+                assertEquals("no Android sleep handoff (readable=$readable)", 0, power.timeoutWrites)
+            }
+        }
+    }
+
+    /**
+     * True lost HTTP reply (connection closed with no response while Stargate stays reachable) may
+     * have raised the overlay even if sysfs still reads lit (e.g. fading out): keep the 2a8470cb6
+     * unresolved guard and never hand off to Android sleep or write Android settings.
+     */
+    @Test fun trueLostReplyOnLitPanelKeepsUnresolvedGuardWithoutAndroidSleep() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.dropScreenSetReply = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            stargate.androidSettingWrites.clear()
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+            assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+            assertTrue("touch wake stays armed", wakeTap.armed)
+            assertTrue("visible dashboard stays running while lit", BuiltinDashboard.screenAwakeNow)
+            assertTrue("no Android-only setting write", stargate.androidSettingWrites.isEmpty())
+            assertEquals("no Android sleep handoff", 0, power.timeoutWrites)
+
+            // Once Stargate answers again while the panel is still lit (even at Stargate's own level),
+            // periodic hold resolves the unresolved off, restores the app's level, and disarms the tap.
+            stargate.sysfs = 128
+            stargate.dropScreenSetReply = false
+            sc.holdAgainstVendor()
+            assertFalse("unresolved lit off cleared once vendor answers", sc.isIntendedOff())
+            assertFalse("wake overlay disarmed once resolved", wakeTap.armed)
+            assertFalse("vendor overlay dismissed", stargate.overlayVisible)
+            assertEquals("app's level restored over vendor's own", 150, stargate.sysfs)
+        }
+    }
+
+    /**
+     * When external-lit reconciliation dismisses Stargate's overlay on a panel Stargate lit at its
+     * own level (128 vs app setting 150), it puts the app's commanded level back before reporting ON.
+     */
+    @Test fun reconcileObservedLitRestoresCommandedLevelOverVendorsOwn() {
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            val config = newConfig()
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), FakeScreenPower(), FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertEquals(0, stargate.sysfs)
+            stargate.sysfs = 128
+            assertTrue(sc.reconcileObservedLit(sc.currentOffGeneration()))
+            assertFalse(sc.isIntendedOff())
+            assertFalse(wakeTap.armed)
+            assertEquals("commanded 150 restored over vendor's 128", 150, stargate.sysfs)
+        }
+    }
+
+    /**
+     * When a previous vendor off may still have Stargate's screen-off overlay up (either after a
+     * lost OFF reply while lit, or after a confirmed off whose sysfs was lit externally behind the
+     * overlay), a repeat OFF that receives HTTP 401 must NOT bypass undo or hand off to Android
+     * sleep: doing so would disarm the wake overlay while Stargate's minute tick can still blank it.
+     */
+    @Test fun repeatOff401WithPriorVendorOverlayKeepsUnresolvedGuardWithoutAndroidSleep() {
+        // Case 1: first OFF loses its reply while Stargate raised its overlay and sysfs still reads lit.
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.dropScreenSetReply = true
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertTrue("first off raised Stargate's overlay", stargate.overlayVisible)
+            assertTrue(sc.isIntendedOff())
+
+            // Repeat OFF receives HTTP 401 while still lit: must stay on undo/unresolved path.
+            stargate.dropScreenSetReply = false
+            stargate.requireAuth = true
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+            assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+            assertTrue("touch wake stays armed while prior overlay may be up", wakeTap.armed)
+            assertEquals("no Android sleep handoff behind prior overlay", 0, power.timeoutWrites)
+            assertTrue("Android stays interactive", power.interactive)
+        }
+
+        // Case 2: confirmed vendor OFF whose sysfs was lit externally behind Stargate's overlay, then 401 repeat OFF.
+        FakeStargateRpc(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            val config = newConfig()
+            val power = FakeScreenPower().apply { canWrite = true }
+            val wakeTap = FakeWakeTap()
+            val sc = ScreenController(
+                stargate.backlight(), power, FakeRootShell(runResult = false), FakeDaemon(), wakeTap,
+                ScreenOff.VENDOR_RPC, nap = {}, vendor = stargate.vendorScreen(config),
+            )
+            assertEquals(SleepOutcome.APPLIED, sc.sleep())
+            assertTrue(stargate.overlayVisible)
+            stargate.sysfs = 128
+            stargate.requireAuth = true
+
+            assertEquals(SleepOutcome.REFUSED, sc.sleep())
+            assertEquals(ScreenOff.VENDOR_RPC, sc.routeSelection().selected)
+            assertEquals(ScreenController.REASON_VENDOR_UNRESOLVED, sc.routeSelection().reason)
+            assertTrue("touch wake stays armed while prior overlay is up", wakeTap.armed)
+            assertEquals("no Android sleep handoff", 0, power.timeoutWrites)
         }
     }
 }

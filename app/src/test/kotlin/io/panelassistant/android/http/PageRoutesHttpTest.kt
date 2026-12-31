@@ -11,6 +11,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import io.panelassistant.android.BuildConfig
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -20,6 +21,7 @@ import org.junit.Test
 import java.io.File
 
 class PageRoutesHttpTest {
+    private val localEditor = !BuildConfig.ENTITY_FILTER_CENTRAL_ONLY
 
     @Test fun `retired profile console is no longer served by the panel`() {
         PaneldServerHttpFixture().use { fixture ->
@@ -195,7 +197,11 @@ class PageRoutesHttpTest {
                     header(HttpHeaders.Host, "elsewhere.example")
                 }
                 assertEquals(HttpStatusCode.Forbidden, refused.status)
-                assertEquals("host not allowed\n", refused.bodyAsText())
+                assertTrue(refused.bodyAsText(), refused.bodyAsText().contains("use the panel’s IP address"))
+                assertFalse(refused.bodyAsText().contains("Pickles"))
+                val refusedMachine = client.get("/missing-page") { header(HttpHeaders.Host, "elsewhere.example") }
+                assertEquals(HttpStatusCode.Forbidden, refusedMachine.status)
+                assertEquals("host not allowed\n", refusedMachine.bodyAsText())
                 val crossSite = client.post("/missing-page") {
                     header(HttpHeaders.Accept, "text/html")
                     header(HttpHeaders.Origin, "http://elsewhere.example")
@@ -293,17 +299,42 @@ class PageRoutesHttpTest {
                     header(HttpHeaders.Cookie, "wiz_escape=1")
                 }
                 val disabled = entities()
-                assertEquals(HttpStatusCode.OK, disabled.status)
+                val editorStatus = if (localEditor) HttpStatusCode.OK else HttpStatusCode.Gone
+                assertEquals(editorStatus, disabled.status)
+                if (!localEditor) assertEquals("gone", JSONObject(disabled.bodyAsText()).getString("error"))
                 assertFalse(disabled.bodyAsText().contains("id=\"entity-status\""))
                 fixture.enableEntityPage()
                 val enabled = entities()
-                assertEquals(HttpStatusCode.OK, enabled.status)
+                assertEquals(editorStatus, enabled.status)
                 val html = enabled.bodyAsText()
-                assertTrue(html.contains("id=\"entity-status\""))
+                if (!localEditor) assertEquals("gone", JSONObject(html).getString("error"))
+                assertEquals(localEditor, html.contains("id=\"entity-status\""))
                 for (table in listOf("current", "suggested", "review")) {
-                    assertTrue(html.contains("data-table=\"$table\""))
+                    assertEquals(localEditor, html.contains("data-table=\"$table\""))
                 }
-                assertTrue(html.contains("src=\"assets/entities.js\""))
+                for (rule in listOf("static", "runtime")) {
+                    assertEquals(localEditor, html.contains("id=\"entity-auto-$rule\" disabled"))
+                }
+                assertEquals(localEditor, html.contains("src=\"assets/entities.js\""))
+            }
+        }
+    }
+
+    @Test fun `every page keeps keyboard focus across its redraws`() {
+        PaneldServerHttpFixture().use { fixture ->
+            fixture.enablePages()
+            fixture.enableWarmDashboard()
+            fixture.enableConfigurePage()
+            fixture.enableInstallPage()
+            fixture.enableEntityPage()
+            testApplication {
+                application { fixture.server.mount(this) }
+                for (path in listOf("", "configure", "install", "entities", "setup")) {
+                    val html = client.get("/$path?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
+                    val copies = if (path == "entities" && !localEditor) 0 else 1
+                    assertEquals("/$path focus scripts", copies, html.split("<script src=\"assets/keep-focus.js\"></script>").size - 1)
+                }
+                assertTrue(client.get("/assets/keep-focus.js").bodyAsText().contains("KeepFocus"))
             }
         }
     }
@@ -328,7 +359,8 @@ class PageRoutesHttpTest {
                     val firstPageScript = Regex("<script src=\"(?:info\\.js|assets/(?:configure|install|entities)[^\"]*)\"").find(html)
                     if (firstPageScript != null) assertTrue("/$path loads it before its page scripts", html.indexOf(tag) < firstPageScript.range.first)
                 }
-                assertEquals(listOf("", "configure", "install", "entities"), masonry)
+                val expected = listOf("", "configure", "install") + if (localEditor) listOf("entities") else emptyList()
+                assertEquals(expected, masonry)
             }
         }
     }
@@ -345,6 +377,18 @@ class PageRoutesHttpTest {
                     val response = client.get("/$path?lang=zh-Hans") {
                         header(HttpHeaders.Cookie, "wiz_escape=1")
                     }
+                    val refused = client.get("/$path") {
+                        header(HttpHeaders.Cookie, "wiz_escape=1")
+                        header(HttpHeaders.Host, "elsewhere.example")
+                    }
+                    assertEquals(HttpStatusCode.Forbidden, refused.status)
+                    assertEquals("host not allowed\n", refused.bodyAsText())
+                    if (path == "entities" && !localEditor) {
+                        assertEquals(HttpStatusCode.Gone, response.status)
+                        assertEquals("DENY", response.headers["X-Frame-Options"])
+                        assertEquals("gone", JSONObject(response.bodyAsText()).getString("error"))
+                        continue
+                    }
                     assertEquals(path, HttpStatusCode.OK, response.status)
                     assertEquals("text/html; charset=UTF-8", response.headers[HttpHeaders.ContentType])
                     val html = response.bodyAsText()
@@ -356,7 +400,7 @@ class PageRoutesHttpTest {
                         val bridge = html.substringAfter("<script id=\"ha-i18n\" type=\"application/json\">")
                             .substringBefore("</script>")
                         val strings = org.json.JSONObject(bridge).getJSONObject("strings")
-                        assertTrue(strings.getString("configure.area.local_override_ha").contains("{area}"))
+                        assertTrue(strings.getString("configure.area.unavailable").contains("Panel Assistant"))
                     }
                     // The header carries the brand lock-up: the name drawn inline from the brand asset set, and the build.
                     val brand = html.substringAfter("<span class=\"brand\">").substringBefore("</h1>")
@@ -364,12 +408,6 @@ class PageRoutesHttpTest {
                     assertTrue(path, brand.contains(">${io.panelassistant.android.appVersion()}</small>"))
                     assertEquals("DENY", response.headers["X-Frame-Options"])
                     assertTrue(response.headers.getAll(HttpHeaders.Vary).orEmpty().joinToString().contains("Accept-Language"))
-                    val refused = client.get("/$path") {
-                        header(HttpHeaders.Cookie, "wiz_escape=1")
-                        header(HttpHeaders.Host, "elsewhere.example")
-                    }
-                    assertEquals(HttpStatusCode.Forbidden, refused.status)
-                    assertEquals("host not allowed\n", refused.bodyAsText())
                 }
                 val setup = client.get("/setup?lang=en").bodyAsText()
                 assertTrue(setup.contains("href=\"configure?lang=en\""))

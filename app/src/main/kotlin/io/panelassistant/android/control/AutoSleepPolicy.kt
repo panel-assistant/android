@@ -86,7 +86,7 @@ internal object AutoSleepPolicyReducer {
             sources = sourceIds.associateWith { AutoSleepSourceState.UNAVAILABLE },
             learnedLeaseMs = config.learnedLeaseMs.coerceIn(MIN_AUTO_SLEEP_LEASE_MS, MAX_AUTO_SLEEP_LEASE_MS),
             proximityExtensionMs = config.qualifiedProximityExtensionMs.coerceIn(0L, MAX_PROXIMITY_EXTENSION_MS),
-            fixedLeaseMs = config.fixedLeaseMs?.coerceIn(5_000L, 86_400_000L),
+            fixedLeaseMs = config.fixedLeaseMs,
             startsAsleep = config.startsAsleep,
         )
     }
@@ -94,13 +94,14 @@ internal object AutoSleepPolicyReducer {
         require(event.atMs >= 0L) { "Auto-sleep event time must be non-negative" }
         val current = previous.copy(lastEventAtMs = maxOf(event.atMs, previous.lastEventAtMs ?: 0L))
         val next = when (event) {
-            is AutoSleepEvent.SourcesHydrated ->
-                sources(current, event.states, event.feed, event.activityMarker).copy(sleepFollowsLight = false)
-            is AutoSleepEvent.Touch -> touch(current.copy(sleepFollowsLight = false), event.wokeOwnedAutomaticSleep)
+            is AutoSleepEvent.SourcesHydrated -> sources(current, event.states, event.feed, event.activityMarker).let {
+                if (decision(it).output == AutoSleepOutput.ALLOW_SLEEP) it else it.copy(sleepFollowsLight = false)
+            }
+            is AutoSleepEvent.Touch -> touch(current.copy(sleepFollowsLight = false, startsAsleep = false), event.wokeOwnedAutomaticSleep)
             is AutoSleepEvent.ScreenWoken ->
-                extend(current.copy(sleepFollowsLight = false), current.effectiveLeaseMs(), event.reason)
+                extend(current.copy(sleepFollowsLight = false, startsAsleep = false), current.effectiveLeaseMs(), event.reason)
             is AutoSleepEvent.QualifiedProximity -> if (current.proximityExtensionMs == 0L) current else {
-                extend(current.copy(sleepFollowsLight = false), current.proximityExtensionMs, AutoSleepReason.PROXIMITY_ACTIVITY)
+                extend(current.copy(sleepFollowsLight = false, startsAsleep = false), current.proximityExtensionMs, AutoSleepReason.PROXIMITY_ACTIVITY)
             }
             is AutoSleepEvent.AutomaticSleepRecorded ->
                 if (decision(current).output == AutoSleepOutput.ALLOW_SLEEP) {
@@ -152,20 +153,26 @@ internal object AutoSleepPolicyReducer {
         }
         val changed = states != current.sources
         val activityChanged = marker != null && marker != priorMarker
+        val hadHealthy = current.sources.values.any { it != AutoSleepSourceState.UNAVAILABLE }
         var next = current.copy(
             sources = states.toMap(),
             feed = feed,
             activityMarker = marker,
+            startsAsleep = current.startsAsleep && !activityChanged,
         )
         val healthy = states.values.count { it != AutoSleepSourceState.UNAVAILABLE }
-        if (healthy == 0 || states.values.any { it == AutoSleepSourceState.ON }) {
+        if (healthy == 0) {
+            return next.copy(awakeUntilMs = null)
+        }
+        next = next.copy(startsAsleep = false)
+        if (states.values.any { it == AutoSleepSourceState.ON }) {
             return next.copy(awakeUntilMs = null)
         }
         // A new generation of a feed already hydrated is a reconnect, not activity: only the first
         // hydration, a changed source state or a new activity edge starts a lease.
         val anchor = when {
-            current.feed == null -> if (current.startsAsleep) null else current.lastEventAtMs
-            changed -> current.lastEventAtMs
+            current.feed == null -> if (!current.startsAsleep) current.lastEventAtMs else marker?.atMs
+            changed && !(current.startsAsleep && !hadHealthy) -> current.lastEventAtMs
             activityChanged -> marker.atMs
             else -> null
         } ?: return next

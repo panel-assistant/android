@@ -27,6 +27,7 @@ import io.panelassistant.android.R
 import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.builtInRendererReady
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.AccessibilityTapResult
 import io.panelassistant.android.platform.accessibilityLockScreenSupported
 import io.panelassistant.android.platform.dreamInFront
 import io.panelassistant.android.platform.accessibilityScreenshotGranted
@@ -73,12 +74,9 @@ class PanelAccessibilityService : AccessibilityService() {
     @Volatile private var setupEverCompleted: Boolean? = null
     @Volatile private var intendedChooserHome: ChooserHome? = null
 
-    private var homeAnswerReadGeneration = 0L
-
-    private fun answerWithConfiguredHome() {
-        val generation = ++homeAnswerReadGeneration
-        Thread {
-            val done = runCatching {
+    private fun answerWithConfiguredHome() = homeChooser.answerAfter(
+        read = {
+            runCatching {
                 val config = Config(this)
                 val homes = packageManager.queryIntentActivities(
                     Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
@@ -94,17 +92,19 @@ class PanelAccessibilityService : AccessibilityService() {
                 )
             }
                 .onFailure { Log.w(TAG, "could not read configured HOME and setup authority", it) }
-                .getOrNull() ?: return@Thread
-            mainHandler.post {
-                if (instance !== this || generation != homeAnswerReadGeneration ||
-                    !GuardDbProcessAdmission.ordinaryMutationsAllowed()) return@post
-                setupEverCompleted = done.first
-                intendedChooserHome = done.second
-                Log.i(TAG, "HOME chooser answer: setup ever completed=${done.first}; intended=${done.second?.activity?.component}")
-                runCatching { homeChooser.answer() }.onFailure { Log.w(TAG, "could not read the HOME chooser", it) }
-            }
-        }.start()
-    }
+                .getOrNull()
+        },
+        publish = { done ->
+            setupEverCompleted = done.first
+            intendedChooserHome = done.second
+            Log.i(TAG, "HOME chooser answer: setup ever completed=${done.first}; intended=${done.second?.activity?.component}")
+        },
+        live = { instance === this && GuardDbProcessAdmission.ordinaryMutationsAllowed() },
+        worker = { Thread(it).start() },
+        main = { turn ->
+            mainHandler.post { runCatching { turn.run() }.onFailure { Log.w(TAG, "could not read the HOME chooser", it) } }
+        },
+    )
 
     /**
      * Re-enable this service once per process when its connection predates window-content retrieval
@@ -403,19 +403,27 @@ class PanelAccessibilityService : AccessibilityService() {
         if (!GuardDbProcessAdmission.ordinaryMutationsAllowed()) return super.onKeyEvent(event)
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return super.onKeyEvent(event)
         val name = KeyEvent.keyCodeToString(event.keyCode)
-        Log.d(TAG, "key: $name device=${event.device?.name} scan=${event.scanCode} action=${event.action} repeat=${event.repeatCount}")
+        val device = event.device?.name
+        // A panel button can share a letter key's scan code with a connected keyboard.
+        val button = BUTTON_KEY.matches(name) ||
+            AccessibilityKeyRouter.buttons.any { it.deviceName == device && it.code == event.scanCode }
+        if (button) {
+            Log.d(TAG, "key: $name device=$device scan=${event.scanCode} action=${event.action} repeat=${event.repeatCount}")
+        }
         val consumed = AccessibilityKeyRouter.dispatch(
-            deviceName = event.device?.name,
+            deviceName = device,
             scanCode = event.scanCode,
             down = event.action == KeyEvent.ACTION_DOWN,
             repeatCount = event.repeatCount,
-            eventType = name,
+            // An undeclared event would leave a transport log entry for every character.
+            eventType = name.takeIf { button },
         )
         return consumed || super.onKeyEvent(event)
     }
 
     companion object : AccessibilityActions {
         private const val TAG = "ha-paneld/buttons"
+        private val BUTTON_KEY = Regex("KEYCODE_(F[0-9]+|FUNCTION|MEDIA_.*|VOLUME_.*|MUTE|POWER|HOME|BACK|DPAD_CENTER|UNKNOWN)|[0-9]+")
 
         // Set while the a11y service is connected; lets the command path perform global nav
         // actions (back/recents/home) with no root — performGlobalAction is an a11y capability.
@@ -577,9 +585,12 @@ class PanelAccessibilityService : AccessibilityService() {
          * Dispatch a short accessibility gesture and wait for its completion when called off-main, as
          * all production callers are. Completion matters to the navbar overlay: it stays non-touchable
          * until the injected tap has landed, avoiding a feedback loop into its own edge strip.
+         * Distinguishes a synchronous refusal before dispatch ([AccessibilityTapResult.NOT_DISPATCHED])
+         * from an accepted gesture that timed out or cancelled ([AccessibilityTapResult.SUBMITTED_UNCONFIRMED])
+         * so callers never inject a second tap after Android already accepted the first.
          */
-        override fun tap(x: Int, y: Int): Boolean {
-            val service = instance ?: return false
+        override fun tapDispatch(x: Int, y: Int): AccessibilityTapResult {
+            val service = instance ?: return AccessibilityTapResult.NOT_DISPATCHED
             val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
             val gesture = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 1))
@@ -599,11 +610,18 @@ class PanelAccessibilityService : AccessibilityService() {
             val handler = Handler(Looper.getMainLooper())
             val accepted = runCatching { service.dispatchGesture(gesture, callback, handler) }
                 .getOrDefault(false)
-            if (!accepted) return false
-            if (Looper.myLooper() == Looper.getMainLooper()) return true
-            return runCatching { done.await(GESTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS) && completed.get() }
-                .getOrDefault(false)
+            if (!accepted) return AccessibilityTapResult.NOT_DISPATCHED
+            if (Looper.myLooper() == Looper.getMainLooper()) return AccessibilityTapResult.COMPLETED
+            val finished = try {
+                done.await(GESTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS) && completed.get()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            return if (finished) AccessibilityTapResult.COMPLETED else AccessibilityTapResult.SUBMITTED_UNCONFIRMED
         }
+
+        override fun tap(x: Int, y: Int): Boolean = tapDispatch(x, y) == AccessibilityTapResult.COMPLETED
 
         override fun canScreenshot(): Boolean =
             accessibilityScreenshotGranted(Build.VERSION.SDK_INT, instance?.serviceInfo?.capabilities)

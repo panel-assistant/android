@@ -41,7 +41,7 @@ class WakeWordLoadFailureTest {
         val factory = MicroWakeWordEngineFactory(load = { id ->
             if (id == "hey_jarvis") throw failure
             LoadedWakeWordModel(config(id), first)
-        })
+        }, speechHolds = { emptySet() })
 
         val thrown = runCatching { factory.create(listOf("okay_nabu", "hey_jarvis")) {} }.exceptionOrNull()
 
@@ -54,7 +54,7 @@ class WakeWordLoadFailureTest {
         val scorers = listOf(CountingScorer(), CountingScorer())
         val factory = MicroWakeWordEngineFactory(load = { id ->
             LoadedWakeWordModel(config(id), scorers[if (id == "okay_nabu") 0 else 1])
-        })
+        }, speechHolds = { emptySet() })
 
         val engine = factory.create(listOf("okay_nabu", "hey_jarvis")) {}
 
@@ -71,6 +71,7 @@ class WakeWordLoadFailureTest {
         val factory = MicroWakeWordEngineFactory(
             load = { id -> LoadedWakeWordModel(config(id), scorers[if (id == "okay_nabu") 0 else 1]) },
             sensitivity = { throw failure },
+            speechHolds = { emptySet() },
         )
 
         val thrown = runCatching { factory.create(listOf("okay_nabu", "hey_jarvis")) {} }.exceptionOrNull()

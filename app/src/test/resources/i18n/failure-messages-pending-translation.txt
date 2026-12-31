@@ -1,0 +1,2 @@
+# English source records rewritten or added since the last translation pass: key, English hash.
+# The translation pass that reviews a record removes its line.

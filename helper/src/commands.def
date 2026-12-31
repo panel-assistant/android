@@ -3,6 +3,8 @@ COMMAND(RGB,       cmd_rgb)
 COMMAND(OFF,       cmd_off)
 COMMAND(BTN,       cmd_btn)
 COMMAND(LEDPROBE,  cmd_ledprobe)
+COMMAND(LED,       cmd_led)
+COMMAND(LEDCHECK,  cmd_ledcheck)
 COMMAND(SCREEN,    cmd_screen)
 COMMAND(KEYEVENT,  cmd_keyevent)
 COMMAND(BLPOWER,   cmd_blpower)
@@ -61,6 +63,9 @@ COMMAND(GOV,       cmd_gov)
 COMMAND(GOVREAD,   cmd_govread)
 COMMAND(ZIGBEESTATE, cmd_zigbeestate)
 COMMAND(ZIGBEEHEALTH, cmd_zigbeehealth)
+COMMAND(ZIGBEECRASHES, cmd_zigbeecrashes)
+COMMAND(ZIGBEESUPERVISE, cmd_zigbeesupervise)
+COMMAND(ZIGBEEPROBE, cmd_zigbeeprobe)
 COMMAND(ZIGBEEROLE, cmd_zigbeerole)
 COMMAND(WIFISTATUS, cmd_wifistatus)
 COMMAND(ADBSTATE, cmd_adbstate)
@@ -80,6 +85,12 @@ COMMAND(CDPSTATE, cmd_cdpstate)
 
 // Authenticated app-only fixed cumulative HWUI counters (protocol 1.14).
 COMMAND(GFXINFO, cmd_gfxinfo)
+
+// Authenticated app-only compile of its own package from its use profile (protocol 1.24).
+COMMAND(COMPILE, cmd_compile)
+
+// Authenticated app-only typed WebView launch options writer (protocol 1.25).
+COMMAND(WEBVIEWFLAGS, cmd_webviewflags)
 
 // Fixed no-argument legacy recovery readiness probe (protocol 1.15).
 COMMAND(ADBRECOVERYENSURE, cmd_adbrecoveryensure)

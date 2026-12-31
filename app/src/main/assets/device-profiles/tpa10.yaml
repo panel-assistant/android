@@ -1,6 +1,6 @@
 schema: 2
 id: tpa10
-version: 2.1.6
+version: 2.1.7
 display_name: Tuya TPA10
 soc_class: rk3566
 soc:
@@ -25,8 +25,8 @@ metadata:
     - The CHT8305 baseline temperature offset is not yet characterised.
     - Stock firmware sets /proc/sys/net/ipv4/icmp_echo_ignore_all=1 at boot, so the panel ignores ICMP ping by default even while reachable on the network.
 requires:
-  # provisioning.software.webview ABI/provider fields require the 1.1.0-rc1+ parser (v1.0.8/v1.0.9 reject them).
-  min_core_version: 1.1.0-rc1
+  # provisioning.software.webview.launch_options requires the 1.1.0-rc2+ parser.
+  min_core_version: 1.1.0-rc2
   drivers:
     - input.button-backlight
     - input.evdev
@@ -122,6 +122,9 @@ provisioning:
         - armeabi-v7a
       providers:
         - com.android.webview
+      launch_options:
+        gpu_memory_mb: 128
+        gpu_program_cache_kb: 16384
     # Most preferred first. Panel Assistant keeps this panel's WebView current, and on camera video
     # it ran smoother than GeckoView here.
     renderers:

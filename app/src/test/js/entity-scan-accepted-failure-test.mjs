@@ -42,10 +42,11 @@ global.alert = () => {};
 const response = (data, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => data, text: async () => typeof data === 'string' ? data : JSON.stringify(data)});
 let status = {state:'active',sync_running:false,stream_entity_count:4,catalog_count:5,suggested_count:1,last_sync_at:1,db_bytes:0,auto_static:true,auto_runtime:true,apply_required:false,activation_required:false,stream_change_required:false,desired_count:4,pending_additions:0,pending_removals:0,blocking_issue_count:0,ignored_issue_count:0};
 const posts = [];
-let statusReadable = true, runningReads = 0;
+let statusReadable = true, reachable = true, runningReads = 0;
 // What the panel does when a scan is posted: by default it starts one whose status it cannot then read.
 let onScan = () => response(failureBody, 202);
 global.fetch = async (url, options = {}) => {
+  if (!reachable) throw new Error('offline');
   const method = options.method || 'GET';
   if (method === 'POST') {
     posts.push(url);
@@ -71,7 +72,7 @@ await ids['entity-sync'].fire('click');
 await settle();
 const result = () => ids['entity-action-result'].textContent;
 assert.ok(result().includes(failureMessage), 'accepted scan dropped its status-read diagnostic');
-assert.ok(result().startsWith('Scan is still running'), 'an unobserved scan was reported finished: ' + result());
+assert.ok(result().startsWith('The panel has not reported how this scan ended'), 'an unobserved scan was reported finished: ' + result());
 assert.deepEqual(posts, ['api/v1/dashboard/entities/sync']);
 
 // A failure shown before the scan is not this scan's outcome: the panel still reports the earlier error and
@@ -79,20 +80,33 @@ assert.deepEqual(posts, ['api/v1/dashboard/entities/sync']);
 status = {...status, state:'degraded', error:'previous scan failure'};
 await ids['entity-sync'].fire('click');
 await settle();
-assert.ok(result().startsWith('Scan is still running') && result().includes(failureMessage), 'an earlier failure was reported as this scan\'s: ' + result());
+assert.ok(result().startsWith('The panel has not reported how this scan ended') && result().includes(failureMessage), 'an earlier failure was reported as this scan\'s: ' + result());
 assert.ok(!result().includes('previous scan failure'), 'an earlier failure was reported as this scan\'s: ' + result());
 
 // A scan the panel reports running and then failing with the same error as before did fail again.
 onScan = () => { const running = {...status, sync_running:true}; return response(running, 202); };
 await ids['entity-sync'].fire('click');
 await settle();
-assert.ok(result().startsWith('Scan finished with an error') && result().includes('previous scan failure'), 'a repeated failure was not reported: ' + result());
+assert.ok(result().startsWith('The scan did not finish') && result().includes('previous scan failure'), 'a repeated failure was not reported: ' + result());
 
 // The same when the start's answer could not carry the status: the scan is seen running on the panel first.
 onScan = () => { runningReads = 1; return response(failureBody, 202); };
 await ids['entity-sync'].fire('click');
 await settle();
-assert.ok(result().startsWith('Scan finished with an error') && result().includes('previous scan failure'), 'a failure after the scan was seen running was not reported: ' + result());
+assert.ok(result().startsWith('The scan did not finish') && result().includes('previous scan failure'), 'a failure after the scan was seen running was not reported: ' + result());
+
+// A failure keeps its cause even while safety checks are waiting, which the panel reports as 'blocked'.
+status = {...status, state:'blocked', automatic_activation_blocked:true, blocking_issue_count:1, error:'Home Assistant credential rejected', problem:'authentication'};
+await ids['entity-sync'].fire('click');
+await settle();
+assert.ok(result().startsWith("Home Assistant did not accept this panel's sign-in"), 'a rejected sign-in was not named: ' + result());
+
+// The panel goes out of reach during a scan last seen running: nothing says that scan still runs.
+status = {...status, state:'active', automatic_activation_blocked:false, blocking_issue_count:0, error:'', problem:null};
+onScan = () => { runningReads = Infinity; realTimeout(() => { reachable = false; }, 60); return response({...status, sync_running:true}, 202); };
+await ids['entity-sync'].fire('click');
+await settle();
+assert.ok(result().startsWith('The panel has not reported how this scan ended'), 'an unreachable panel was reported still scanning: ' + result());
 window.PaneldTransport.close();
 console.log('entity accepted scan failure cases passed');
 process.exit(0);

@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import android.content.ContentResolver
 import io.panelassistant.android.Config
 import io.panelassistant.android.HA_SIGN_IN_KEYS
+import io.panelassistant.android.HaAuthSnapshot
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.HaCredentialManager
@@ -49,7 +50,6 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
@@ -64,7 +64,7 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Format conversion through the same restore transaction and exporter used by the Install page. */
+/** Backups through the same restore transaction and exporter used by the Install page. */
 class LegacyBackupRoundTripTest {
     @Test fun legacySettingsAndProfileSurviveRestoreExportAndFreshRestore() = roundTrip(false)
     @Test fun legacyCompanionBytesSurviveRestoreExportAndFreshRestore() = roundTrip(true)
@@ -123,6 +123,12 @@ class LegacyBackupRoundTripTest {
             targetOrigin = "https://new-origin.test",
             warning = "The panel's managed Home Assistant sign-in was kept")
 
+    @Test fun anExpiredBackupSignInKeepsTheLiveOneAndSaysSo() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = true, sourceExpiry = 1L, warning = "had expired")
+
+    @Test fun aBackupWithoutASignInKeepsTheLiveOneAndNamesNoExpiry() =
+        signInRoundTrip(managedSource = false, keepLiveSignIn = true, sourceSignedIn = false)
+
     @Test fun lanRestoreKeepsCertificateAtTheRetainedManagedAddress() {
         val key = HaServerTrust.SETTING_KEY
         fun certificate(name: String): String = HaServerTrust.toPem(HaServerTrust.parsePem(
@@ -143,14 +149,14 @@ class LegacyBackupRoundTripTest {
                 val backup = JSONObject().put("kind", "ha-paneld-backup")
                     .put("schema", SettingsRegistry.SCHEMA).put("config", settings)
                 val result = restore(
-                    fixture, registry(fixture, preferences), preferences, backup.toString().toByteArray(), mutableMapOf(),
+                    fixture, registry(fixture, preferences), preferences, backupArchive(backup.toString()), mutableMapOf(),
                     peerAddress = "192.168.50.20", expectPartialConfig = withCertificate,
                 )
                 assertEquals("Restored name", config.friendlyName)
                 assertEquals(currentSignIn, config.haAuthSnapshot())
                 assertTrue("The live HA address lost its trusted certificate (archive includes one: $withCertificate)",
                     config.stringPref(key) == currentCertificate)
-                assertEquals(withCertificate, result.getJSONObject("config").getString("detail").contains(key))
+                assertEquals(withCertificate, result.getJSONObject("config").getString("detail").contains("Home Assistant certificate:"))
             }
         }
     }
@@ -208,6 +214,7 @@ class LegacyBackupRoundTripTest {
         legacyManagedArchive: Boolean = false,
         warning: String? = null,
         cutoverDuringRestore: Boolean = false,
+        sourceSignedIn: Boolean = true,
         afterRestore: (Config) -> Unit = {},
     ) {
         PaneldServerHttpFixture().use { fixture ->
@@ -216,7 +223,8 @@ class LegacyBackupRoundTripTest {
                 val source = fixture.config
                 val sourceUid = source.ensureDeviceUid { "original-installation" }
                 source.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Backup source")
-                seedSignIn(source, sourceOrigin, "source", sourceExpiry, managedSource)
+                if (sourceSignedIn) seedSignIn(source, sourceOrigin, "source", sourceExpiry, managedSource)
+                else assertTrue(source.setHaConnection(sourceOrigin, null))
                 val builder = fixture.backupBuilder(
                     wakeWords = null,
                     exportState = {
@@ -265,7 +273,7 @@ class LegacyBackupRoundTripTest {
                 } else {
                     builder.build(CompanionBackupRequest.EXCLUDED, "").use { archive ->
                         archiveForFactoryImage(
-                            archive.file, omitInstallationProof, archived.refreshToken.takeIf { legacyManagedArchive },
+                            archive.file, omitInstallationProof, archived.takeIf { legacyManagedArchive },
                         )
                     }
                 }
@@ -370,13 +378,15 @@ class LegacyBackupRoundTripTest {
     // Older exporters included the same factory link both installed apps report to Core. The
     // archive carries that valid link even in the case where the installed random identity differs.
     private fun archiveForFactoryImage(
-        file: File, omitInstallationProof: Boolean, legacyManagedRefresh: String? = null,
+        file: File, omitInstallationProof: Boolean, legacySignIn: HaAuthSnapshot? = null,
     ): ByteArray = ZipFile(file).use { zip ->
         val manifestEntry = zip.getEntry(PanelBackup.MANIFEST_ENTRY)
         val manifest = JSONObject(zip.getInputStream(manifestEntry).use { it.reader().readText() })
             .put("legacy_did", panelAssistantDiscoveryId(factoryId))
         if (omitInstallationProof) manifest.remove(BackupIdentity.DISCOVERY_ID_KEY)
-        legacyManagedRefresh?.let { manifest.getJSONObject("config").put("ha_refresh_token", it) }
+        legacySignIn?.let {
+            manifest.getJSONObject("config").put("ha_token", it.accessToken).put("ha_refresh_token", it.refreshToken)
+        }
         val entries = zip.entries().asSequence().filter { it.name != PanelBackup.MANIFEST_ENTRY }.map { entry ->
             entry.name to zip.getInputStream(entry).use { it.readBytes() }
         }.toList()
@@ -405,30 +415,38 @@ class LegacyBackupRoundTripTest {
     }
 
     private fun roundTrip(includeCompanion: Boolean) {
-        // Legacy means the plain JSON container, not the settings schema. This uses the schema-15
-        // shape already exercised by the legacy route fixtures, with non-default durable values.
-        val legacy = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
+        // A backup of a 1.0 pre-release, with non-default durable values.
+        val catalog = profileBackup.toJson().toString().toByteArray()
+        val filterIds = "light.kitchen".toByteArray()
+        val overrides = "+light.kitchen\n-switch.porch".toByteArray()
+        val older = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
             .put("panel_id", "source")
             .put("config", JSONObject().put("friendly_name", "Recovered kitchen").put("ha_url", "http://ha.test"))
-            .put("profiles", profileBackup.toJson())
+            .put("profiles", JSONObject().put("entry", PROFILE_BACKUP_ENTRY).put("size", catalog.size))
             .put("entity_state", JSONObject()
                 .put("instance_key", "ha-instance").put("instance_origin", "http://ha.test")
                 .put("instance_uuid", "instance-uuid").put("dashboard_path", "/lovelace/home")
-                .put("filter_ids", "light.kitchen").put("filter_enabled", true)
+                .put("filter_ids_entry", ENTITY_FILTER_BACKUP_ENTRY).put("filter_ids_size", filterIds.size)
+                .put("filter_enabled", true)
                 .put("filter_owner", "ha-instance|/lovelace/home").put("learning_applied", true)
                 .put("applied_owner", "ha-instance|/lovelace/home")
-                .put("overrides", "+light.kitchen\n-switch.porch")
+                .put("overrides_entry", ENTITY_OVERRIDES_BACKUP_ENTRY).put("overrides_size", overrides.size)
                 .put("override_owner", "ha-instance|/lovelace/home"))
-        if (includeCompanion) legacy.put("companion", JSONObject().put("pkg", companionPackage)
-            .put("files", JSONArray().put(JSONObject().put("rel", companionPath)
-                .put("b64", Base64.getEncoder().encodeToString(companionBytes)))))
+        val entries = mutableListOf(PROFILE_BACKUP_ENTRY to catalog, ENTITY_FILTER_BACKUP_ENTRY to filterIds,
+            ENTITY_OVERRIDES_BACKUP_ENTRY to overrides)
+        if (includeCompanion) {
+            older.put("companion", JSONObject().put("pkg", companionPackage)
+                .put("files", JSONArray().put(JSONObject().put("rel", companionPath)
+                    .put("entry", "companion/0").put("size", companionBytes.size))))
+            entries += "companion/0" to companionBytes
+        }
         PaneldServerHttpFixture().use { first ->
             val preferences = TransientProfilePreferences()
             val firstProfiles = registry(first, preferences)
             firstProfiles.resolveForStartup()
             assertTrue(firstProfiles.markResolvedStartupHealthy())
             val restoredBytes = mutableMapOf<String, ByteArray>()
-            restore(first, firstProfiles, preferences, legacy.toString().toByteArray(), restoredBytes)
+            restore(first, firstProfiles, preferences, backupArchive(older.toString(), *entries.toTypedArray()), restoredBytes)
             assertRecovered(first, registry(first, preferences), restoredBytes, includeCompanion)
             val builder = first.backupBuilder(
                 wakeWords = null, profileAdmin = registry(first, preferences), exportState = { emptyList() },
@@ -454,7 +472,6 @@ class LegacyBackupRoundTripTest {
                 if (includeCompanion) {
                     val file = manifest.getJSONObject("companion").getJSONArray("files").getJSONObject(0)
                     assertTrue(file.has("entry"))
-                    assertFalse(file.has("b64"))
                     assertEquals(companionBytes.size.toLong(), file.optLong("size"))
                 }
                 PaneldServerHttpFixture().use { second ->
@@ -600,5 +617,78 @@ class LegacyBackupRoundTripTest {
             }
         } finally { scope.cancel() }
         return operationResult
+    }
+
+    private val generic = ProfileYaml.serialize(testProfileDocument(id = "generic", fallback = true))
+    private fun stock(id: String, model: String) = ProfileYaml.serialize(
+        testProfileDocument(id = id, facts = DeviceFacts(model, "device", "fw-1"))
+            .copy(identity = ProfileIdentity(manufacturer = "Vendor", model = model)))
+    private val oldPanelYaml = stock("vendor.old-panel", "old-panel")
+    private val oldPanelRef = ProfileRef("vendor.old-panel", ProfileYaml.sha256(oldPanelYaml))
+
+    private fun stockRegistry(directory: File, model: String, preferences: ProfilePreferences) = RuntimeProfileRegistry(
+        filesDir = directory, preferences = preferences,
+        bundledLoader = { mapOf("generic.yaml" to generic, "old.yaml" to oldPanelYaml,
+            "new.yaml" to stock("vendor.new-panel", "new-panel")) },
+        facts = DeviceFacts(model, "device", "fw-1"), coreVersion = "1.0.0", clock = { 1000L },
+    )
+
+    private fun handPicked(discoveryId: String?, yaml: String? = null): ByteArray {
+        val ref = yaml?.let { ProfileRef("community.old-panel", ProfileYaml.sha256(it)) } ?: oldPanelRef
+        val catalog = ProfileBackup(revisions = listOfNotNull(yaml?.let { ProfileBackupRevision(ref, it) }),
+            selection = ProfileSelection.Pinned(ref), active = ref, lastKnownGood = null).toJson().toString().toByteArray()
+        val manifest = JSONObject().put("kind", "ha-paneld-backup").put("schema", 15)
+            .put("config", JSONObject().put("friendly_name", "Recovered kitchen"))
+            .put("profiles", JSONObject().put("entry", PROFILE_BACKUP_ENTRY).put("size", catalog.size))
+        discoveryId?.let { manifest.put(BackupIdentity.DISCOVERY_ID_KEY, it) }
+        return backupArchive(manifest.toString(), PROFILE_BACKUP_ENTRY to catalog)
+    }
+
+    @Test fun anotherModelsHandPickedProfileRestoresAsAutomatic() {
+        PaneldServerHttpFixture().use { fixture ->
+            val preferences = TransientProfilePreferences()
+            val profiles = stockRegistry(File(fixture.directory, "profiles"), "new-panel", preferences)
+            assertEquals("vendor.new-panel", profiles.resolveForStartup().profile.id)
+            assertTrue(profiles.markResolvedStartupHealthy())
+            restore(fixture, profiles, preferences, handPicked(null), mutableMapOf())
+            assertEquals("Recovered kitchen", fixture.config.friendlyName)
+            assertEquals(ProfileSelection.Auto, profiles.status().selection)
+            val next = stockRegistry(File(fixture.directory, "profiles"), "new-panel", preferences)
+            assertEquals("vendor.new-panel", next.resolveForStartup().profile.id)
+        }
+    }
+
+    @Test fun aHandPickedProfileIsKeptForTheSamePanelAndForAPanelNoProfileMatches() {
+        assertTrue(previewSwitchesProfile("new-panel", samePanel = true))
+        assertTrue(previewSwitchesProfile("unknown-panel", samePanel = false))
+        assertFalse(previewSwitchesProfile("new-panel", samePanel = false))
+    }
+
+    @Test fun anotherModelsImportedProfileIsNotSelectedEvenWhenNoProfileMatches() {
+        val yaml = stock("community.old-panel", "old-panel")
+        assertTrue(previewSwitchesProfile("old-panel", samePanel = false, yaml))
+        assertFalse(previewSwitchesProfile("unknown-panel", samePanel = false, yaml))
+    }
+
+    private fun previewSwitchesProfile(model: String, samePanel: Boolean, yaml: String? = null): Boolean {
+        PaneldServerHttpFixture().use { fixture ->
+            var switches = false
+            val uid = fixture.config.ensureDeviceUid { "this-installation" }
+            val profiles = stockRegistry(File(fixture.directory, "profiles"), model, TransientProfilePreferences())
+            testApplication {
+                application {
+                    fixture.mount(this)
+                    PaneldServer::class.java.getDeclaredField("profileAdmin")
+                        .apply { isAccessible = true }.set(fixture.server, profiles)
+                }
+                val response = client.post("/api/v1/restore?dry_run=1") {
+                    setBody(handPicked(if (samePanel) panelAssistantDiscoveryId(uid) else null, yaml))
+                }
+                val body = response.bodyAsText()
+                assertEquals(body, HttpStatusCode.OK, response.status)
+                switches = JSONObject(body).getBoolean("profile_restart_required")
+            }
+            return switches
+        }
     }
 }

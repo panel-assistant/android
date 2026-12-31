@@ -22,6 +22,9 @@ import java.util.concurrent.CopyOnWriteArraySet
 internal object DashboardAssist {
     fun interface Starter {
         fun start(pipelineId: String?): VoiceTestTrigger.Result
+
+        /** End the exchange the card shows. Called on the main thread, so it must not block. */
+        fun end() {}
     }
 
     /** The frontend's name for the assistant its page last used, which the panel does not share. */
@@ -30,13 +33,15 @@ internal object DashboardAssist {
     /** A press named an assistant that the current Panel Assistant session cannot select. */
     const val OTHER_ASSISTANT_REASON = "the page asked for an assistant this panel's voice assistant does not run"
 
-    @Volatile private var available: () -> Boolean = { false }
+    @Volatile private var available: (() -> Boolean)? = null
     @Volatile private var starter: Starter? = null
+    @Volatile private var microphone: () -> Boolean = { true }
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
 
     /** The voice service hosts the button: [offered] answers [whenOffered], a press starts [start]. */
-    fun serveWith(whenOffered: () -> Boolean, start: Starter) {
+    fun serveWith(whenOffered: () -> Boolean, hasMicrophone: () -> Boolean = { true }, start: Starter) {
         available = whenOffered
+        microphone = hasMicrophone
         starter = start
         changed()
     }
@@ -47,6 +52,12 @@ internal object DashboardAssist {
         starter = null
         changed()
     }
+
+    /**
+     * Whether the panel has a microphone, so voice settings to show. The frontend asks once per page, so until
+     * the voice service has said, a panel is taken to have one: a wrong yes only opens the settings page.
+     */
+    fun hasMicrophone(): Boolean = runCatching { microphone() }.getOrDefault(true)
 
     /**
      * Whether the panel takes the button: its voice assistant is on, it has a microphone, and the panel's
@@ -63,8 +74,15 @@ internal object DashboardAssist {
         result is VoiceTestTrigger.Result.Accepted ||
             result == VoiceTestTrigger.Result.Refused(VoiceAssistantCoordinator.BUSY_REASON)
 
-    /** Whether a page built now should hand its Assist button to the panel. */
-    fun offered(): Boolean = runCatching { available() }.getOrDefault(false)
+    /**
+     * Whether a page built now should hand its Assist button to the panel. A cold start draws its first page
+     * long before the voice service is ready to say, so until then the answer is what it last was,
+     * [remembered]. A page built on the wrong answer is loaded again when the service corrects it.
+     */
+    fun offered(remembered: () -> Boolean = { false }): Boolean = runCatching { (available ?: remembered)() }.getOrDefault(false)
+
+    /** The running voice service's own answer, or null while there is none to remember. */
+    fun answered(): Boolean? = if (starter == null) null else offered()
 
     /**
      * A press of the dashboard's Assist button: one voice turn on the assistant it asked for, listening
@@ -77,11 +95,20 @@ internal object DashboardAssist {
         }.getOrElse { error -> VoiceTestTrigger.Result.Unavailable(error.javaClass.simpleName) }
     }
 
+    /** A tap on the conversation card: end the exchange it shows. */
+    fun end() {
+        starter?.end()
+    }
+
     /** What the panel says about a press: nothing where a turn's overlay shows, else why nothing listens. */
     fun notice(result: VoiceTestTrigger.Result): Int? = when {
         alreadyVisible(result) -> null
-        result == VoiceTestTrigger.Result.Refused(OTHER_ASSISTANT_REASON) -> R.string.dashboard_assist_other_assistant
-        else -> R.string.dashboard_assist_unavailable
+        result == VoiceTestTrigger.Result.Refused(OTHER_ASSISTANT_REASON) -> R.string.dashboard_assist_cannot_choose_assistant
+        else -> when ((result as? VoiceTestTrigger.Result.Refused)?.reason ?: (result as? VoiceTestTrigger.Result.Unavailable)?.reason) {
+            VoiceAssistantCoordinator.MUTED_REASON -> R.string.dashboard_assist_muted
+            VoiceAssistantCoordinator.PAGE_REASON -> R.string.dashboard_assist_page_using_microphone
+            else -> R.string.dashboard_assist_not_started
+        }
     }
 
     /** What [offered] answers may have changed (a voice setting, the service starting or stopping). */

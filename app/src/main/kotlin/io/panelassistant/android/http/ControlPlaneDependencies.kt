@@ -6,9 +6,11 @@ import io.panelassistant.android.Config
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.control.Su
 import io.panelassistant.android.device.WebViewPolicy
+import io.panelassistant.android.storage.allocatableBytes
 import io.panelassistant.android.util.AndroidWebViewUpdateIo
 import io.panelassistant.android.util.AppInstaller
 import io.panelassistant.android.util.CompanionInstaller
+import io.panelassistant.android.util.ConfigUpgradeBackup
 import io.panelassistant.android.util.ConfirmedSelfInstaller
 import io.panelassistant.android.util.HelperClient
 import io.panelassistant.android.util.InstallOperationResult
@@ -64,6 +66,7 @@ internal fun controlPlaneDependencies(
         confirmOtherUpload = { ConfirmedSelfInstaller.available(appContext, otherPackage = true) },
         pending = pendingApks,
         createStagingFile = { ApkUploadStaging.create(appContext.cacheDir) },
+        allocatableBytes = { staged -> allocatableBytes(appContext, staged) },
         inspect = { staged ->
             withContext(Dispatchers.IO) { AppInstaller.inspect(appContext, staged.absolutePath) }?.let {
                 UploadedApkIdentity(it.pkg, it.version, it.signerSha256, it.signerSha256s, it.versionCode, it.minSdk, it.abis)
@@ -80,6 +83,7 @@ internal fun controlPlaneDependencies(
                     installUploadedApk(claimed) { file ->
                         AppInstaller.installLocalApk(
                             context = appContext,
+                            recordSettings = { ConfigUpgradeBackup.snapshot(config, appContext.filesDir) },
                             apk = file,
                             webViewPolicy = webViewPolicy,
                             observeWebView = observeWebView,
@@ -89,7 +93,9 @@ internal fun controlPlaneDependencies(
                     }
                 }.getOrElse {
                     apk.delete()
-                    InstallOperationResult("error: ${it.message}")
+                    InstallOperationResult(
+                        "error: the install stopped unexpectedly. Check which version is installed, then try again. (${it.message})",
+                    )
                 }
                 Log.i("ha-paneld/http", "APK upload install: ${result.message}")
                 InstallProgress.finish(progress, result.message, presentation = result.presentation)

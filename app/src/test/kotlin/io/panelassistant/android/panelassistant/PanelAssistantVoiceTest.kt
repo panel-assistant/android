@@ -1,21 +1,35 @@
 package io.panelassistant.android.panelassistant
 
+import android.content.ContextWrapper
+import io.panelassistant.android.Config
 import io.panelassistant.android.ExternalBusProtocol
 import io.panelassistant.android.HaAuthOwner
 import io.panelassistant.android.R
 import io.panelassistant.android.assist.DashboardAssist
 import io.panelassistant.android.assist.SatelliteTurnRunner
 import io.panelassistant.android.assist.VoiceAssistantCoordinator
+import io.panelassistant.android.assist.VoiceAttention
 import io.panelassistant.android.assist.VoiceSettings
 import io.panelassistant.android.assist.VoiceState
 import io.panelassistant.android.assist.VoiceStateAuthority
 import io.panelassistant.android.assist.VoiceTestTrigger
+import io.panelassistant.android.assist.VoiceTimers
+import io.panelassistant.android.assist.WakeClips
+import io.panelassistant.android.assist.WakeSoundRig
+import io.panelassistant.android.assist.WakeWordActivation
+import io.panelassistant.android.assist.WakeWordEngine
 import io.panelassistant.android.assist.WakeWordEngineFactory
+import io.panelassistant.android.assist.voiceAssistantCoordinator
 import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.MicrophoneCheck
 import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneStatus
 import io.panelassistant.android.audio.PcmFrame
+import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.fakePreferences
+import io.panelassistant.android.media.AudioPlaybackCoordinator
+import io.panelassistant.android.media.AudioPlaybackRun
+import io.panelassistant.android.media.AudioPlaybackRunFactory
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import kotlinx.coroutines.channels.Channel
@@ -31,7 +45,11 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * The panel's side of its Assist satellite, driven through the real transport owner against a scripted
@@ -58,7 +76,7 @@ class PanelAssistantVoiceTest {
             val rig = rig(voiceRunPipeline = advertisement)
             for (pipeline in listOf("preferred", "01Kitchen")) {
                 assertEquals(
-                    R.string.dashboard_assist_other_assistant,
+                    R.string.dashboard_assist_cannot_choose_assistant,
                     DashboardAssist.notice(pressDashboard(rig, pipeline)),
                 )
             }
@@ -122,7 +140,7 @@ class PanelAssistantVoiceTest {
             supportsPipelineSelection = rig.voice::supportsPipelineSelection,
         )
         coordinator.start()
-        DashboardAssist.serveWith({ true }, coordinator::triggerDashboardAssist)
+        DashboardAssist.serveWith({ true }, start = coordinator::triggerDashboardAssist)
         try {
             val payload = JSONObject().put("pipeline_id", pipeline).put("start_listening", false)
             val message = JSONObject().put("type", "assist/show").put("payload", payload)
@@ -396,6 +414,38 @@ class PanelAssistantVoiceTest {
         assertTrue("colours are not an announcement", rig.announcements.isEmpty())
     }
 
+    @Test fun `the wake words shared with another panel are forgotten with the session that named them`() = runTest {
+        val rig = rig()
+        val event = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", org.json.JSONArray(listOf("okay_nabu")))
+        rig.connection.inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", event).toString())
+        runCurrent()
+        assertEquals(setOf("okay_nabu"), rig.voice.sharedWakeWords)
+        rig.voice.close()
+        assertTrue("a panel with no session answers by itself", rig.voice.sharedWakeWords.isEmpty())
+    }
+
+    @Test fun `the timers Home Assistant sends count down until it says otherwise or the session ends`() = runTest {
+        val rig = rig()
+        fun send(vararg timers: JSONObject) {
+            val event = JSONObject().put("kind", "voice_timers").put("timers", org.json.JSONArray(timers.toList()))
+            rig.connection.inbound.trySend(JSONObject().put("id", 1).put("type", "event").put("event", event).toString())
+            runCurrent()
+        }
+        val eggs = JSONObject().put("name", "eggs").put("seconds_left", 240)
+        send(eggs, JSONObject().put("name", JSONObject.NULL).put("seconds_left", 90), JSONObject().put("name", "broken"))
+        assertEquals("1:30", rig.timers.shown()?.time)
+        assertEquals(1, rig.timers.shown()?.more)
+        testScheduler.advanceTimeBy(31_000)
+        assertEquals("0:59", rig.timers.shown()?.time)
+
+        send(eggs)
+        assertEquals("4:00", rig.timers.shown()?.time)
+        assertEquals("eggs", rig.timers.shown()?.name)
+
+        rig.voice.close()
+        assertEquals("a timer whose changes can no longer be heard is not shown", null, rig.timers.shown())
+    }
+
     @Test fun `leaving a turn Home Assistant has not ended cancels it there`() = runTest {
         val rig = rig()
         val turn = rig.voice.begin("okay_nabu", continued = false)!!
@@ -422,11 +472,235 @@ class PanelAssistantVoiceTest {
         assertEquals(VoiceTurnEvent.End(), turn.events.receive())
     }
 
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun `Wake sound off silences the chime of every listen and keeps the ripple and the card`() = runTest {
+        val rig = rig()
+        val ha = rig.connection
+        val mic = FakeMicrophoneSource()
+        val config = Config(fakePreferences(mapOf("voice_enabled" to true)).instance)
+        var ripples = 0
+        val oldRipple = VoiceAttention.ripple
+        VoiceAttention.ripple = { ripples++ }
+        val sound = WakeSoundRig()
+        val audio = AudioPlaybackCoordinator(
+            AudioPlaybackRunFactory {
+                object : AudioPlaybackRun {
+                    override suspend fun execute() = Unit
+                    override fun cancel() = Unit
+                }
+            },
+            StandardTestDispatcher(testScheduler),
+        )
+        var fire = false
+        val coordinator = voiceAssistantCoordinator(
+            context = ContextWrapper(null),
+            config = config,
+            scope = backgroundScope,
+            audio = audio,
+            microphone = { MicrophonePresence.PROVEN },
+            onMicrophoneStatus = {},
+            muted = { false },
+            foregroundMicrophone = { true },
+            state = VoiceStateAuthority(),
+            engineFactory = WakeWordEngineFactory { _, hit ->
+                object : WakeWordEngine {
+                    override fun onFrame(frame: PcmFrame) {
+                        if (fire) hit(WakeWordActivation("okay_nabu", "Okay Nabu", frame.timestampNs))
+                    }
+                    override fun close() = Unit
+                }
+            },
+            voice = rig.voice,
+            log = {},
+            source = { mic },
+            wakeClips = WakeClips(temporary.newFolder(), until = { 0L }, versionCode = 1),
+        )
+        sound.audible(true)
+        var frames = 0
+        fun feed(wake: Boolean = false) {
+            fire = wake
+            mic.pushFrame(ShortArray(160), frames++ * 10_000_000L)
+            runCurrent()
+        }
+        fun chimed(): Boolean = !sound.takeChime().isEmpty()
+
+        coordinator.start()
+        try {
+            // One listener throughout: the switch is read as each listen starts.
+            for (on in listOf(true, false, true)) for (verified in listOf(false, true)) {
+                val case = "switch on=$on, Home Assistant checks the wake word=$verified"
+                config.setRaw(requireNotNull(SettingsRegistry.spec("voice_wake_chime")), on.toString())
+                val words = JSONObject().apply { if (verified) put("okay_nabu", "Okay Nabu") }
+                ha.event(JSONObject(ha.sent.first()), JSONObject().put("kind", "voice_verification").put("wake_words", words))
+                runCurrent()
+                ripples = 0
+                repeat(3) { feed() }
+                feed(wake = true)
+                val first = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+                assertEquals(case, verified, first.has("wake_word_audio_ms"))
+                assertEquals(case, on && !verified, chimed())
+                ha.reply(first, JSONObject().put("handler_id", 7))
+                ha.event(first, JSONObject().put("kind", "play").put("url", "/reply.wav").put("continue_conversation", true))
+                ha.event(first, JSONObject().put("kind", "end"))
+                runCurrent()
+                val followUp = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+                assertTrue(case, followUp.getBoolean("continued"))
+                assertEquals("$case, before a follow-up question", on, chimed())
+                assertEquals(case, 2, ripples)
+                assertTrue(case, VoiceAttention.conversation.card != null)
+                ha.reply(followUp, JSONObject().put("handler_id", 8))
+                ha.event(followUp, JSONObject().put("kind", "end"))
+                runCurrent()
+            }
+        } finally {
+            coordinator.shutdown(timeoutMs = 0)
+            runCurrent()
+            sound.close()
+            VoiceAttention.ripple = oldRipple
+        }
+    }
+
+    @Test fun `verified wake streams the ring and queued speech once then rearms quietly on rejection`() = runTest {
+        val rig = rig()
+        val ha = rig.connection
+        val mic = FakeMicrophoneSource()
+        val state = VoiceStateAuthority()
+        val phases = mutableListOf<VoiceState>()
+        state.setChangeListener { phases += state.current() }
+        val chimes = mutableListOf<Boolean>()
+        val played = mutableListOf<String>()
+        val clips = WakeClips(temporary.newFolder(), until = { 0L }, versionCode = 1)
+        var fire = false
+        val coordinator = VoiceAssistantCoordinator(
+            scope = backgroundScope,
+            settings = { VoiceSettings(true, listOf("okay_nabu"), emptyMap()) },
+            microphone = { MicrophonePresence.PROVEN },
+            source = { mic },
+            engineFactory = WakeWordEngineFactory { _, hit ->
+                object : WakeWordEngine {
+                    override fun onFrame(frame: PcmFrame) {
+                        if (fire) hit(WakeWordActivation("okay_nabu", "Okay Nabu", frame.timestampNs))
+                    }
+                    override fun close() = Unit
+                }
+            },
+            runnerFactory = { SatelliteTurnRunner(rig.voice) },
+            playback = { played += it },
+            foregroundMicrophone = { true },
+            state = state,
+            attention = { _, chime -> chimes += chime },
+            wakeClips = clips,
+            voice = rig.voice,
+        )
+        fun verify(words: JSONObject) {
+            ha.event(JSONObject(ha.sent.first()), JSONObject().put("kind", "voice_verification").put("wake_words", words))
+            runCurrent()
+        }
+        val start = 0L
+        fun feed(n: Int, wake: Boolean = false) {
+            fire = wake
+            mic.pushFrame(ShortArray(160) { (n * 160 + it).toShort() }, start + n * 10_000_000L)
+        }
+        coordinator.start()
+        try {
+            verify(JSONObject().put("okay_nabu", "Okay Nabu"))
+            repeat(304) { feed(it) }
+            feed(304, wake = true)
+            feed(305) // Already queued behind the hit, before the runner even gets CPU.
+            runCurrent()
+            val run = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).single()
+            assertEquals(3000, run.getInt("wake_word_audio_ms"))
+            assertEquals("okay_nabu", run.getString("wake_word_id"))
+            assertTrue(ha.binary.isEmpty())
+            feed(306)
+            ha.reply(run, JSONObject().put("handler_id", 7))
+            runCurrent()
+            feed(307)
+            runCurrent()
+            val samples = ByteBuffer.allocate(303 * 320).order(ByteOrder.LITTLE_ENDIAN)
+            for (bytes in ha.binary) {
+                assertEquals(7, bytes.first().toInt())
+                samples.put(bytes, 1, bytes.size - 1)
+            }
+            assertEquals(samples.capacity(), samples.position())
+            samples.flip()
+            assertArrayEquals(ShortArray(303 * 160) { (5 * 160 + it).toShort() },
+                ShortArray(303 * 160) { samples.short })
+            ha.event(run, JSONObject().put("kind", "end").put("outcome", "wake_word_rejected"))
+            runCurrent()
+            assertEquals(VoiceState.IDLE, state.current())
+            assertFalse(phases.contains(VoiceState.ERROR))
+            assertEquals(listOf(false), chimes)
+            assertTrue(played.isEmpty())
+            assertEquals(null, coordinator.diagnostics().lastCommand)
+            assertEquals(0, clips.size())
+
+            // A replacement request discards both the old ring and the frame in flight.
+            feed(306)
+            verify(JSONObject().put("okay_nabu", "Okay Nabu"))
+            feed(307)
+            // Only the first turn of the conversation carries the new ring.
+            feed(308)
+            feed(309, wake = true)
+            runCurrent()
+            val accepted = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+            assertEquals(20, accepted.getInt("wake_word_audio_ms"))
+            ha.reply(accepted, JSONObject().put("handler_id", 8))
+            ha.event(accepted, JSONObject().put("kind", "play").put("url", "/reply.wav")
+                .put("continue_conversation", true))
+            ha.event(accepted, JSONObject().put("kind", "end"))
+            runCurrent()
+            val continued = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+            assertTrue(continued.getBoolean("continued"))
+            assertEquals(listOf("https://ha.example/reply.wav"), played)
+            assertFalse(continued.has("wake_word_audio_ms"))
+            ha.reply(continued, JSONObject().put("handler_id", 9))
+            ha.event(continued, JSONObject().put("kind", "end"))
+            runCurrent()
+
+            // Another panel in the room hears it too: the wake audio stays here, unsounded, unless this one is picked.
+            fun share(vararg words: String) {
+                val shared = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", JSONArray(words.toList()))
+                ha.event(JSONObject(ha.sent.first()), shared)
+                runCurrent()
+            }
+            share("okay_nabu")
+            val streamed = ha.binary.size
+            feed(309)
+            feed(309, wake = true)
+            runCurrent()
+            val claimed = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+            assertTrue(claimed.has("wake_word_audio_ms"))
+            assertTrue(claimed.has("wake_claim"))
+            ha.inbound.trySend(
+                JSONObject().put("id", claimed.getLong("id")).put("type", "result").put("success", false)
+                    .put("error", JSONObject().put("code", "duplicate_wake_up_detected")).toString(),
+            )
+            runCurrent()
+            assertEquals(streamed, ha.binary.size)
+            assertEquals(listOf(false, false, true), chimes)
+            assertEquals(VoiceState.IDLE, state.current())
+            share()
+
+            verify(JSONObject())
+            feed(310, wake = true)
+            runCurrent()
+            val legacy = ha.sentOfType(PanelAssistantVoice.COMMAND_VOICE_RUN).last()
+            assertFalse(legacy.has("wake_word_audio_ms"))
+            assertEquals(listOf(false, false, true, true), chimes)
+        } finally {
+            coordinator.shutdown(timeoutMs = 0)
+            runCurrent()
+        }
+    }
+
     private class Rig(
         val voice: PanelAssistantVoice,
         val connection: ScriptedHa,
         val announcements: MutableList<PanelAssistantAnnouncement>,
         val colors: MutableList<Map<String, Int>>,
+        val timers: VoiceTimers,
         val owner: PanelAssistantTransportOwner,
     )
 
@@ -439,8 +713,9 @@ class PanelAssistantVoiceTest {
         val sockets = ArrayDeque(listOfNotNull(connection, reconnectTo))
         val announcements = mutableListOf<PanelAssistantAnnouncement>()
         val colors = mutableListOf<Map<String, Int>>()
+        val timers = VoiceTimers { testScheduler.currentTime }
         val voice = PanelAssistantVoice(
-            backgroundScope, { configuration }, { announcements += it }, onColors = { colors += it },
+            backgroundScope, { configuration }, { announcements += it }, onColors = { colors += it }, onTimers = timers::set,
         )
         val owner = PanelAssistantTransportOwner(
             scope = backgroundScope,
@@ -454,7 +729,7 @@ class PanelAssistantVoiceTest {
         )
         owner.replaceDemand(PanelAssistantTransportDemand(OWNER, IDENTITY))
         runCurrent()
-        return Rig(voice, connection, announcements, colors, owner)
+        return Rig(voice, connection, announcements, colors, timers, owner)
     }
 
     /** Home Assistant's side of one socket: accepts hello and voice configuration, records the rest. */

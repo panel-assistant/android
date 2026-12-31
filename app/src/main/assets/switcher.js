@@ -54,6 +54,15 @@
       }
       sel.appendChild(o);
     });
+    // A closed list changes on an arrow or letter key in some browsers, which would leave for another panel: open it
+    // instead. Where the page cannot, the key does nothing; Space or a click still opens the list.
+    sel.onkeydown = function (event) {
+      if (event.altKey || event.ctrlKey || event.metaKey ||
+          !(/^[^ ]$/.test(event.key) || /^(Arrow|Home$|End$|Page)/.test(event.key))) return;
+      try { if (sel.matches(':open')) return; } catch (_) { /* a browser that cannot say */ }
+      event.preventDefault();
+      try { sel.showPicker(); } catch (_) { /* no way to open it from here */ }
+    };
     sel.onchange = function () {
       var base = targets[sel.selectedIndex] || '';
       sel.selectedIndex = selfIndex(sel);       // snap back to THIS panel so a later Back shows the right name
@@ -162,6 +171,9 @@
       setMenuOpen(!body.classList.contains('nav-open'));
     });
     document.addEventListener('click', function () { setMenuOpen(false); }); // outside tap closes
+    if (nav) nav.addEventListener('focusout', function (event) { // tabbed on: do not cover the control now in use
+      if (event.relatedTarget && event.relatedTarget !== burger && !nav.contains(event.relatedTarget)) setMenuOpen(false);
+    });
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape' || !body.classList.contains('nav-open')) return;
       setMenuOpen(false);

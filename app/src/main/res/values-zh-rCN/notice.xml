@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">正在读取您的实体</string>
     <string name="notice_line_reading_entities_total">正在读取您的实体——已读取 %1$s 个，预计约 %2$s 个</string>
     <string name="notice_line_building_filter">正在构建筛选集</string>
-    <string name="notice_line_entities_need_decision">个实体需要先做决定，仪表盘才能打开</string>
     <string name="notice_line_sign_in_needed">面板登录 Home Assistant 之前，什么都无法加载。</string>
     <string name="notice_line_sign_in_stopped">已保存的登录已失效。</string>
     <string name="notice_line_setup_question">此面板上还有一个设置问题待回答</string>
-    <string name="notice_attention_explanation">Home Assistant 一切正常。面板需要您就读取实体时发现的安全检查作出答复，然后才能打开仪表盘。</string>
     <string name="notice_qr_sign_in">用手机扫码登录</string>
     <string name="notice_qr_sign_in_again">用手机扫码重新登录</string>
     <string name="notice_qr_set_up">用手机扫码设置此面板</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">“%1$s”</string>
     <string name="network_chip_echoes_lost">发往 Home Assistant 的网络检查丢失 %1$d 次，共 %2$d 次检查，分 %3$d 轮进行</string>
     <string name="network_chip_echo_time">发往 Home Assistant 的网络检查耗时 p95 为 %1$s</string>
+    <string name="notice_line_checks_need_decision">请先确认实体检查结果，才能开始筛选</string>
+    <string name="notice_checks_explanation">Home Assistant 运行正常。面板读取实体时遇到了需要您确认的安全检查，确认后才能筛选实体。请在此屏幕上选择一项，否则仪表盘将在两分钟内打开，不进行筛选。</string>
+    <string name="voice_failed_hint">面板听到了您的指令，但没有收到回复。请先确认操作是否已完成，再决定是否重试。</string>
+    <string name="broadcast_from">来自 %1$s 的广播</string>
+    <string name="microphone_on">麦克风已开启</string>
 </resources>

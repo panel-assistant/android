@@ -128,6 +128,26 @@ if(ESP_IDF_BUILD)
 else()
     project(sendspin VERSION 0.1.0 LANGUAGES C CXX)
 
+    set(_sendspin_is_top_level OFF)
+    if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+        set(_sendspin_is_top_level ON)
+    endif()
+
+    # ccache keys compiles on content, so branch switches reuse earlier builds. Set before any
+    # target so the FetchContent dependencies are cached too.
+    option(SENDSPIN_USE_CCACHE "Compile through ccache when it is installed" ${_sendspin_is_top_level})
+    if(SENDSPIN_USE_CCACHE)
+        find_program(SENDSPIN_CCACHE_PROGRAM ccache)
+        if(SENDSPIN_CCACHE_PROGRAM)
+            foreach(_lang C CXX)
+                if(NOT DEFINED CMAKE_${_lang}_COMPILER_LAUNCHER)
+                    set(CMAKE_${_lang}_COMPILER_LAUNCHER ${SENDSPIN_CCACHE_PROGRAM})
+                endif()
+            endforeach()
+            message(STATUS "Using ccache: ${SENDSPIN_CCACHE_PROGRAM}")
+        endif()
+    endif()
+
     # Role selection options
     option(SENDSPIN_ENABLE_PLAYER "Enable player role (audio decoding)" ON)
     option(SENDSPIN_ENABLE_CONTROLLER "Enable controller role" ON)
@@ -140,6 +160,10 @@ else()
     # Codec selection for the player's decoder and the source's encoder. Opus is
     # patent-encumbered; see the player and source role specs.
     option(SENDSPIN_ENABLE_OPUS "Enable Opus in the player and source roles" ON)
+
+    # Plaintext trace of every protocol message (SendspinClientConfig::message_trace), for
+    # conformance tooling. Host only: the ESP-IDF build has no switch for it.
+    option(SENDSPIN_ENABLE_MESSAGE_TRACE "Enable the plaintext protocol message trace" OFF)
 
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/host.cmake)
 
@@ -173,6 +197,9 @@ else()
             list(APPEND SENDSPIN_ALL_SOURCES ${SENDSPIN_SOURCE_OPUS_SOURCES})
         endif()
     endif()
+    if(SENDSPIN_ENABLE_MESSAGE_TRACE)
+        list(APPEND SENDSPIN_ALL_SOURCES ${SENDSPIN_MESSAGE_TRACE_SOURCES})
+    endif()
 
     # Create the library: core sources, enabled role sources, host networking (via host.cmake)
     add_library(sendspin STATIC ${SENDSPIN_ALL_SOURCES})
@@ -202,6 +229,9 @@ else()
     if(SENDSPIN_ENABLE_SOURCE)
         target_compile_definitions(sendspin PUBLIC SENDSPIN_ENABLE_SOURCE)
     endif()
+    if(SENDSPIN_ENABLE_MESSAGE_TRACE)
+        target_compile_definitions(sendspin PUBLIC SENDSPIN_ENABLE_MESSAGE_TRACE)
+    endif()
 
     # Host build options
     option(ENABLE_WERROR "Treat warnings as errors" OFF)
@@ -228,10 +258,6 @@ else()
     # Examples build by default for standalone development, but not when sendspin is pulled into
     # a larger project via add_subdirectory (where the consumer doesn't want the example deps,
     # e.g. FTXUI). Override either way with -DBUILD_EXAMPLES=ON/OFF.
-    set(_sendspin_is_top_level OFF)
-    if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-        set(_sendspin_is_top_level ON)
-    endif()
     option(BUILD_EXAMPLES "Build host examples" ${_sendspin_is_top_level})
 
     # Apply host configuration
@@ -240,7 +266,12 @@ else()
     # Examples
     if(BUILD_EXAMPLES)
         add_subdirectory(examples/basic_client)
-        add_subdirectory(examples/tui_client)
+        # tui_client parses its options with POSIX getopt(), which Windows lacks
+        if(NOT WIN32)
+            add_subdirectory(examples/tui_client)
+        else()
+            message(STATUS "Skipping tui_client example (POSIX-only)")
+        endif()
         # source_client demonstrates only the source role, so the whole target is gated on it
         if(SENDSPIN_ENABLE_SOURCE)
             add_subdirectory(examples/source_client)

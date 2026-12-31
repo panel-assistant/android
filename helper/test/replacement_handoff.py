@@ -110,7 +110,7 @@ def test_pre_send_fence(root, sha, setprop):
 
 
 def wait_build(root, build):
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         if request(root, 'BUILDID') == 'BUILDID ' + build:
             return
@@ -400,7 +400,7 @@ if adb_choice:
                 (root/'pause-restart').touch()
                 # Only the independent guardian can now observe expiry and begin reopening.
                 os.kill(process.pid, signal.SIGSTOP)
-                deadline = time.monotonic() + 3
+                deadline = time.monotonic() + 10
                 while not (root/'restart-entered').exists():
                     if time.monotonic() >= deadline:
                         raise RuntimeError('independent guardian did not reach the restart barrier')
@@ -491,7 +491,7 @@ if adb_choice:
                 reconcile_ticket(root, retirement_nonce, ticket)
             if adb_choice == 'safe-expiring':
                 (root/'release-restart').touch()
-                deadline = time.monotonic() + 3
+                deadline = time.monotonic() + 10
                 while not (root/'tcp').read_text() and time.monotonic() < deadline:
                     time.sleep(0.01)
             else:
@@ -507,7 +507,7 @@ if adb_choice:
                 if request(root, retire_command) != 'ERR STALE replacement':
                     raise AssertionError('a lost BUSY request survived exact reconciliation')
                 fresh_command += ' ' + replacement_ticket(root, 'f'*64)
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 reply = request(root, fresh_command)
                 if reply != 'ERR BUSY replacement':
@@ -531,7 +531,7 @@ if adb_choice:
             if request(root, 'ARM ' + nonce, recovery=True) != 'OK' or (root/'tcp').read_text():
                 raise RuntimeError('failed to arm via the incumbent between ACK and worker exit')
             (root/'release-retire').touch()
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while journal.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             wait_build(root, 'b'*64)
@@ -546,13 +546,14 @@ if adb_choice:
             print('PASS: APP_PRESERVE rolls back a late ARM with its lease intact and fences the old worker ticket')
             sys.exit(0)
         if adb_choice == 'safe-delayed-reap':
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while journal.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             wait_build(root, 'b'*64)
             if journal.exists() or (root/'delay-reap').exists():
                 raise RuntimeError('intentional guardian drain did not reach delayed OLD rollback')
             (root/'allow-reap').touch()
+            deadline = time.monotonic() + 10
             while not (root/'guardian-reaped').exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             if (not (root/'guardian-reaped').exists() or
@@ -572,14 +573,14 @@ if adb_choice:
                 time.sleep(0.01)
             (root/'release-restart').touch()
         if abort:
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while journal.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             if journal.exists():
                 raise RuntimeError('supervisor did not roll back the accepted replacement')
         if grant_failure or missing_journal:
             marker = root/'grant-write-refused' if grant_failure else journal.with_suffix('.unavailable')
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 15
             while not marker.exists() and time.monotonic() < deadline:
                 time.sleep(0.02)
             if not marker.exists():

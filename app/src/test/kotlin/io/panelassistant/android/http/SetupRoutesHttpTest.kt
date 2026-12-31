@@ -5,6 +5,9 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.DiscoveryResult
 import io.panelassistant.android.GuidedSetupPresence
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.FakeDaemon
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.FakeSystemEnv
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.dashboard.EntityLearningManager
 import io.panelassistant.android.dashboardEntityLearningEnabled
@@ -13,6 +16,7 @@ import io.panelassistant.android.persistence.SqliteStatePreferences
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.platform.ActivityRef
 import io.panelassistant.android.platform.SystemEnv
+import com.sun.net.httpserver.HttpServer
 import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.websocket.Frame
@@ -21,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.testing.testApplication
 import io.panelassistant.android.setDashboardEntityLearningEnabled
@@ -31,6 +36,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.Parameters
 import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.haAuthSnapshot
+import io.panelassistant.android.recordBuiltinSetupCompletion
 import io.panelassistant.android.setHaRefreshedTokenIfOwned
 import io.panelassistant.android.setHaSetupHandover
 import io.panelassistant.android.setupEntityFilterAnswered
@@ -38,10 +44,15 @@ import io.panelassistant.android.setupEverCompleted
 import io.panelassistant.android.setupHomeDashboardChosen
 import io.panelassistant.android.setupIdentityConfirmed
 import io.panelassistant.android.setupRenderAttestation
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.lang.reflect.Proxy
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URL
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -49,6 +60,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sun.misc.Unsafe
+
+private const val ASKED_AGAIN = "the Server step again"
 
 class SetupRoutesHttpTest {
     @Test fun `setup reports a session estimate arriving during the scan and its actual completed total`() = withSetup { fixture ->
@@ -443,6 +456,31 @@ class SetupRoutesHttpTest {
         }
     }
 
+    @Test fun `the finished journey says the panel is listening only while voice is on and not muted`() {
+        fun voiceOn(microphone: Boolean = true, enabled: Boolean = true, muted: Boolean = false, attested: Boolean = true): Boolean {
+            var on = false
+            withSetup(microphoneOffered = microphone) { fixture ->
+                val config = fixture.config
+                config.setHaConnection("http://ha.example", "fixture-token")
+                config.setRaw(requireNotNull(SettingsRegistry.spec("voice_enabled")), enabled.toString())
+                config.setRaw(requireNotNull(SettingsRegistry.spec("microphone_mute")), muted.toString())
+                testApplication {
+                    application { fixture.mount(this) }
+                    if (attested) client.post("/api/v1/setup/attest")
+                    val state = JSONObject(client.get("/api/v1/setup").bodyAsText())
+                    assertEquals(attested, state.getBoolean("complete"))
+                    on = state.getBoolean("voice_on")
+                }
+            }
+            return on
+        }
+        assertTrue(voiceOn())
+        assertFalse(voiceOn(microphone = false))
+        assertFalse(voiceOn(enabled = false))
+        assertFalse(voiceOn(muted = true))
+        assertFalse(voiceOn(attested = false))
+    }
+
     @Test fun `a panel Panel Assistant handed over goes from identity straight to the render proof`() = withSetup { fixture ->
         fixture.config.setHaSetupHandover(true)
         fixture.config.setHaConnection("http://ha.example", "fixture-token")
@@ -501,14 +539,189 @@ class SetupRoutesHttpTest {
             }
         }
 
+    /**
+     * Invariant: `/health` `setup_complete` alone says that first setup is finished, and only a dashboard shown (or
+     * confirmed by a person) sets it. `/api/v1/setup` `complete` says only that the wizard has no question left. While
+     * the first waits on a web viewer below the floor, the setup document names that viewer.
+     */
+    @Test fun `a viewer below the floor leaves nothing to ask while setup is not finished, and is named`() =
+        withSetup(webView = PanelInfo.WebViewStatus("com.android.webview 107.0.5304.105", tooOld = true, engineMajor = 107)) { fixture ->
+            initializeHealth(fixture)
+            val config = fixture.config
+            config.setDashboardPackage(SystemController.BUILTIN_DASHBOARD)
+            config.setHaConnection("http://ha.example", "fixture-token")
+            config.setupIdentityConfirmed = true
+            config.setupHomeDashboardChosen = true
+            config.setupEntityFilterAnswered = true
+            BuiltinDashboard.resetRendererPerf()
+            try {
+                testApplication {
+                    application { fixture.mount(this) }
+                    val state = JSONObject(client.get("/api/v1/setup").bodyAsText())
+                    val health = client.get("/health").bodyAsText()
+                    assertTrue(state.getBoolean("complete"))
+                    assertTrue(health, health.contains(" setup_complete=0 "))
+                    val steps = state.getJSONArray("steps")
+                    val proof = (0 until steps.length()).map(steps::getJSONObject).single { it.getString("stage") == "render_proof" }
+                    assertEquals("unknown", proof.getString("status"))
+                    assertEquals("webview_too_old", proof.getString("detail"))
+                    // The dashboard connecting is what finishes setup, whatever the engine's version.
+                    BuiltinDashboard.recordConnected(1_000, HaConnectionRoutes.current(config).epoch)
+                    config.recordBuiltinSetupCompletion()
+                    assertTrue(client.get("/health").bodyAsText().contains(" setup_complete=1 "))
+                    // A restart drops the proof, not the fact that setup finished.
+                    BuiltinDashboard.resetRendererPerf()
+                    val restarted = JSONObject(client.get("/api/v1/setup").bodyAsText())
+                    assertTrue(restarted.getBoolean("complete"))
+                    assertFalse(restarted.getBoolean("repair"))
+                    assertTrue(client.get("/health").bodyAsText().contains(" setup_complete=1 "))
+                }
+            } finally {
+                BuiltinDashboard.resetRendererPerf()
+            }
+        }
+
+    /**
+     * The Server step asks for "The address you open Home Assistant at". The address bar of an open Home Assistant
+     * always carries a dashboard path, so a pasted address must either be refused there or still lead to the sign-in.
+     * Driven as the wizard does: save the address, read the journey, start the sign-in from the address the journey
+     * shows, and open the page the panel sends the browser to.
+     */
+    @Test fun `an address pasted from an open dashboard is refused or still reaches the Home Assistant sign-in`() {
+        val landed = signInFromTypedAddress(haBasePath = "", typedPath = "/lovelace/0")
+        assertTrue(
+            "setup accepted the pasted address and then opened $landed instead of the Home Assistant sign-in",
+            landed.startsWith(ASKED_AGAIN) || landed == "/auth/authorize 200",
+        )
+    }
+
+    @Test fun `a pasted dashboard link under a server prefix stays on the Server step`() {
+        assertTrue(signInFromTypedAddress("/ha", "/ha/dashboard-kitchen/home").startsWith(ASKED_AGAIN))
+    }
+
+    @Test fun `a dashboard with a custom address stays on the Server step`() {
+        assertTrue(signInFromTypedAddress("", "/wall-panel/home").startsWith(ASKED_AGAIN))
+    }
+
+    @Test fun `revisiting Server before signing in keeps the last server when a dashboard address is pasted`() {
+        assertTrue(signInFromTypedAddress("", "/wall-panel/home", revisiting = true).startsWith(ASKED_AGAIN))
+    }
+
+    @Test fun `a server prefix can have the same name as a dashboard`() =
+        assertEquals("/dashboard-house/auth/authorize 200", signInFromTypedAddress("/dashboard-house", "/dashboard-house"))
+
+    @Test fun `a temporary proxy error does not rule out a server prefix`() =
+        assertEquals("/ha/auth/authorize 200", signInFromTypedAddress("/ha", "/ha", providersUnavailable = true))
+
+    @Test fun `control a plain address reaches the Home Assistant sign-in`() =
+        assertEquals("/auth/authorize 200", signInFromTypedAddress(haBasePath = "", typedPath = ""))
+
+    @Test fun `control Home Assistant served under a base path reaches its sign-in`() =
+        assertEquals("/ha/auth/authorize 200", signInFromTypedAddress(haBasePath = "/ha", typedPath = "/ha"))
+
+    /**
+     * Types this Home Assistant's address with [typedPath] at the Server step and presses "Sign in from this browser".
+     * Returns the path and status Home Assistant was asked for, or [ASKED_AGAIN] with the answer to the save while
+     * the Server step still wants an address.
+     */
+    private fun signInFromTypedAddress(
+        haBasePath: String,
+        typedPath: String,
+        providersUnavailable: Boolean = false,
+        revisiting: Boolean = false,
+    ): String {
+        val opened = CopyOnWriteArrayList<String>()
+        val homeAssistant = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+            createContext("/") { exchange ->
+                val path = exchange.requestURI.path
+                val (status, type, body) = when {
+                    path == "$haBasePath/auth/providers" && providersUnavailable -> Triple(503, "text/html", "Unavailable")
+                    path == "$haBasePath/auth/providers" ->
+                        Triple(200, "application/json", """{"providers":[{"name":"Home Assistant Local","id":null,"type":"homeassistant"}]}""")
+                    path == "$haBasePath/auth/authorize" -> Triple(200, "text/html", "<ha-authorize></ha-authorize>")
+                    path.startsWith("$haBasePath/lovelace/") -> Triple(200, "text/html", "<home-assistant></home-assistant>")
+                    else -> Triple(404, "text/plain", "404: Not Found")
+                }
+                if (path != "$haBasePath/auth/providers") opened += "$path $status"
+                val bytes = body.toByteArray()
+                exchange.responseHeaders.add("Content-Type", type)
+                exchange.sendResponseHeaders(status, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            start()
+        }
+        var landed = ""
+        try {
+            withFullReadServer { config, fixture ->
+                wireSetup(fixture, config)
+                // Let the post-commit renderer request complete without launching a real activity.
+                fixtureSetField(fixture.server, "system", SystemController(FakeSystemEnv(), FakeRootShell(), FakeDaemon(), sdkInt = 27))
+                fixtureSetField(fixture.server, "haOAuth", HaOAuthRuntime(
+                    config,
+                    { packagedCatalogues() },
+                    { _, _, _ -> error("Unexpected OAuth exchange") },
+                    AutoBrightnessHttpApi.UNAVAILABLE,
+                    { _, _, _, _ -> error("Unexpected OAuth commit") },
+                    { true },
+                ))
+                // A new panel has no stored choice of dashboard app, which means the built-in one.
+                config.setDashboardPackage("")
+                config.setupIdentityConfirmed = true
+                testApplication {
+                    application { fixture.mount(this) }
+                    suspend fun serverStep(): JSONObject {
+                        val steps = JSONObject(client.get("/api/v1/setup").bodyAsText()).getJSONArray("steps")
+                        return (0 until steps.length()).map(steps::getJSONObject).single { it.getString("stage") == "ha_url" }
+                    }
+                    assertEquals("the wizard starts at the Server step", "blocked", serverStep().getString("status"))
+                    val origin = "http://127.0.0.1:${homeAssistant.address.port}"
+                    if (revisiting) {
+                        assertTrue(config.setHaConnection(origin, null))
+                        assertEquals(origin, serverStep().getString("detail"))
+                    }
+                    val saved = client.submitForm("/api/v1/config", Parameters.build {
+                        append("ha_url", "$origin$typedPath")
+                    }) { accept(ContentType.Application.Json) }
+                    val server = serverStep()
+                    if (saved.status == HttpStatusCode.BadRequest) {
+                        if (revisiting) assertEquals(origin, server.getString("detail"))
+                        else assertEquals("blocked", server.getString("status"))
+                        landed = "$ASKED_AGAIN: ${saved.status} ${saved.bodyAsText()}"
+                        return@testApplication
+                    }
+                    assertEquals(saved.bodyAsText(), HttpStatusCode.OK, saved.status)
+                    assertEquals("satisfied", server.getString("status"))
+                    opened.clear()
+                    val start = client.submitForm("/api/v1/ha/oauth/start", Parameters.build {
+                        append("ha_url", server.getString("detail"))
+                        append("ui_locale", "en")
+                        append("return_surface", "setup")
+                        append("preserve_explicit_english", "0")
+                    }) { header(HttpHeaders.Host, "127.0.0.1:8888") }
+                    assertEquals(start.bodyAsText(), HttpStatusCode.OK, start.status)
+                    val page = URL(JSONObject(start.bodyAsText()).getString("authorization_url")).openConnection() as HttpURLConnection
+                    page.instanceFollowRedirects = false
+                    page.responseCode
+                    page.disconnect()
+                    landed = opened.single()
+                }
+            }
+        } finally {
+            BuiltinDashboard.consumeSupersededReload()
+            homeAssistant.stop(0)
+        }
+        return landed
+    }
+
     private fun withSetup(
         webView: PanelInfo.WebViewStatus = PanelInfo.WebViewStatus("unknown", tooOld = false),
         profileId: String = "tpa10",
         configOverride: Config? = null,
+        microphoneOffered: Boolean = false,
         block: (PaneldServerHttpFixture) -> Unit,
     ) {
         PaneldServerHttpFixture().use { fixture ->
-            wireSetup(fixture, configOverride ?: fixture.config, webView, profileId)
+            wireSetup(fixture, configOverride ?: fixture.config, webView, profileId, microphoneOffered)
             block(fixture)
         }
     }
@@ -519,6 +732,7 @@ class SetupRoutesHttpTest {
         config: Config,
         webView: PanelInfo.WebViewStatus = PanelInfo.WebViewStatus("unknown", tooOld = false),
         profileId: String = "tpa10",
+        microphoneOffered: Boolean = false,
     ) {
         run {
             config.setDashboardPackage("com.example.dashboard")
@@ -536,8 +750,8 @@ class SetupRoutesHttpTest {
                 get(null) as Unsafe
             }
             val learning = unsafe.allocateInstance(EntityLearningManager::class.java) as EntityLearningManager
-            EntityLearningManager::class.java.getDeclaredField("config").apply { isAccessible = true }
-                .set(learning, config)
+            fixtureSetField(learning, "config", config)
+            fixtureSetField(learning, "effectGeneration", java.util.concurrent.atomic.AtomicLong())
             val profile = Proxy.newProxyInstance(
                 DeviceProfile::class.java.classLoader,
                 arrayOf(DeviceProfile::class.java),
@@ -574,6 +788,7 @@ class SetupRoutesHttpTest {
                     borrow = { null },
                     persist = { error("Unexpected renderer persistence") },
                 ),
+                { microphoneOffered },
             ))
         }
     }

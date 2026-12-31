@@ -1,6 +1,7 @@
 // The Configure page the browser tests load, its harness and the waits they share.
 import { i18nBridge } from './i18n-bridge.mjs';
 import { startHarness as startHarnessWith } from './browser-harness.mjs';
+import { drawn } from './keyboard.mjs';
 
 // These journeys exercise every setting, advanced ones included, so their Configure stubs open in the
 // Advanced view the way a returning user's browser would; configure-density.test.mjs covers Basic.
@@ -13,16 +14,39 @@ export function fixture(translations = {}, locale = 'en') {
     <div id="cfg-msg" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div><p id="cfg-status"></p><div id="cfg-groups"></div>
     <div id="proximity-learning-mount"></div>${HELP_POPOVER}
     <script>window.CardColumnAlignment={attach:()=>()=>{}};</script>
-    ${ADVANCED_VIEW}<script src="/configure-state.js"></script><script src="/configure-view.js"></script><script src="/configure-help.js"></script><script src="/configure-controls.js"></script><script src="/configure-brightness.js"></script><script src="/configure-auto-sleep.js"></script><script src="/configure-cards.js"></script><script src="/configure-render.js"></script><script src="/configure.js"></script><script src="/proximity-learning.js"></script>
+    ${ADVANCED_VIEW}<script src="/assets/ha-sign-in.js"></script><script src="/configure-state.js"></script><script src="/configure-view.js"></script><script src="/configure-help.js"></script><script src="/configure-controls.js"></script><script src="/configure-brightness.js"></script><script src="/configure-auto-sleep.js"></script><script src="/configure-cards.js"></script><script src="/configure-render.js"></script><script src="/configure.js"></script><script src="/proximity-learning.js"></script>
   </body></html>`;
 }
 
 // The page follows the panel through the `config` family (GET /api/v1/config/values). A fixture that does
 // not answer that read itself answers it with its GET /api/v1/config body, which carries the same fields.
-export const startHarness = (routes, pageFixture = fixture, assetDelayMs = 0) => startHarnessWith(async (path, request) => {
-  if (path !== '/api/v1/config/values') return routes(path, request);
-  return (await routes(path, request)) ?? routes('/api/v1/config', request);
-}, pageFixture, assetDelayMs);
+//
+// Those follow-up reads never stop: the page repeats config/values every 500 ms and proximity every second, so
+// Playwright's 'networkidle' (500 ms without any request) comes only by luck. harness.loaded(page) waits instead
+// until the reads the page makes once are answered and drawn.
+const FOLLOWED = ['config/values', 'proximity', 'voice/microphone', 'radio'].map((path) => `/api/v1/${path}`);
+export async function startHarness(routes, pageFixture = fixture, assetDelayMs = 0) {
+  let pending = 0, last = Date.now(), latest = '';
+  const harness = await startHarnessWith(async (path, request) => {
+    const once = !FOLLOWED.includes(path);
+    if (once) { pending += 1; latest = path; }
+    try {
+      if (path !== '/api/v1/config/values') return await routes(path, request);
+      return (await routes(path, request)) ?? await routes('/api/v1/config', request);
+    } finally {
+      if (once) { pending -= 1; last = Date.now(); }
+    }
+  }, pageFixture, assetDelayMs);
+  harness.loaded = async (page) => {
+    const until = Date.now() + 15_000;
+    while (!latest || pending || Date.now() - last < 300) {
+      if (Date.now() > until) throw new Error(`the page was still loading after 15 s; its latest read was ${latest || 'none'}`);
+      await page.waitForTimeout(20);
+    }
+    await drawn(page);
+  };
+  return harness;
+}
 
 export function configureVisualFixture() {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

@@ -1,10 +1,15 @@
 package io.panelassistant.android.dashboard
 
+import io.panelassistant.android.testsupport.Interruption
+import io.panelassistant.android.testsupport.PowerCut
 import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 
 import java.io.File
 import java.nio.file.Files
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -277,14 +282,14 @@ class EntityCatalogDowngradeReconcileTest {
     }
 
     @Test fun laterNoOpReconcileDoesNotEraseFirstMeaningfulOutcome() {
-        val preserved = SchemaReconcile(SchemaReconcileAction.PRESERVED_FRESH, 13, 11)
-        val first = retainFirstSchemaReconcile(null, preserved)
+        val restored = SchemaReconcile(SchemaReconcileAction.RESTORED, 13, 11)
+        val first = retainFirstSchemaReconcile(null, restored)
         val later = retainFirstSchemaReconcile(
             first,
             SchemaReconcile(SchemaReconcileAction.NONE, 11, 11),
         )
 
-        assertEquals(preserved, later)
+        assertEquals(restored, later)
     }
 
     @Test fun upgradeWritesPreMigrationBackupAndLeavesLiveDataForOnUpgrade() {
@@ -715,34 +720,23 @@ class EntityCatalogDowngradeReconcileTest {
         assertFalse(superseded(13).exists())
     }
 
-    @Test fun preexistingSupersededArtifactHoldsWithoutPruning() {
-        writeDb(superseded(12), "old-superseded")
-        writeDb(premig(11), "snap11")
-        writeDb(target, "v13")
-        try {
-            reconcilePreOpen(target, currentVersion = 11, onDiskVersion = 13, minimumCompatibleVersion = 20)
-            throw AssertionError("expected retained-state hold")
-        } catch (_: DatabaseRestoreHoldException) {
-            // Unknown retained data is never silently pruned by the final-A transaction.
-        }
-        assertEquals("v13", markerOf(target))
-        assertEquals("old-superseded", markerOf(superseded(12)))
-        assertFalse(superseded(13).exists())
-    }
+    @Test fun aRollbackAfterOneFromAnotherVersionStartsAndKeepsOnlyTheLatestNewerDatabase() {
+        for (earlier in listOf(12, 14)) {
+            writeDb(superseded(earlier), "earlier-rollback")
+            writeDb(premig(11), "snap11")
+            writeDb(target, "v13-live")
 
-    @Test fun staleHigherSupersededArtifactAlsoHoldsWithoutMutation() {
-        writeDb(superseded(14), "stale-v14") // stale HIGHER-version recovery copy from an earlier downgrade
-        writeDb(premig(11), "snap11")
-        writeDb(target, "v13-live") // current live DB, lower version than the stale aside
-        try {
-            reconcilePreOpen(target, currentVersion = 11, onDiskVersion = 13, minimumCompatibleVersion = 20)
-            throw AssertionError("expected retained-state hold")
-        } catch (_: DatabaseRestoreHoldException) {
-            // The app cannot establish which superseded artifact owns rollback authority.
+            val start = runCatching {
+                reconcilePreOpen(target, currentVersion = 11, onDiskVersion = 13, minimumCompatibleVersion = 20).action
+            }
+
+            assertEquals("after v$earlier", Result.success(SchemaReconcileAction.RESTORED), start)
+            assertEquals("snap11", markerOf(target))
+            assertTrue("the newest copy stays", superseded(13).exists())
+            assertEquals("v13-live", markerOf(superseded(13)))
+            assertFalse("the v$earlier copy is replaced", superseded(earlier).exists())
+            assertTrue(DatabaseRestoreTransaction(target).settleRestoredAfterOpen() !is DatabaseRestoreOpenedReceipt.Hold)
         }
-        assertEquals("v13-live", markerOf(target))
-        assertEquals("stale-v14", markerOf(superseded(14)))
-        assertFalse(superseded(13).exists())
     }
 
     @Test fun downgradeCheckpointsTooNewDbBeforePreserving() {
@@ -758,5 +752,56 @@ class EntityCatalogDowngradeReconcileTest {
 
     private companion object {
         const val PREMIGRATE_TAG = "premigrate"
+    }
+
+    /** A snapshot cut short under its final name would block every later downgrade. */
+    @Test fun `a power cut or a full disk during the pre-upgrade copy leaves a whole snapshot or none`() {
+        val before = magic + ByteArray(4096) { it.toByte() }
+        fun start(root: File, files: DurableFiles, room: Long) = io.panelassistant.android.dashboard.reconcilePreOpen(
+            File(root, target.name),
+            DatabaseCompatibilityBoundary(1, target.name, 11, 14),
+            DatabaseCompatibilityObservation(PrimaryDatabaseObservation.Readable(13), emptyList()),
+            freeSpace = { room },
+            files = files,
+        ).action
+        val upgrade = PowerCut(prepare = { File(it, target.name).writeBytes(before) }) { root, files ->
+            start(root, files, room = Long.MAX_VALUE)
+        }
+        val check: (Interruption<SchemaReconcileAction>) -> Unit = { start ->
+            assertArrayEquals("the live database is never touched", before, File(start.root, target.name).readBytes())
+            val snapshot = preMigrationBackupFile(File(start.root, target.name), 13)
+            if (snapshot.exists()) assertArrayEquals(before, snapshot.readBytes())
+            if (start.returned?.getOrThrow() == SchemaReconcileAction.BACKED_UP) assertTrue(snapshot.exists())
+            start(start.root, DeviceFiles, room = 0L)
+            assertFalse("a copy cut short does not keep its space", File(snapshot.path + ".tmp").exists())
+        }
+        upgrade.afterEveryStep(check)
+        upgrade.whenEveryStepIsRefused(check)
+    }
+
+    /** After a rollback and a second upgrade: the snapshot is the only way back until a new copy replaces it. */
+    @Test fun `an earlier snapshot of the same version stays until the new copy replaces it`() {
+        fun start(room: Long, files: DurableFiles) = io.panelassistant.android.dashboard.reconcilePreOpen(
+            target,
+            DatabaseCompatibilityBoundary(1, target.name, 11, 14),
+            DatabaseCompatibilityObservation(PrimaryDatabaseObservation.Readable(12), emptyList()),
+            freeSpace = { room },
+            files = files,
+        ).action
+        val refuses = object : DurableFiles by DeviceFiles {
+            override fun copyAndSync(source: File, target: File) = throw java.io.IOException("refused")
+        }
+        writeDb(target, "live")
+        writeDb(premig(12), "old")
+        writeDb(premig(13), "newer")
+
+        assertEquals(SchemaReconcileAction.NONE, start(Long.MAX_VALUE, refuses))
+        assertEquals("a refused copy", setOf(premig(12), premig(13)), premigFiles().toSet())
+        assertEquals(SchemaReconcileAction.NONE, start(0L, DeviceFiles))
+        assertEquals("no room for a copy", setOf(premig(12)), premigFiles().toSet())
+        writeDb(premig(13), "newer")
+        assertEquals(SchemaReconcileAction.BACKED_UP, start(Long.MAX_VALUE, DeviceFiles))
+        assertEquals(setOf(premig(12), premig(13)), premigFiles().toSet())
+        assertArrayEquals(target.readBytes(), premig(12).readBytes())
     }
 }

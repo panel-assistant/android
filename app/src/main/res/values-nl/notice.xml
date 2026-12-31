@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Je entiteiten lezen</string>
     <string name="notice_line_reading_entities_total">Je entiteiten lezen — %1$s van ongeveer %2$s</string>
     <string name="notice_line_building_filter">Gefilterde lijst met entiteiten wordt opgebouwd</string>
-    <string name="notice_line_entities_need_decision">entiteiten wachten op een beslissing voordat het dashboard opent</string>
     <string name="notice_line_sign_in_needed">Er kan niets laden totdat het paneel een Home Assistant-login heeft.</string>
     <string name="notice_line_sign_in_stopped">De opgeslagen login werkt niet meer.</string>
     <string name="notice_line_setup_question">Op dit paneel staat nog één instelvraag open</string>
-    <string name="notice_attention_explanation">Er is niets mis met Home Assistant. Het paneel heeft een antwoord nodig over veiligheidscontroles die zijn gevonden bij het lezen van je entiteiten voordat het het dashboard kan openen.</string>
     <string name="notice_qr_sign_in">Scan om in te loggen vanaf een telefoon</string>
     <string name="notice_qr_sign_in_again">Scan om opnieuw in te loggen vanaf een telefoon</string>
     <string name="notice_qr_set_up">Scan om dit paneel in te stellen vanaf je telefoon</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">„%1$s”</string>
     <string name="network_chip_echoes_lost">%1$d van %2$d netwerkcontroles naar Home Assistant verloren over %3$d reeksen</string>
     <string name="network_chip_echo_time">Netwerkcontroles naar Home Assistant duren %1$s bij p95</string>
+    <string name="notice_line_checks_need_decision">Voor het filteren moet je beslissen over de resultaten van de entiteitscontrole</string>
+    <string name="notice_checks_explanation">Er is niets mis met Home Assistant. Bij het lezen van je entiteiten kwam het paneel veiligheidscontroles tegen waarvoor het je antwoord nodig heeft voordat het kan filteren. Kies hier een optie. Anders opent het dashboard binnen twee minuten zonder filter.</string>
+    <string name="voice_failed_hint">Het paneel heeft je gehoord, maar kreeg geen antwoord. Controleer of je opdracht al is uitgevoerd voordat je het opnieuw vraagt.</string>
+    <string name="broadcast_from">Omroepbericht van %1$s</string>
+    <string name="microphone_on">Microfoon aan</string>
 </resources>

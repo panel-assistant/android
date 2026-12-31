@@ -18,26 +18,26 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArraySet
 
-/** This panel's Area as Panel Assistant states it: its own, the registry's areas, and whether its account may move it. */
+/** This panel's Area as Panel Assistant states it: its own, and the registry's areas. */
 internal data class PanelAssistantHaArea(
     /** The device's Area id, null when it has none. */
     val id: String?,
     val name: String?,
-    /** The session's account may move a device (`config/device_registry/update` is admin-only). */
-    val admin: Boolean,
     val areas: List<HaAreaProtocol.HaArea>,
 ) {
     /** The device row the Area rule works on; its name falls back to the id, as the registry read did. */
     fun deviceArea(deviceId: String?): HaAreaProtocol.PanelDeviceArea {
         val areaId = id.orEmpty()
-        val areaName = name?.takeIf(String::isNotBlank)
-            ?: areas.firstOrNull { it.areaId.equals(areaId, ignoreCase = true) }?.name
-            ?: areaId
+        val areaName = normalizedHaAreaName(
+            name?.takeIf(String::isNotBlank)
+                ?: areas.firstOrNull { it.areaId.equals(areaId, ignoreCase = true) }?.name
+                ?: areaId,
+        )
+        // An Area named "null" is an old writing fault, not a room: the panel has none.
         return HaAreaProtocol.PanelDeviceArea(
             found = deviceId != null,
-            deviceId = deviceId.orEmpty(),
-            areaId = areaId,
-            areaName = if (areaId.isBlank()) "" else normalizedHaAreaName(areaName),
+            areaId = if (areaName.isBlank()) "" else areaId,
+            areaName = if (areaId.isBlank()) "" else areaName,
         )
     }
 }
@@ -66,6 +66,7 @@ internal data class PanelAssistantHaFacts(
     val site: HaSiteMetadata? = null,
     val pipelines: AssistPipelineCatalog? = null,
     val panels: List<PanelAssistantPanel>? = null,
+    val relayLabels: Map<Int, String> = emptyMap(),
 )
 
 /** The `ha` object's wire form. Lenient: a malformed section is absent, never a protocol failure. */
@@ -75,7 +76,8 @@ internal object PanelAssistantHaFactsProtocol {
     const val SITE = "site"
     const val PIPELINES = "pipelines"
     const val PANELS = "panels"
-    val SECTIONS = listOf(DEVICE_ID, AREA, SITE, PIPELINES, PANELS)
+    const val RELAY_LABELS = "relay_labels"
+    val SECTIONS = listOf(DEVICE_ID, AREA, SITE, PIPELINES, PANELS, RELAY_LABELS)
 
     private const val MAX_AREAS = 256
     private const val MAX_PIPELINES = 64
@@ -83,6 +85,8 @@ internal object PanelAssistantHaFactsProtocol {
     private const val MAX_PANEL_ADDRESSES = 16
     private const val MAX_ADDRESS = 45
     private const val MAX_STRING = 255
+    private const val MAX_RELAY_LABELS = 16
+    private const val MAX_RELAY_LABEL_LENGTH = 64
     private val ID = Regex("^[0-9A-Za-z_-]{1,64}$")
 
     /** Each well-formed section of [ha], in its stored form; a malformed one is left out. */
@@ -94,6 +98,7 @@ internal object PanelAssistantHaFactsProtocol {
         ha.optJSONObject(SITE)?.let(::site)?.let { out[SITE] = it }
         ha.optJSONObject(PIPELINES)?.let(::pipelines)?.let { out[PIPELINES] = it }
         ha.optJSONArray(PANELS)?.let(::panels)?.let { out[PANELS] = it }
+        ha.optJSONObject(RELAY_LABELS)?.let(::relayLabels)?.let { out[RELAY_LABELS] = it }
         return out
     }
 
@@ -106,7 +111,6 @@ internal object PanelAssistantHaFactsProtocol {
                 PanelAssistantHaArea(
                     id = stored.opt("id") as? String,
                     name = stored.opt("name") as? String,
-                    admin = stored.optBoolean("admin"),
                     areas = stored.getJSONArray("areas").let { rows ->
                         (0 until rows.length()).map { index ->
                             val row = rows.getJSONObject(index)
@@ -139,7 +143,28 @@ internal object PanelAssistantHaFactsProtocol {
                     )
                 }
             },
+            relayLabels = sections.optJSONObject(RELAY_LABELS)?.let(::parseRelayLabels) ?: emptyMap(),
         )
+    }
+
+    private fun relayLabels(json: JSONObject): JSONObject {
+        val out = JSONObject()
+        parseRelayLabels(json).forEach { (index, label) -> out.put(index.toString(), label) }
+        return out
+    }
+
+    private fun parseRelayLabels(json: JSONObject): Map<Int, String> {
+        val out = LinkedHashMap<Int, String>()
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val index = key.toIntOrNull()?.takeIf { it in 1..MAX_RELAY_LABELS && it.toString() == key } ?: continue
+            val value = (json.opt(key) as? String)?.trim()
+                ?.takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= MAX_RELAY_LABEL_LENGTH }
+                ?: continue
+            out[index] = value
+        }
+        return out
     }
 
     private fun text(value: Any?): String? = (value as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= MAX_STRING }
@@ -148,7 +173,6 @@ internal object PanelAssistantHaFactsProtocol {
         if (json.isNull(key)) JSONObject.NULL else text(json.opt(key))
 
     private fun area(json: JSONObject): JSONObject? {
-        val admin = json.opt("admin") as? Boolean ?: return null
         val rows = json.optJSONArray("areas") ?: return null
         val id = optionalText(json, "id") ?: return null
         val name = optionalText(json, "name") ?: return null
@@ -159,7 +183,7 @@ internal object PanelAssistantHaFactsProtocol {
             val areaName = text(row.opt("name")) ?: continue
             areas.put(JSONObject().put("area_id", areaId).put("name", areaName).put("icon", text(row.opt("icon")).orEmpty()))
         }
-        return JSONObject().put("id", id).put("name", name).put("admin", admin).put("areas", areas)
+        return JSONObject().put("id", id).put("name", name).put("areas", areas)
     }
 
     /** Well-formed rows only: another panel needs a name; an address is an IP literal, never a host name. */
@@ -226,6 +250,13 @@ internal object PanelAssistantHaFactsStore {
     @Volatile private var statedSession: String? = null
 
     /**
+     * A list of panels pushed on its own, with the stored record it replaces the list of. Never saved: it changes
+     * whenever any panel's address does, and each save wears every other panel's flash. A restart falls back to the
+     * list in the record until the next hello.
+     */
+    @Volatile private var pushedPanels: Pair<String, Any>? = null
+
+    /**
      * Whether the stored facts were stated since the app started, so a write to Home Assistant may act on them.
      * Facts kept from before serve reads only: Home Assistant may have changed while the panel was off.
      */
@@ -237,47 +268,60 @@ internal object PanelAssistantHaFactsStore {
     fun removeListener(listener: (Set<String>) -> Unit) { listeners -= listener }
 
     fun read(config: Config, nowMs: Long = System.currentTimeMillis()): PanelAssistantHaFacts? = runCatching {
-        val stored = JSONObject(config.panelAssistantHaFactsRecord())
-        if (stored.optString("owner") != HaConnectionRoutes.ownerKey(config)) return null
-        PanelAssistantHaFactsProtocol.facts(stored.getJSONObject("ha"), nowMs)
+        current(config)?.let { PanelAssistantHaFactsProtocol.facts(it, nowMs) }
     }.getOrNull()
+
+    /** The sections in force for the present account, null when none are stored for it. */
+    private fun current(config: Config): JSONObject? {
+        val record = config.panelAssistantHaFactsRecord()
+        val stored = runCatching { JSONObject(record) }.getOrNull() ?: return null
+        if (stored.optString("owner") != HaConnectionRoutes.ownerKey(config)) return null
+        val sections = stored.optJSONObject("ha") ?: return null
+        pushedPanels?.let { (of, panels) -> if (of == record) sections.put(PanelAssistantHaFactsProtocol.PANELS, panels) }
+        return sections
+    }
 
     /**
      * A bound hello states the whole set: a section it leaves out is forgotten. Listeners hear every section it
-     * stated, changed or not, so a rule that could not act before (a write-back while offline) runs again.
+     * stated, changed or not, so a rule that could not act before (an unsent Area) runs again.
      */
     fun replace(config: Config, route: HaConnectionRoute, ha: JSONObject?, session: String): Boolean {
         val sections = PanelAssistantHaFactsProtocol.sections(ha)
+        var previousKeys: Set<String> = emptySet()
         val committed = config.synchronizedTransaction {
             // The account, not the route: a first binding moves the route's epoch as it learns it.
             if (route.owner != config.haAuthSnapshot().stableOwner()) return@synchronizedTransaction false
+            previousKeys = current(config)?.let { PanelAssistantHaFactsProtocol.sections(it).keys }.orEmpty()
             val record = record(config, sections)
             // Only a set that is actually stored belongs to this session and counts as stated since the start.
             config.commitPanelAssistantHaFacts(record).also { stored ->
-                if (stored) { statedSession = session; statedRecord = record }
+                if (stored) { statedSession = session; statedRecord = record; pushedPanels = null }
             }
         }
-        if (committed) notify(sections.keys)
+        if (committed) notify(sections.keys + (previousKeys - sections.keys))
         return committed
     }
 
     /**
      * A push states only the sections that changed; the others are kept. Only onto the set the hello of [session]
      * stored, and only while [admit] holds at the commit: a push from an ended or replaced session, however long it
-     * waited, changes nothing. Returns the sections it stored.
+     * waited, changes nothing. Returns the sections it took.
      */
     fun merge(config: Config, ha: JSONObject?, session: String, admit: () -> Boolean): Set<String> {
         val update = PanelAssistantHaFactsProtocol.sections(ha)
         if (update.isEmpty()) return emptySet()
         val committed = config.synchronizedTransaction {
             if (statedSession != session || !admit()) return@synchronizedTransaction false
-            val owner = HaConnectionRoutes.ownerKey(config)
-            val previous = runCatching { JSONObject(config.panelAssistantHaFactsRecord()) }.getOrNull()
-                ?.takeIf { it.optString("owner") == owner }?.optJSONObject("ha")
-                ?: return@synchronizedTransaction false
+            val previous = current(config) ?: return@synchronizedTransaction false
+            update.values.singleOrNull()?.takeIf { PanelAssistantHaFactsProtocol.PANELS in update }?.let { panels ->
+                pushedPanels = config.panelAssistantHaFactsRecord() to panels
+                return@synchronizedTransaction true
+            }
             val merged = PanelAssistantHaFactsProtocol.sections(previous).toMutableMap().apply { putAll(update) }
             val record = record(config, merged)
-            config.commitPanelAssistantHaFacts(record).also { stored -> if (stored) statedRecord = record }
+            config.commitPanelAssistantHaFacts(record).also { stored ->
+                if (stored) { statedRecord = record; pushedPanels = null }
+            }
         }
         if (!committed) return emptySet()
         notify(update.keys)

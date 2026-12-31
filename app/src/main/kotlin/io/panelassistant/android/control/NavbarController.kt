@@ -14,6 +14,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -22,15 +23,22 @@ import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
+import androidx.annotation.StringRes
 import io.panelassistant.android.PanelFont
 import io.panelassistant.android.R
 import io.panelassistant.android.nativeString
+import io.panelassistant.android.noticeWithAlpha
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
@@ -42,6 +50,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.math.roundToInt
 
 /**
  * Soft on-screen navigation bar drawn as a system overlay (`TYPE_APPLICATION_OVERLAY`). For panels
@@ -93,10 +102,15 @@ class NavbarController(
     private val onBrightnessApplied: () -> Unit = {},
     private val onVolumeChanged: () -> Unit = {},
     private val overlayHeld: () -> Boolean = { Settings.canDrawOverlays(context) },
-    private val overscanRoot: RootShell = Su,
+    // Not [Su]: `wm` takes seconds while the app starts, and all other root work would wait behind it.
+    private val overscanRoot: RootShell = SuShell(),
     private val overlayRoot: RootShell = Su,
     // How a physical mode change reaches the main thread; a JVM test runs it inline to see the windows added.
     private val postModeToMain: ((Runnable) -> Boolean)? = null,
+    // Test seams for strip tap replay over other apps; production defaults to accessibility-first replay
+    // gated on Android's pre-draw + next-frame window relayout.
+    private val stripTap: ((Float, Float) -> Unit)? = null,
+    private val awaitStripUntouchable: ((View, () -> Unit, () -> Unit) -> () -> Unit)? = null,
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val main = Handler(Looper.getMainLooper())
@@ -109,12 +123,25 @@ class NavbarController(
     private val overscanApplyLock = Any()
     private val overscanRecovery = NavbarOverscanRecovery(
         marker = DurableRecoveryMarker(context.noBackupFilesDir.resolve(OVERSCAN_RECOVERY_FILE)),
-        run = overscanRoot::run,
-        runOutput = overscanRoot::runOutput,
+        // One process a command: a second root shell kept open would serve nothing else.
+        run = { overscanRoot.runSingleAttempt(it) },
+        runOutput = { overscanRoot.runOutputIsolatedBounded(it, OVERSCAN_OUTPUT_BYTES) },
     )
 
     private var bar: View? = null      // the visible button row
+    private var hideAfterMs = AUTO_HIDE_MS
     private var strip: View? = null    // the swipe-reveal edge trigger (Swipe-reveal mode only)
+    private val stripReplay = StripTapReplay(
+        wm = wm,
+        main = main,
+        postToMain = { task -> postModeToMain?.invoke(task) ?: main.post(task) },
+        isActiveStrip = { edge -> !isClosed() && strip === edge && appliedMode == MODE_SWIPE },
+        swipeMinPx = { dp(SWIPE_MIN_DP) },
+        onSwipeUp = ::reveal,
+        submitReplay = ::submitNavWork,
+        performTap = { x, y -> stripTap?.invoke(x, y) ?: NavActions.replayStripTap(appCanSu, x, y, allowSuFallback) },
+        awaitUntouchable = awaitStripUntouchable,
+    )
     private var brightLabel: TextView? = null  // live brightness % (wide panels only)
     private var volLabel: TextView? = null     // live volume % (wide panels only)
     private var volReceiver: BroadcastReceiver? = null  // refreshes volLabel on external volume changes
@@ -164,11 +191,12 @@ class NavbarController(
     @Volatile private var appliedMode: String = MODE_OFF
 
     init {
-        // While the built-in renderer is foreground it detects the reveal swipe in-activity, so the
-        // touch-consuming overlay strip must not sit over it (see [BuiltinDashboard]); re-arm when a
-        // foreign surface returns to the foreground. Single-slot: a service restart's new controller
-        // overwrites this cleanly even if the old one's cleanup() didn't run.
-        BuiltinDashboard.setForegroundListener { fg -> onBuiltinForeground(fg) }
+        // While any of this app's own screen activities is in front, it detects the reveal swipe inside its
+        // own view hierarchy, so the touch-consuming overlay strip must not sit over it (see
+        // [OwnScreenForeground]); re-arm when another app, Android dialog, or file picker returns to the
+        // front. Single-slot: a service restart's new controller overwrites this cleanly even if the old
+        // one's cleanup() didn't run.
+        OwnScreenForeground.setListener { onOwnScreenForeground() }
     }
 
     /**
@@ -316,6 +344,7 @@ class NavbarController(
                 appliedMode = target
                 true
             }
+            if (committed && target == MODE_SWIPE) onOwnScreenForeground()
             if (!committed) {
                 val rolledBack = restorePhysicalMode(previous)
                 runCatching { updateModeBindings(previous) }
@@ -354,7 +383,7 @@ class NavbarController(
         removeBar(); removeStrip()
         when (target) {
             MODE_ALWAYS -> addBar(autoHide = false)
-            MODE_SWIPE -> BuiltinDashboard.foreground || addStrip()
+            MODE_SWIPE -> OwnScreenForeground.inFront || addStrip()
             else -> true
         }
     }
@@ -434,7 +463,7 @@ class NavbarController(
     private fun performCleanup() {
         synchronized(lifecycleLock) {
             BuiltinDashboard.setNavbarRevealHandler(null)
-            BuiltinDashboard.setForegroundListener(null)
+            OwnScreenForeground.setListener(null)
             unregisterVolumeReceiverLocked()
         }
         main.post { tearDownViews() }
@@ -492,13 +521,14 @@ class NavbarController(
         FeatureCosts.registry.setBacklog(operation, backlog)
     }
 
-    /** The built-in renderer took ([fg]=true) or left the foreground. In Swipe-reveal mode, suppress the
-     *  touch-consuming strip while it's foreground (it detects the reveal itself) and re-arm otherwise.
-     *  No-op in Off / Always-on. addStrip/removeStrip are idempotent + canDraw()-gated. */
-    private fun onBuiltinForeground(fg: Boolean) {
+    /** One of this app's own screen activities took or left the front. In Swipe-reveal mode, suppress the
+     *  touch-consuming strip while any own screen is in front (each detects the reveal inside the screen)
+     *  and re-arm otherwise. Re-reads [OwnScreenForeground.inFront] on main so rapid transitions converge
+     *  to the live state. No-op in Off / Always-on / Native. */
+    private fun onOwnScreenForeground() {
         main.post {
             if (isClosed() || appliedMode != MODE_SWIPE) return@post
-            if (fg) removeStrip() else addStrip()
+            if (OwnScreenForeground.inFront) removeStrip() else addStrip()
         }
     }
 
@@ -576,9 +606,9 @@ class NavbarController(
     private fun buildNarrowRow(row: LinearLayout, autoHide: Boolean) {
         addNavGroup(row, autoHide)
         row.addView(separator())
-        row.addView(sliderButton(R.drawable.ic_nav_bright_up, R.string.nav_brightness, Slider.BRIGHTNESS, autoHide))
+        row.addView(sliderButton(R.drawable.ic_nav_bright_up, R.string.nav_brightness, Slider.BRIGHTNESS))
         row.addView(separator())
-        row.addView(sliderButton(R.drawable.ic_nav_vol_up, R.string.nav_volume, Slider.VOLUME, autoHide))
+        row.addView(sliderButton(R.drawable.ic_nav_vol_up, R.string.nav_volume, Slider.VOLUME))
     }
 
     /** Back · Launcher · Dashboard · [Recents] · Reload — the navigation cluster shared by both layouts. Back/Recents/
@@ -595,13 +625,13 @@ class NavbarController(
 
     /** Narrow-panel control button: a single weight-1.0 icon that toggles a vertical pop-up slider for
      *  [kind] above it. Tap to open (re-tap to close); the slider drives brightness/volume live. */
-    private fun sliderButton(icon: Int, description: Int, kind: Slider, autoHide: Boolean): View {
+    private fun sliderButton(icon: Int, description: Int, kind: Slider): View {
         val cell = iconCell(icon, description, 1f)
         cell.isClickable = true
         cell.setOnClickListener {
-            if (autoHide) main.removeCallbacks(hideRunnable)   // keep the bar up while adjusting
-            if (sliderKind == kind) dismissSlider() else showSlider(kind, cell)
+            if (sliderKind == kind) dismissSliderOnTap() else showSlider(kind, cell)
         }
+        exposeAsButton(cell) { cell.performClick() }
         return cell
     }
 
@@ -626,13 +656,14 @@ class NavbarController(
             }
             resetSliderTimeout()
         }
+        slider.contentDescription = anchor.contentDescription
         val pad = dp(SLIDER_PAD_DP)
         val container = FrameLayout(context).apply {
             setPadding(pad, pad, pad, pad)
             background = roundedBg()
             addView(slider, FrameLayout.LayoutParams(dp(SLIDER_TRACK_W_DP) + 2 * pad, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
             // Outside touch (FLAG_WATCH_OUTSIDE_TOUCH) closes; inside touches fall through to the slider.
-            setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { dismissSlider(); true } else false }
+            setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) { dismissSliderOnTap(); true } else false }
         }
         val loc = IntArray(2); anchor.getLocationOnScreen(loc)
         val w = dp(SLIDER_TRACK_W_DP) + 4 * pad
@@ -661,7 +692,14 @@ class NavbarController(
         sliderView = null; sliderKind = null
     }
 
+    private fun dismissSliderOnTap() {
+        dismissSlider()
+        if (appliedMode == MODE_SWIPE) scheduleHide()
+    }
+
     private fun resetSliderTimeout() {
+        // Touch and accessibility adjustments share the same idle deadline.
+        if (appliedMode == MODE_SWIPE) scheduleHide()
         main.removeCallbacks(sliderHide)
         main.postDelayed(sliderHide, SLIDER_IDLE_MS)
     }
@@ -684,18 +722,57 @@ class NavbarController(
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                    level = (1f - e.y / height).coerceIn(0f, 1f)
-                    onLevel(level); invalidate()
+                    if (height > 0) moveTo(1f - e.y / height)
                 }
-                MotionEvent.ACTION_UP -> resetSliderTimeout()
+                MotionEvent.ACTION_UP -> {
+                    val end = if (height > 0) (1f - e.y / height).coerceIn(0f, 1f) else level
+                    if (end != level) moveTo(end) else resetSliderTimeout()
+                }
             }
+            return true
+        }
+
+        private fun moveTo(next: Float) {
+            level = next.coerceIn(0f, 1f)
+            onLevel(level); invalidate()
+        }
+
+        // To a screen reader this is a SeekBar: its level as a percentage, and one step up or down.
+        private fun percent(): Int = (level * 100).roundToInt()
+
+        override fun getAccessibilityClassName(): CharSequence = SeekBar::class.java.name
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            info.rangeInfo = AccessibilityNodeInfo.RangeInfo.obtain(
+                AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT, 0f, 100f, percent().toFloat(),
+            )
+            if (level < 1f) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            if (level > 0f) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+        }
+
+        override fun onInitializeAccessibilityEvent(event: AccessibilityEvent) {
+            super.onInitializeAccessibilityEvent(event)
+            event.itemCount = 100
+            event.currentItemIndex = percent()
+        }
+
+        override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+            val step = when (action) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> SLIDER_STEP
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -SLIDER_STEP
+                else -> return super.performAccessibilityAction(action, arguments)
+            }
+            moveTo(level + step)
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SELECTED)   // has the new level read out
             return true
         }
     }
 
-    /** Rounded charcoal background for the slider pop-up (same charcoal as the bar). */
+    /** Rounded charcoal background for the slider pop-up: the bar's charcoal, but opaque, because over a
+     *  light dashboard no track colour stands out from both a see-through pop-up and the white fill. */
     private fun roundedBg(): Drawable = android.graphics.drawable.GradientDrawable().apply {
-        setColor(BAR_BG); cornerRadius = dp(SLIDER_RADIUS_DP).toFloat()
+        setColor(noticeWithAlpha(BAR_BG, 0xFF)); cornerRadius = dp(SLIDER_RADIUS_DP).toFloat()
     }
 
     /** Slide the bar down off the bottom edge, then remove it (swipe-reveal auto-hide). */
@@ -746,53 +823,9 @@ class NavbarController(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         }
-        // Consume the whole gesture (return true for all events) so the dashboard WebView doesn't
-        // receive partial swipes — returning false on MOVE previously let an off-screen-origin swipe-up
-        // scroll the dashboard while also revealing the bar. Touches above the strip still pass through
-        // normally (they're outside this window's bounds).
-        // Reveal is gated on a genuine upward swipe (≥ SWIPE_MIN_DP travel) so taps don't accidentally
-        // pop the bar up. Taps consumed by the strip are re-injected through root or accessibility: the
-        // strip is briefly flagged FLAG_NOT_TOUCHABLE so the tap reaches the app behind it rather than
-        // looping back to the strip itself.
-        var downX = 0f; var downY = 0f; var swiped = false
-        val tapToken = AtomicLong()
-        edge.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; swiped = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!swiped && downY - e.rawY >= dp(SWIPE_MIN_DP)) { swiped = true; reveal() }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!swiped) {
-                        val x = downX.toInt(); val y = downY.toInt()
-                        val token = tapToken.incrementAndGet()
-                        // Pause strip touchability so the re-injected tap routes to the window behind
-                        // instead of back to the strip. Restored after the routed tap completes.
-                        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        runCatching { wm.updateViewLayout(edge, lp) }
-                        submitNavWork(
-                            action = { NavActions.tap(appCanSu, x.toFloat(), y.toFloat(), allowSuFallback) },
-                            finish = {
-                                if (!isClosed() && tapToken.get() == token) {
-                                    main.post {
-                                        if (!isClosed() && tapToken.get() == token && strip === edge && mode == MODE_SWIPE) {
-                                            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                                            runCatching { wm.updateViewLayout(edge, lp) }
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    true
-                }
-                else -> true
-            }
-        }
+        stripReplay.attach(edge, lp)
+        // A switch or screen reader cannot swipe: the strip is its button for the bar.
+        exposeAsButton(edge, R.string.nav_show) { reveal(ACCESSIBLE_HIDE_MS) }
         try {
             wm.addView(edge, lp)
             strip = edge
@@ -805,7 +838,8 @@ class NavbarController(
 
     /** Swipe-reveal: show the bar over the strip, schedule auto-hide. If a slide-out is in flight,
      *  cancel it and snap back to fully shown. */
-    private fun reveal() {
+    private fun reveal(hideAfterMs: Long = AUTO_HIDE_MS) {
+        this.hideAfterMs = hideAfterMs
         val b = bar
         if (b == null) {
             addBar(autoHide = true)
@@ -818,7 +852,7 @@ class NavbarController(
 
     private fun scheduleHide() {
         main.removeCallbacks(hideRunnable)
-        main.postDelayed(hideRunnable, AUTO_HIDE_MS)
+        main.postDelayed(hideRunnable, hideAfterMs)
     }
 
     /** Tear down the bar immediately (mode change). Cancels any in-flight slide first — safe here since
@@ -837,8 +871,8 @@ class NavbarController(
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, TIGHTEN)
     }
 
-    private fun updateBrightLabel() {
-        brightLabel?.text = "${(brightness.getCommanded().coerceAtLeast(0) * 100 + 127) / 255}%"
+    internal fun updateBrightLabel(level: Int = brightness.getCommanded()) {
+        brightLabel?.text = "${(level.coerceAtLeast(0) * 100 + 127) / 255}%"
     }
 
     private fun updateVolLabel() {
@@ -851,6 +885,7 @@ class NavbarController(
     }
 
     private fun removeStrip() {
+        stripReplay.cancel()
         strip?.let { runCatching { wm.removeView(it) } }
         strip = null
     }
@@ -891,34 +926,43 @@ class NavbarController(
 
     /** Single-tap nav button — weight 1.0, spread evenly across the bar (unchanged baseline). The press
      *  highlight is held from touch-down until [action] (a slow su / activity call, run off the UI
-     *  thread) completes, with a [FEEDBACK_MIN_MS] floor, so the tap stays acknowledged during the lag. */
+     *  thread, once the finger lifts) completes, with a [PRESS_SHOWN_MIN_MS] floor, so the tap stays
+     *  acknowledged during the lag. */
     private fun navButton(icon: Int, description: Int, autoHide: Boolean, action: () -> Unit): View {
         val iv = iconCell(icon, description, 1f)
         val pressToken = AtomicLong()
-        iv.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    iv.isPressed = true
-                    if (autoHide) scheduleHide()
-                    val token = pressToken.incrementAndGet()
-                    val t0 = SystemClock.uptimeMillis()
-                    submitNavWork(
-                        action = action,
-                        finish = finish@{
-                            if (isClosed() || pressToken.get() != token) return@finish
-                            val hold = (FEEDBACK_MIN_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(0L)
-                            main.postDelayed({
-                                if (!isClosed() && pressToken.get() == token && iv.isAttachedToWindow) {
-                                    iv.isPressed = false
-                                }
-                            }, hold)
-                        },
-                    )
-                    true
-                }
-                else -> true // consume UP/MOVE/CANCEL — the action's completion clears the highlight
-            }
+        fun press() {
+            iv.isPressed = true
+            if (autoHide) scheduleHide()
+            val token = pressToken.incrementAndGet()
+            val t0 = SystemClock.uptimeMillis()
+            submitNavWork(
+                action = action,
+                finish = finish@{
+                    if (isClosed() || pressToken.get() != token) return@finish
+                    val hold = (PRESS_SHOWN_MIN_MS - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(0L)
+                    main.postDelayed({
+                        if (!isClosed() && pressToken.get() == token && iv.isAttachedToWindow) {
+                            iv.isPressed = false
+                        }
+                    }, hold)
+                },
+            )
         }
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
+        val tap = ReleaseTap(
+            highlight = { on ->
+                pressToken.incrementAndGet() // an earlier action finishing must not clear this press
+                iv.isPressed = on
+                if (autoHide) { if (on) main.removeCallbacks(hideRunnable) else scheduleHide() }
+            },
+            act = ::press,
+        )
+        iv.setOnTouchListener { _, e ->
+            tap.touch(e.actionMasked, e.x >= -slop && e.y >= -slop && e.x < iv.width + slop && e.y < iv.height + slop)
+            true
+        }
+        exposeAsButton(iv, click = ::press)
         return iv
     }
 
@@ -955,6 +999,10 @@ class NavbarController(
                 }
                 else -> false
             }
+        }
+        exposeAsButton(iv) {
+            if (autoHide) scheduleHide()
+            step()
         }
         return iv
     }
@@ -996,8 +1044,9 @@ class NavbarController(
     }
 
     /** The dashboard's bottom-edge swipe, also when the permission was revoked after the bar was set up. */
-    private fun onSwipe() {
-        val revealSwipeBar = { main.post { if (!isClosed() && appliedMode == MODE_SWIPE) reveal() } }
+    private fun onSwipe(accessible: Boolean) {
+        val hideAfterMs = if (accessible) ACCESSIBLE_HIDE_MS else AUTO_HIDE_MS
+        val revealSwipeBar = { main.post { if (!isClosed() && appliedMode == MODE_SWIPE) reveal(hideAfterMs) } }
         when {
             !canDraw() -> openOverlaySettings()
             appliedMode == MODE_SWIPE -> revealSwipeBar()
@@ -1040,7 +1089,7 @@ class NavbarController(
             navGeneration += 1
             mode = MODE_OFF
             BuiltinDashboard.setNavbarRevealHandler(null)
-            BuiltinDashboard.setForegroundListener(null)
+            OwnScreenForeground.setListener(null)
             unregisterVolumeReceiverLocked()
             navDispatcher.close()
         }
@@ -1134,14 +1183,16 @@ class NavbarController(
         // caught it and scrolled.)
         private const val STRIP_HEIGHT_DP = BottomSwipeDetector.BAND_DP
         private const val SWIPE_MIN_DP = BottomSwipeDetector.MIN_TRAVEL_DP
-        private const val FEEDBACK_MIN_MS = 350L  // min press-highlight visible time (bridges su latency)
+        private const val PRESS_SHOWN_MIN_MS = 350L  // min press-highlight visible time (bridges su latency)
         private const val CLEANUP_DRAIN_MS = 4_000L
         private const val MAIN_ACK_TIMEOUT_MS = 2_000L
         private const val OVERSCAN_RECOVERY_FILE = "navbar-overscan-reset-pending"
+        private const val OVERSCAN_OUTPUT_BYTES = 1L shl 20 // two whole dumpsys reports
         private const val ICON_SIZE_DP = 30    // fixed icon size, centred in its cell (uniform across all buttons)
         private const val TIGHTEN = 0.65f      // triple-member cell weight vs nav's 1.0 → ~35% tighter spacing
         private val BAR_BG = PanelTokens.Overlay.NAVBAR_BAR
         private val PRESS_TINT = PanelTokens.Overlay.NAVBAR_PRESS
+        private const val ACCESSIBLE_HIDE_MS = 30_000L // opened by a switch or screen reader, which need longer to reach a button
         private const val AUTO_HIDE_MS = 5000L  // +25% over 4000 — 4s felt too brief in use
         private const val ANIM_MS = 220L       // swipe-reveal slide in/out duration
         private const val VALUE_WIDTH_THRESHOLD_DP = 600 // wide panels (TPA10) get the % readout; square NSPanels don't
@@ -1160,6 +1211,7 @@ class NavbarController(
         private const val SLIDER_PAD_DP = 10         // padding inside the rounded pop-up
         private const val SLIDER_GAP_DP = 6          // gap between the pop-up and the bar's top edge
         private const val SLIDER_RADIUS_DP = 14
+        private const val SLIDER_STEP = 0.1f         // one accessibility step up or down
         private const val SLIDER_IDLE_MS = 3000L     // auto-close after this long with no interaction
         private val SLIDER_TRACK_COLOR = PanelTokens.Overlay.NAVBAR_SLIDER_TRACK
     }
@@ -1313,4 +1365,45 @@ internal class NavbarOverscanRecovery(
             RegexOption.IGNORE_CASE,
         )
     }
+}
+
+/** A tap that acts when the finger lifts on the button, and is called off by sliding away from it. */
+internal class ReleaseTap(private val highlight: (Boolean) -> Unit, private val act: () -> Unit) {
+    private var held = false
+
+    fun touch(action: Int, inside: Boolean) {
+        when (action) {
+            MotionEvent.ACTION_DOWN -> { held = true; highlight(true) }
+            MotionEvent.ACTION_MOVE -> if (!inside) release()
+            MotionEvent.ACTION_UP -> if (held && inside) { held = false; act() } else release()
+            MotionEvent.ACTION_CANCEL -> release()
+        }
+    }
+
+    private fun release() {
+        if (held) { held = false; highlight(false) }
+    }
+}
+
+/** Tell accessibility services [cell] is a button they can press, which runs [click]. Beside the touch
+ *  handling, never through it: a clickable view would change how a finger's press is tracked.
+ *  [label] names a cell that shows nothing, in the panel's language at the time it is read. */
+internal fun exposeAsButton(cell: View, @StringRes label: Int? = null, click: () -> Unit) {
+    // Android leaves out a view that has no description of its own.
+    if (label != null) cell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+    cell.setAccessibilityDelegate(object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = Button::class.java.name
+            if (label != null) info.contentDescription = host.context.nativeString(label)
+            info.isClickable = true
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
+        }
+
+        override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+            if (action != AccessibilityNodeInfo.ACTION_CLICK) return super.performAccessibilityAction(host, action, args)
+            click()
+            return true
+        }
+    })
 }

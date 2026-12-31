@@ -46,6 +46,8 @@ internal class ProximityCalibrationRuntime(
     private val waveIsScreenWake: () -> Boolean = { true },
     /** Profile baseline retained for Android HAL fallback when an STK scalar tier demotes to HAL. */
     halProfileBaseline: ProximityCalibrationEngine.Calibration? = null,
+    /** The physical sensor, the same whichever route reads it on this start. */
+    sensorIdentity: String = sourceIdentity,
 ) : AutoCloseable {
     data class Decision(val reportMask: Int, val near: Boolean?, val normalizedLevel: Int?, val deliberateGesture: Boolean, val presenceApproach: Boolean = false)
 
@@ -63,7 +65,7 @@ internal class ProximityCalibrationRuntime(
     private var formerTouchKeys = formerIds.map { touchKey(it, sourceIdentity) }
     /** The row the running calibration was read from, and the one setup saves to. */
     private var modelKey = fingerprint
-    private val reportGate = ProximityReportGate(densePresenceStabilityMs = 0)
+    private val reportGate = ProximityReportGate()
     private var userOverride = false
     private var readFailed = false
 
@@ -83,6 +85,10 @@ internal class ProximityCalibrationRuntime(
     /** The key the touch-learned state was read from, and the one learning saves to. */
     private var touchStateKey = touchKey
     private val initialAcquisitionTier = acquisitionTier
+    /** Whether this panel's sensor has ever been learned from use. Saved for the sensor, not its route, so lost
+     *  confidence, a restart or a fallback to another route keeps it. */
+    private val everLearnedKey = digest("ever-learned-v1|$sensorIdentity")
+    private var everLearned = runCatching { touchStore.read(everLearnedKey) == "true" }.getOrDefault(false)
     private var scalarHealth: ProximitySensorHealth = ProximitySensorHealth.HEALTHY
     private var appliedMode = presenceMode()
     private var learner = newLearner(readCalibration(), appliedMode).also(::restoreTouchState)
@@ -90,6 +96,8 @@ internal class ProximityCalibrationRuntime(
     @Volatile private var lastScalarDiag = scalarProcessor.tick(0L)
     private var lastScalarNear = false
     private var adopted: ProximityCalibrationEngine.Calibration? = null
+    /** A restore wrote a calibration while setup held the panel; [applyMode] takes it up unless setup saves one. */
+    private var reloadPending = false
     private val engine = ProximityCalibrationEngine(effective(appliedMode).also { adopted = it }, commit = { candidate ->
         val now = wall()
         // This is the only calibration write. Other rows of this sensor (one a restore brought back while
@@ -104,7 +112,7 @@ internal class ProximityCalibrationRuntime(
             )
         }.isSuccess.also {
             if (it) {
-                userOverride = true; readFailed = false; driftUnsafe = false
+                userOverride = true; readFailed = false; driftUnsafe = false; reloadPending = false
                 wizard = candidate; adopted = candidate
                 syncManualToScalar(scalarProcessor, candidate)
                 runCatching(onExplicitSave).onFailure { Log.w(TAG, "presence mode could not follow setup", it) }
@@ -158,6 +166,7 @@ internal class ProximityCalibrationRuntime(
         halMaximumRange: Float = 0f,
         waveIsScreenWake: () -> Boolean = { true },
         halProfile: ProfileProximityCalibration? = null,
+        sensorIdentity: String = sourceIdentity,
     ) : this(
         sourceIdentity, profileId, profile?.let(::fromProfile),
         store,
@@ -176,6 +185,7 @@ internal class ProximityCalibrationRuntime(
         halMaximumRange = halMaximumRange,
         waveIsScreenWake = waveIsScreenWake,
         halProfileBaseline = halProfile?.let(::fromProfile),
+        sensorIdentity = sensorIdentity,
     )
 
     @Synchronized
@@ -205,7 +215,8 @@ internal class ProximityCalibrationRuntime(
         view = engine.observe(raw, now, live, calibrationLive)
         if (calibrationLive && raw.isFinite() && acquisitionTier.isScalar) {
             scalarProcessor.setSuspended(view.active)
-            val diag = scalarProcessor.observe(raw, now)
+            // A first clear during the touch guard cannot qualify an earlier hand withdrawal.
+            val diag = scalarProcessor.observe(raw, now, releaseArmed = wizard == null || view.wakeReady)
             lastScalarDiag = diag
             if (diag.needsPersist) persistScalarState(now)
         }
@@ -240,24 +251,47 @@ internal class ProximityCalibrationRuntime(
             lastScalarDiag.calibrationSource == ScalarCalibrationSource.PRE_TOUCH_AUTO
 
     fun needsTick(heldEvidence: Boolean = false): Boolean =
-        !closed && (view.active || engine.needsTick(heldEvidence) || (acquisitionTier.isScalar && scalarProcessor.hasPendingWave()))
+        !closed && (view.active || engine.needsTick(heldEvidence) || reportGate.holdingClear || (acquisitionTier.isScalar && scalarProcessor.hasPendingWave()))
     fun isReady(): Boolean = isPresenceReady()
     fun isPresenceReady(): Boolean = !closed && sourceProven && !saving && !view.active && (view.presenceReady || isScalarPreTouchAuthoritative())
     fun isPresenceNear(): Boolean = isPresenceReady() && (if (isScalarPreTouchAuthoritative()) lastScalarDiag.near else view.near == true)
-    fun isWaveReady(): Boolean = !closed && sourceProven && !saving && !view.active &&
-        lastScalarDiag.sensorHealth != ProximitySensorHealth.SATURATED &&
+    /** Presence as last reported, null while not known: a clear reading still waiting out its hold is presence. */
+    @Synchronized
+    fun reportedPresence(): Boolean? = if (isPresenceReady()) reportGate.holdingClear || isPresenceNear() else null
+    private enum class WaveSource { NONE, ENGINE, APPROACH, RELEASE }
+
+    /** A touch model can recognise presence before the scalar detector has learned a wave threshold. */
+    private fun waveSource(): WaveSource {
+        if (closed || !sourceProven || saving || view.active ||
+            lastScalarDiag.sensorHealth == ProximitySensorHealth.SATURATED) return WaveSource.NONE
+        if (!acquisitionTier.isScalar) return WaveSource.ENGINE
+        val wake = waveIsScreenWake()
+        val calibrated = isScalarPreTouchAuthoritative() || (wizard != null && view.waveSupported)
+        // Count-based wake uses the engine's noise check. Other actions wait for the post-release touch guard.
+        if (calibrated && scalarProcessor.effectiveWaveTriggerDelta() != null &&
+            !(wake && scalarProcessor.manualReadsCounts())) {
+            return if (wake) WaveSource.APPROACH else WaveSource.RELEASE
+        }
+        return if (wake && acquisitionTier == ProximityAcquisitionTier.ANDROID_SCALAR) WaveSource.ENGINE
+            else WaveSource.NONE
+    }
+
+    // Saved calibrations still need clear evidence before a first near reading can wake a dark panel.
+    fun isWaveReady(): Boolean = waveSource() != WaveSource.NONE &&
         (view.wakeReady || isScalarPreTouchAuthoritative())
+
     fun observedRanged(): Boolean = !closed && engine.observedRanged()
     /** The saved setup model's signal mode, or null when setup has saved nothing. */
     fun wizardMode(): ProximityCalibrationEngine.Mode? = wizard?.mode
     fun isLearnedSignal(): Boolean = !closed && (view.calibration?.presenceSupported == true || isScalarPreTouchAuthoritative())
 
     /**
-     * [isLearnedSignal] only when it is known: null once closed, and after the stored calibration could not
-     * be read, when the profile baseline stands in and a false would say nothing about the panel's training.
+     * Whether Home Assistant is told this panel has proximity: true while a learned signal runs and, once
+     * learned from use, until an owner reset or another sensor. Null when not known: once
+     * closed, and after the stored calibration could not be read, when a false would say nothing.
      */
     @Synchronized
-    fun learnedSignalState(): Boolean? = if (closed || readFailed) null else isLearnedSignal()
+    fun learnedSignalState(): Boolean? = if (closed || readFailed) null else isLearnedSignal() || everLearned
     fun generation(): Long = view.generation
     fun gestureToken(): Long = gestureToken
 
@@ -291,6 +325,8 @@ internal class ProximityCalibrationRuntime(
             if (diag.needsPersist) persistScalarState(now)
         }
         if (!view.active && engine.observedRanged()) learner.touch(now, woke)
+        // With the model this touch saved, not at the next reading: a restart may come first.
+        rememberLearned()
     }
 
     /** Update active acquisition tier and health after a tier probe or demotion. */
@@ -318,7 +354,10 @@ internal class ProximityCalibrationRuntime(
         adopt(now)
     }
 
+    /** Setup keeps the panel: a mode or calibration changed meanwhile waits for the first reading or tick after it. */
     private fun applyMode(now: Long) {
+        if (view.active || saving) return
+        if (reloadPending) reload(now)
         val mode = presenceMode()
         if (mode == appliedMode) return
         appliedMode = mode
@@ -335,7 +374,8 @@ internal class ProximityCalibrationRuntime(
             // calibration another mode adopted rather than keep it under a mode that never chose it.
             if (adopted == null && view.calibration == null) return
             adopted = null
-            view = engine.reset(null, now)
+            // Not reset: a setup that has just ended still has to say why.
+            view = engine.replaceCalibrationKeepingWizard(null, now)
             reportGate.reset()
             return
         }
@@ -473,6 +513,7 @@ internal class ProximityCalibrationRuntime(
                 store.clearProximityLearning(modelKey)
             }.isFailure) return false
         modelKey = fingerprint
+        if (everLearned) saveEverLearned(false)
         userOverride = false
         readFailed = false
         driftUnsafe = false
@@ -488,14 +529,24 @@ internal class ProximityCalibrationRuntime(
 
     /**
      * Takes up a calibration a restore has just written to the store. Only a stored calibration that differs
-     * from the one running is adopted: a read that fails or finds nothing leaves the panel exactly as it was,
-     * and so does a setup in progress. A restored calibration passes the same drift check as one read at
+     * from the one running is adopted: a read that fails or finds nothing leaves the panel exactly as it was.
+     * A setup in progress is not interrupted: the calibration is taken up when it ends without a save. A
+     * restored calibration passes the same drift check as one read at
      * start, so reloading now leaves the panel where a restart would: one inside the band is declined, or on
      * a route that keeps such calibrations, kept as saved.
      */
     @Synchronized
     fun reloadStored(): Boolean {
-        if (closed || view.active || saving) return false
+        if (closed) return false
+        if (view.active || saving) {
+            reloadPending = true
+            return false
+        }
+        return reload(processingTime(elapsed()))
+    }
+
+    private fun reload(now: Long): Boolean {
+        reloadPending = false
         val restored = runCatching { storedOrCarried() }.getOrNull()?.second ?: return false
         val margined = admitStored(restored)
         if (margined == null) {
@@ -503,7 +554,7 @@ internal class ProximityCalibrationRuntime(
             driftUnsafe = true
             userOverride = false
             readFailed = false
-            view = engine.reset(baseline, processingTime(elapsed()))
+            view = engine.replaceCalibrationKeepingWizard(baseline, now)
             reportGate.reset()
             return true
         }
@@ -514,7 +565,7 @@ internal class ProximityCalibrationRuntime(
         wizard = margined
         syncManualToScalar(scalarProcessor, margined)
         adopted = margined
-        view = engine.reset(margined, processingTime(elapsed()))
+        view = engine.replaceCalibrationKeepingWizard(margined, now)
         reportGate.reset()
         return true
     }
@@ -523,7 +574,7 @@ internal class ProximityCalibrationRuntime(
         closed || !sourceProven || !view.available -> "Proximity source unavailable"
         view.active -> "Follow proximity setup on the panel"
         view.calibration == null && readFailed -> STORAGE_UNREADABLE_MESSAGE
-        view.calibration == null -> "Proximity is not set up. It is optional; touch always wakes the panel."
+        view.calibration == null -> "Proximity is not set up on this panel. Setup is optional."
         else -> "Calibrated proximity · ${view.mode?.name?.lowercase(Locale.ROOT)}"
     }
 
@@ -566,6 +617,16 @@ internal class ProximityCalibrationRuntime(
             // Why the last session ended, when the panel ended it: the Configure card shows it in place of
             // "Setup cancelled". Empty for a Cancel the owner pressed, which needs no reason.
             put("endReason", if (state.active || state.stage == null) "" else endReason)
+            // The same reason as a word the card translates.
+            put("endCode", if (state.active || state.stage == null) "" else when (endReason) {
+                "" -> ""
+                ProximityCalibrationEngine.TIMED_OUT_MESSAGE -> "timed_out"
+                ProximityCalibrationEngine.SAVE_FAILED_MESSAGE -> "save_failed"
+                BROWSER_LOST_MESSAGE -> "browser_lost"
+                NOT_SHOWN_MESSAGE, SCREEN_CLOSED_MESSAGE -> "not_shown"
+                NO_READING_MESSAGE -> "no_reading"
+                else -> "failed"
+            })
             put("mode", mode)
             put("signalMode", mode)
             put("rangedEligible", (state.mode ?: observedSourceMode) == ProximityCalibrationEngine.Mode.RANGED)
@@ -580,7 +641,10 @@ internal class ProximityCalibrationRuntime(
             put("presenceReady", isPresenceReady())
             put("presenceSupported", state.presenceSupported)
             put("presenceStatus", state.presenceStatus.name.lowercase(Locale.ROOT))
-            put("waveSupported", state.waveSupported)
+            // During setup this field describes the candidate. A saved detector can still be awaiting clear.
+            put("waveSupported", if (phase == "ready") {
+                waveSource() != WaveSource.NONE && (state.waveSupported || isScalarPreTouchAuthoritative())
+            } else state.waveSupported)
             put("waveStatus", state.waveStatus.name.lowercase(Locale.ROOT))
             put("wavePattern", state.wavePattern?.name?.lowercase(Locale.ROOT) ?: JSONObject.NULL)
             put("cue", state.cue.name.lowercase(Locale.ROOT))
@@ -595,7 +659,7 @@ internal class ProximityCalibrationRuntime(
             put("raw", if (raw.isFinite()) raw else JSONObject.NULL)
             put("age_s", ageSeconds ?: JSONObject.NULL)
             put("calibrationSource", when {
-                adopted != null && adopted == state.calibration && adopted != wizard && adopted != baseline -> "touch"
+                touchModelRuns() -> "touch"
                 userOverride -> "user"
                 baseline != null -> "profile"
                 else -> "none"
@@ -633,9 +697,9 @@ internal class ProximityCalibrationRuntime(
         if (!view.active) return
         val reason = when {
             now < startedAt || now - startedAt >= SESSION_TIMEOUT_MS -> ProximityCalibrationEngine.TIMED_OUT_MESSAGE
-            now < browserAt || now - browserAt > BROWSER_LEASE_MS -> "The setup browser disconnected. Your previous calibration is unchanged."
-            visibleAt == 0L && now - startedAt > LAUNCH_TIMEOUT_MS -> "Could not show setup on the panel. Your previous calibration is unchanged."
-            visibleAt > 0L && now - visibleAt > LOCAL_VISIBILITY_MS -> "The panel setup screen closed. Your previous calibration is unchanged."
+            now < browserAt || now - browserAt > BROWSER_LEASE_MS -> BROWSER_LOST_MESSAGE
+            visibleAt == 0L && now - startedAt > LAUNCH_TIMEOUT_MS -> NOT_SHOWN_MESSAGE
+            visibleAt > 0L && now - visibleAt > LOCAL_VISIBILITY_MS -> SCREEN_CLOSED_MESSAGE
             view.stage == ProximityCalibrationEngine.Stage.INTRO && !(sourceProven && view.available) &&
                 now - startedAt >= NO_READING_TIMEOUT_MS -> NO_READING_MESSAGE
             else -> null
@@ -646,10 +710,14 @@ internal class ProximityCalibrationRuntime(
         }
     }
 
+    /** The running calibration came from touches, not from setup or the profile. */
+    private fun touchModelRuns(): Boolean =
+        adopted != null && adopted == view.calibration && adopted != wizard && adopted != baseline
+
     private fun decision(now: Long, sparseReporting: Boolean): Decision {
+        rememberLearned()
         val state = view
         val scalar = lastScalarDiag
-        val scalarActive = acquisitionTier.isScalar && sourceProven && !saving && !state.active
         val scalarPreTouchAuthoritative = isScalarPreTouchAuthoritative() && sourceProven
         val near = when {
             scalarPreTouchAuthoritative -> scalar.near
@@ -659,24 +727,11 @@ internal class ProximityCalibrationRuntime(
             scalarPreTouchAuthoritative -> scalar.strengthPct?.let { if (!scalar.near) 0 else it }
             else -> state.level.takeIf { near != null }?.let { if (near == false) 0 else it }
         }
-        val saturated = scalarActive && scalar.sensorHealth == ProximitySensorHealth.SATURATED
-        // Every scalar tier (sysfs, I2C, ToF, AND Android HAL scalar) shares ONE wake/wave authority:
-        // - When wave wakes a dark screen: prelight immediately on inbound hand approach so the user
-        //   can see the button they are reaching to press.
-        // - When wave is assigned to a non-wake action: enforce the 400 ms post-release touch guard
-        //   across EVERY scalar tier (including saved Android HAL scalar models) so taps never fire it.
-        // Binary tiers keep their existing edge contract intact.
-        val isScreenWake = waveIsScreenWake()
-        val dedicatedScalarTier = acquisitionTier == ProximityAcquisitionTier.SYSFS_ST_PSENSOR ||
-            acquisitionTier == ProximityAcquisitionTier.I2C_STK_RO ||
-            acquisitionTier == ProximityAcquisitionTier.TOF_VI530X
-        val scalarWaveAllowed = scalarPreTouchAuthoritative || (wizard != null && state.waveSupported)
-        val gesture = when {
-            saturated -> false
-            scalarActive && scalarProcessor.effectiveWaveTriggerDelta() != null && scalarWaveAllowed ->
-                if (isScreenWake) scalar.approachWave else scalar.wave
-            scalarActive && (dedicatedScalarTier || !isScreenWake) -> false
-            else -> state.gesture && sourceProven && !saving
+        val gesture = when (waveSource()) {
+            WaveSource.NONE -> false
+            WaveSource.ENGINE -> state.gesture
+            WaveSource.APPROACH -> scalar.approachWave
+            WaveSource.RELEASE -> scalar.wave
         }
         if (gesture) gestureToken++
         val scalarApproach = scalarPreTouchAuthoritative && scalar.near && !lastScalarNear
@@ -852,6 +907,16 @@ internal class ProximityCalibrationRuntime(
             ?.let { proc.restore(it) }
     }
 
+    private fun rememberLearned() {
+        if (!everLearned && isLearnedSignal() && (touchModelRuns() || isScalarPreTouchAuthoritative())) saveEverLearned(true)
+    }
+
+    private fun saveEverLearned(value: Boolean) {
+        everLearned = value
+        runCatching { touchStore.write(everLearnedKey, value.toString()) }
+            .onFailure { Log.w(TAG, "whether proximity was learned could not be saved", it) }
+    }
+
     private fun persistScalarState(now: Long) {
         runCatching {
             touchStore.write(scalarStoreKey(), scalarProcessor.toJson().toString())
@@ -864,7 +929,12 @@ internal class ProximityCalibrationRuntime(
             proc.setManualCalibration(null)
             return
         }
-        val range = maxRangeFor(proc.tier)
+        // An Android sensor whose readings rise toward the panel counts instead of reporting centimetres. A
+        // declared range would clamp every anchor to one strength, so counts are used as they are.
+        val declared = maxRangeFor(proc.tier)
+        val counts = proc.tier == ProximityAcquisitionTier.ANDROID_SCALAR && declared > 0f &&
+            calibration.nearRaw > calibration.clearRaw
+        val range = if (counts) 0f else declared
         val clearS = normalizeProximityStrength(calibration.clearRaw, proc.tier, range)
         val nearS = normalizeProximityStrength(calibration.nearRaw, proc.tier, range)
         val nearDelta = nearS - clearS
@@ -872,12 +942,17 @@ internal class ProximityCalibrationRuntime(
             proc.setManualCalibration(null)
             return
         }
-        val waveDelta = calibration.wave?.let { w ->
-            val wClear = normalizeProximityStrength(w.clearRaw, proc.tier, range)
-            val wNear = normalizeProximityStrength(w.nearRaw, proc.tier, range)
-            (wNear - wClear).takeIf { it.isFinite() && it > 0f }
-        }
-        proc.setManualCalibration(ScalarProximityProcessor.ManualCalibration(clearS, nearDelta, waveDelta))
+        // The wave's boundaries exactly as setup verified them. The wave starts where the person stands and the
+        // processor measures from the empty room, so both are converted from raw and taken from there.
+        val wave = calibration.wave
+        fun boundary(of: ProximityCalibrationEngine.WaveCalibration, fraction: Float): Float =
+            normalizeProximityStrength(of.clearRaw + fraction * (of.nearRaw - of.clearRaw), proc.tier, range) - clearS
+        proc.setManualCalibration(ScalarProximityProcessor.ManualCalibration(
+            clearS, nearDelta,
+            waveTriggerDelta = wave?.let { boundary(it, it.nearEnter) }?.takeIf { it.isFinite() && it > 0f },
+            waveReleaseDelta = wave?.let { boundary(it, it.clearExit) },
+            counts = counts,
+        ))
     }
 
     fun closeAsync(): CompletableFuture<Unit> = runCatching { close(); CompletableFuture.completedFuture(Unit) }
@@ -889,6 +964,7 @@ internal class ProximityCalibrationRuntime(
         private const val ADOPT_FRACTION = .1f
         const val LEGACY_STORAGE_VERSION = 1001
         const val SESSION_TIMEOUT_MS = 300_000L
+        const val NOT_SHOWN_MESSAGE = "The setup screen did not open on the panel. Your previous settings are unchanged. Start setup again; if it still does not open, restart the panel."
         const val BROWSER_LEASE_MS = 30_000L
         const val LOCAL_VISIBILITY_MS = 5_000L
         const val LAUNCH_TIMEOUT_MS = 15_000L
@@ -897,6 +973,9 @@ internal class ProximityCalibrationRuntime(
         const val NO_READING_MESSAGE = "The proximity sensor sent no reading in 30 seconds. Check that nothing covers it, " +
             "such as tape, film or a case over the edge of the screen, then start setup again. " +
             "If it still shows no reading, restart the panel. Your previous calibration is unchanged."
+
+        const val BROWSER_LOST_MESSAGE = "Setup stopped because the page that started it closed or lost its connection to the panel. Your previous settings are unchanged. Start setup again and keep that page open until it finishes."
+        const val SCREEN_CLOSED_MESSAGE = "The setup screen on the panel closed or stopped responding before setup finished. Your previous settings are unchanged. Start setup again and keep that screen open until it finishes."
 
         private const val TAG = "ha-paneld/proximity"
         const val STORAGE_UNREADABLE_MESSAGE = "The saved proximity calibration could not be read. It has not been changed."

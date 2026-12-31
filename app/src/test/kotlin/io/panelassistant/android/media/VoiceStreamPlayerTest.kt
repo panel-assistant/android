@@ -3,6 +3,7 @@ package io.panelassistant.android.media
 import io.panelassistant.android.AudioClip
 import io.panelassistant.android.AudioPlayer
 import io.panelassistant.android.AudioTransfer
+import io.panelassistant.android.Churn
 import io.panelassistant.android.DownloadedAudioRun
 import io.panelassistant.android.assist.AnnouncementLanePlayback
 import io.panelassistant.android.assist.AssistPlaybackException
@@ -37,13 +38,22 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Base64
+import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamPeer
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
@@ -89,6 +99,21 @@ class VoiceStreamPlayerTest {
             VoiceWriterStartSchedule.action = null
             player.close()
             assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    /** Each start of the service in one process builds a new player; the ones before it must leave nothing. */
+    @Test fun playersLeftByEarlierServicesKeepNoThread() {
+        val dir = temp.newFolder()
+        Churn.assertFlat(200, Churn.threads()) { index ->
+            val library = Library(expectedClients = 2)
+            val player = VoiceStreamPlayer(dir, { "Panel" }, "test", library, Speakers().factory)
+            assertEquals("c".repeat(43), player.clientId())
+            player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32))) { _, _ -> }
+            // Every other session is closed as it starts, before its native client need exist.
+            if (index % 2 == 0) await("the session runs") { library.loops.get() > 0 }
+            player.close()
+            if (index % 2 == 0) assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
         }
     }
 
@@ -161,6 +186,35 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun aStreamIsReportedSilentByWhatTheSpeakerWasWhenItsSoundStarted() = runBlocking {
+        for (heard in listOf(true, false)) {
+            val library = Library()
+            val audible = AtomicBoolean(!heard)
+            val output = Speaker()
+            val speech = PanelAssistantVoiceStream(
+                VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", library, { _, _ -> output }, audible = audible::get),
+            )
+            speech.open("session", PanelAssistantVoiceStreamGrant(serverId, ByteArray(32), playbackReceipt = true))
+            try {
+                val announcement = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+                // The owner's change lands between the announcement's turn and its first sound.
+                audible.set(heard)
+                startSpeech(library, speech)
+                audible.set(!heard)
+                library.end()
+                val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech").put("outcome", "played")
+                assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+                assertEquals("silence changes nothing on the panel", VoiceStreamEnd("played", false), withTimeout(2_000) { announcement.await() })
+                val sent = generateSequence { speech.next(2) }.map(::JSONObject)
+                    .filter { it.getString("type") == "panel_assistant/voice_stream_result" }.toList()
+                assertEquals(listOf(if (heard) "played" else "silent"), sent.map { it.getString("outcome") })
+            } finally {
+                speech.close()
+                assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+            }
+        }
+    }
+
     @Test fun wirePlayedDoesNotAuthorizeFollowUpWhenNativeEndDiscardedAllPcm() =
         assertDiscardedPcmCannotAuthorizeFollowUp(playBeforeStart = false)
 
@@ -179,9 +233,10 @@ class VoiceStreamPlayerTest {
             library.request(SendspinNative.OPEN, 5)
             await("native transport open") { library.delivered.any { it.first == 5 && it.second == SendspinNative.OPEN } }
             val announcement = if (playBeforeStart) {
-                val waiting = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+                await("the loop waits for work") { library.loopParked }
                 val before = library.loops.get()
-                await("the native loop observed playback admission") { library.loops.get() >= before + 2 }
+                val waiting = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+                awaitPromptly("the native loop observed playback admission") { library.loops.get() > before }
                 waiting
             } else {
                 null
@@ -903,7 +958,8 @@ class VoiceStreamPlayerTest {
         return loader.loadClass(root).getConstructor(
             java.io.File::class.java, kotlin.jvm.functions.Function0::class.java, String::class.java,
             SendspinApi::class.java, kotlin.jvm.functions.Function2::class.java, java.lang.Long.TYPE,
-        ).newInstance(temp.newFolder(), { "Panel" }, "test", library, speakers.factory, 2_000L) as PanelAssistantVoiceStreamPeer
+            kotlin.jvm.functions.Function0::class.java,
+        ).newInstance(temp.newFolder(), { "Panel" }, "test", library, speakers.factory, 2_000L, { true }) as PanelAssistantVoiceStreamPeer
     }
 
     /** The library: events and PCM the test queues, and every call the player makes. */
@@ -944,6 +1000,11 @@ class VoiceStreamPlayerTest {
         @Volatile var readGate: CountDownLatch? = null
         val readBlocked = CountDownLatch(1)
 
+        private companion object {
+            /** Queued by [wake]: ends a [takeOutbound] with no request. */
+            val WAKE = ByteArray(0)
+        }
+
         private fun native(): AutoCloseable {
             if (destroyed) callsAfterDestroy++
             inFlight.incrementAndGet()
@@ -951,13 +1012,31 @@ class VoiceStreamPlayerTest {
         }
 
         override val available = true
+        val clients = AtomicInteger()
         override fun create(stateDir: String, name: String, softwareVersion: String, requiredLeadMs: Int): Long {
             destroyed = false
+            clients.incrementAndGet()
             return 7L
         }
         override fun clientId(handle: Long) = "c".repeat(43)
         override fun connect(handle: Long, url: String) {}
         override fun loop(handle: Long) { loops.incrementAndGet() }
+
+        /** As the library's inbox does: kept until a wait uses it, however often it was raised. */
+        private val work = Semaphore(0)
+
+        /** True while the loop waits for work. */
+        @Volatile var loopParked = false
+        override fun awaitWork(handle: Long, timeoutMs: Int) {
+            loopParked = true
+            work.tryAcquire(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            loopParked = false
+            work.drainPermits()
+        }
+        override fun wake(handle: Long) = native().use {
+            work.release()
+            outbound += WAKE
+        }
         val endProcessed = CountDownLatch(1)
         private var endReturned = false
         private var lastEventUs = 0L
@@ -979,17 +1058,20 @@ class VoiceStreamPlayerTest {
         fun start(receivedUs: Long = 0L) {
             val event = SendspinNative.EVENT_STREAM_START or (1 shl 4) or (RATE shl 8)
             events += event to receivedUs
+            work.release()
         }
 
         fun end() {
             events += SendspinNative.EVENT_STREAM_END to 0L
+            work.release()
         }
 
         /** The library asks its transport for [type] on connection [id]. */
         fun request(type: Int, id: Int, payload: ByteArray = ByteArray(0)) {
             outbound += byteArrayOf(type.toByte(), (id ushr 24).toByte(), (id ushr 16).toByte(), (id ushr 8).toByte(), id.toByte()) + payload
         }
-        override fun serverId(handle: Long) = "s".repeat(43)
+        @Volatile var reachedServer = "s".repeat(43)
+        override fun serverId(handle: Long) = reachedServer
         override fun read(handle: Long, buffer: ByteBuffer, maxBytes: Int, waitMs: Int): Int = native().use {
             reads.incrementAndGet()
             readGate?.let { gate ->
@@ -1036,8 +1118,10 @@ class VoiceStreamPlayerTest {
             destroyedLatch.countDown()
         }
         override fun writeRecord(stateDir: String, serverId: String, psk: ByteArray) = true
+        val takes = AtomicInteger()
         override fun takeOutbound(handle: Long, timeoutMs: Int): ByteArray? = native().use {
-            outbound.poll(minOf(timeoutMs, 5).toLong(), TimeUnit.MILLISECONDS)
+            takes.incrementAndGet()
+            outbound.poll(timeoutMs.toLong(), TimeUnit.MILLISECONDS)?.takeIf { it !== WAKE }
         }
         override fun deliver(handle: Long, transportId: Int, type: Int, data: ByteArray?, receiveUs: Long) = native().use {
             val payload = data?.let { String(it, Charsets.ISO_8859_1) }.orEmpty()
@@ -1190,6 +1274,29 @@ class VoiceStreamPlayerTest {
         }
     }
 
+    @Test fun aStreamThatCouldNotStartDeclinesItsOutputAndTheNextOneIsUnaffected() {
+        val library = Library()
+        for (failure in listOf("record", "client")) {
+            var failing = true
+            val native = object : SendspinApi by library {
+                override fun writeRecord(stateDir: String, serverId: String, psk: ByteArray) =
+                    !(failing && failure == "record")
+                override fun create(stateDir: String, name: String, softwareVersion: String, requiredLeadMs: Int) =
+                    if (failing && failure == "client") 0L else library.create(stateDir, name, softwareVersion, requiredLeadMs)
+            }
+            val player = VoiceStreamPlayer(temp.newFolder(), { "Panel" }, "test", native = native, openOutput = Speakers().factory)
+            try {
+                player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)), closed = {}) { _, _ -> }
+                awaitPromptly("$failure: no reply waits for this stream") { player.outputDeclined("reply") }
+                failing = false
+                player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32)), closed = {}) { _, _ -> }
+                assertFalse("$failure: the next session takes output", player.outputDeclined("reply"))
+            } finally {
+                player.close()
+            }
+        }
+    }
+
     /** 20 ms of non-silent mono PCM, distinct per [n]. */
     private fun chunk(n: Int) = ByteArray(RATE / 50 * FRAME_BYTES) { (n + 1).toByte() }
 
@@ -1207,8 +1314,11 @@ class VoiceStreamPlayerTest {
         await("the stream's writer left") { Thread.getAllStackTraces().keys.none { it.isAlive && it.name == "sendspin-audio" } }
     }
 
-    private fun await(what: String, condition: () -> Boolean) {
-        val deadline = System.nanoTime() + 10_000_000_000L
+    /** [await] well inside the player's 10 s idle wait, so that wait running out cannot satisfy it. */
+    private fun awaitPromptly(what: String, condition: () -> Boolean) = await(what, 1_000L, condition)
+
+    private fun await(what: String, limitMs: Long = 10_000L, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + limitMs * 1_000_000L
         while (!condition()) {
             check(System.nanoTime() < deadline) {
                 "timed out waiting: $what\n" + Thread.getAllStackTraces().filterKeys { it.name.startsWith("sendspin") }
@@ -1258,6 +1368,72 @@ class VoiceStreamPlayerTest {
         )
         player.close()
         assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+    }
+
+    /** An open session with nothing to do: its server verified on the loop's first pass, and its loop waiting. */
+    private fun withIdleSession(library: Library, speakers: Speakers = Speakers(), block: (VoiceStreamPlayer) -> Unit) {
+        val player = player(library, speakers)
+        try {
+            library.request(SendspinNative.OPEN, 5)
+            await("the open was answered") { library.delivered.isNotEmpty() }
+            await("the session went idle") { library.loopParked }
+            block(player)
+        } finally {
+            player.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun anIdleSessionDoesNotPoll() {
+        val library = Library()
+        withIdleSession(library) {
+            val loops = library.loops.get()
+            val takes = library.takes.get()
+            Thread.sleep(1_000)
+            assertTrue("main-loop passes in an idle second: ${library.loops.get() - loops}", library.loops.get() - loops <= 1)
+            assertTrue("outbound waits in an idle second: ${library.takes.get() - takes}", library.takes.get() - takes <= 1)
+        }
+    }
+
+    // The next three hold with polling too. They guard the signals that replaced it. The library's own
+    // signal is the fake's here, so the first covers only that the player waits on it.
+    @Test fun aStreamStartingWhileIdleReachesTheSpeakerInsideItsLead() {
+        val library = Library()
+        val speakers = Speakers()
+        withIdleSession(library, speakers) {
+            library.pcm += chunk(1)
+            library.start()
+            await("the speaker opened", limitMs = VoiceStreamPlayer.REQUIRED_LEAD_MS / 2L) { speakers.opened.isNotEmpty() }
+        }
+    }
+
+    @Test fun closingAnIdleSessionDisconnectsPromptly() {
+        val library = Library()
+        withIdleSession(library) { player ->
+            player.close()
+            awaitPromptly("the client was destroyed") { library.destroyed }
+        }
+    }
+
+    @Test fun aSessionReplacingAnIdleOneConnectsPromptly() {
+        val library = Library(expectedClients = 2)
+        withIdleSession(library) { player ->
+            player.open(PanelAssistantVoiceStreamGrant(serverId, ByteArray(32))) { _, _ -> }
+            awaitPromptly("the replacement's client started") { library.clients.get() == 2 }
+        }
+    }
+
+    @Test fun reachingAnotherServerDisconnectsAndLeavesNoThreadRunning() {
+        val library = Library().also { it.reachedServer = "x".repeat(43) }
+        val player = player(library, Speakers())
+        try {
+            awaitPromptly("the client was destroyed") { library.destroyed }
+            awaitPromptly("the session's threads left") {
+                Thread.getAllStackTraces().keys.none { it.isAlive && it.name in setOf("sendspin-out", "sendspin-in") }
+            }
+        } finally {
+            player.close()
+        }
     }
 
     @Test fun whateverTheLibraryRendersPlaysAndTheSpeakerOpensOnlyWithAudio() {
@@ -1450,6 +1626,146 @@ class VoiceStreamPlayerTest {
         handle.destroy()
         assertEquals(9L, freed)
         assertNull(handle.call(null) { "reached" })
+    }
+
+    /** Panel Assistant's chime as every broadcast opens with it: two falling notes, then 50 ms of silence. */
+    private val chime: ShortArray = note(880.0, 0.14) + note(659.25, 0.26) + ShortArray(RATE / 20)
+
+    private fun note(hz: Double, seconds: Double) = (RATE * seconds).toInt().let { count ->
+        ShortArray(count) { i ->
+            val shape = minOf(1.0, i / (RATE * 0.005)) * (1 - i.toDouble() / count).pow(2)
+            (9_000 * shape * sin(2 * PI * hz * i / RATE)).toInt().toShort()
+        }
+    }
+
+    /** Someone talking for [seconds] at [db] dBFS: syllables with gaps between them, over room noise at [room] dBFS. */
+    private fun talking(db: Double, seconds: Int = 4, room: Double = -60.0): ShortArray {
+        val noise = Random(1)
+        val syllable = RATE / 4
+        val voice = DoubleArray(RATE * seconds) { i ->
+            val at = (i % syllable).toDouble() / (syllable * 7 / 10)
+            if (at >= 1) 0.0 else sin(PI * at) * (1..8).sumOf { sin(2 * PI * 150 * it * i / RATE) / it }
+        }
+        val scale = 32_768 * 10.0.pow(db / 20) / sqrt(voice.sumOf { it * it } / voice.size)
+        val hiss = 32_768 * 10.0.pow(room / 20)
+        return ShortArray(voice.size) { (voice[it] * scale + hiss * noise.nextGaussian()).toInt().toShort() }
+    }
+
+    private fun room(db: Double, seconds: Int = 1) = talking(-200.0, seconds, db)
+
+    private fun level(pcm: ShortArray, from: Int = 0, to: Int = pcm.size) =
+        10 * log10((from until to).sumOf { pcm[it].toDouble() * pcm[it] } / (to - from) / (32_768.0 * 32_768.0))
+
+    private fun loudestSecond(pcm: ShortArray) = (0..pcm.size - RATE step RATE / 20).maxOf { level(pcm, it, it + RATE) }
+
+    /** The samples the speaker was given and the frame counts the library was told had played. */
+    private class Heard(val pcm: ShortArray, val reports: List<Int>)
+
+    /** Announces [pcm], a person's [broadcast] or anything else, handed over [frames] at a time. */
+    private fun announced(pcm: ShortArray, broadcast: Boolean, frames: Int = RATE / 50): Heard = runBlocking {
+        val library = Library()
+        val output = Speaker()
+        val speech = openSpeech(library, output)
+        try {
+            assertTrue(speech.accept("speech", broadcast = broadcast))
+            val announcement = async(start = CoroutineStart.UNDISPATCHED) { speech.play("speech") }
+            library.request(SendspinNative.OPEN, 5)
+            await("native transport open") { library.delivered.any { it.second == SendspinNative.OPEN } }
+            val reads = pcm.toList().chunked(frames) { part ->
+                ByteBuffer.allocate(part.size * FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN).apply { part.forEach(::putShort) }.array()
+            }
+            library.pcm += reads.dropLast(1)
+            sendSpeechStart(library, speech, "speech", "start", reads.last())
+            await("the stream was consumed") { library.playedFrames.get() >= pcm.size }
+            library.end()
+            val played = JSONObject().put("kind", "voice_stream_end").put("stream_id", "speech").put("outcome", "played")
+            assertTrue(speech.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", played), 1))
+            withTimeout(5_000) { announcement.await() }
+            val heard = ShortArray(pcm.size)
+            ByteBuffer.wrap(output.written()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(heard)
+            Heard(heard, library.reports.map { it.first })
+        } finally {
+            speech.close()
+            assertTrue(library.destroyedLatch.await(10, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun aQuietBroadcastReachesTheSpeakerNearTheLevelOfAReplyFromItsFirstWord() {
+        val voice = talking(-26.0)
+        val heard = announced(chime + voice, broadcast = true).pcm
+        assertArrayEquals("the chime is not made louder", chime, heard.copyOf(chime.size))
+        val lifted = heard.copyOfRange(chime.size, heard.size)
+        assertEquals("the voice", -16.0, level(lifted), 1.5)
+        val firstWord = RATE / 5
+        assertTrue("the first word", level(lifted, 0, firstWord) - level(voice, 0, firstWord) > 8)
+    }
+
+    @Test fun aBroadcastIsNeverLiftedToMoreThanMinus13DbfsForASecond() {
+        for (db in listOf(-15.0, -16.0, -18.0, -20.0, -23.0, -26.0)) {
+            val heard = announced(chime + talking(db), broadcast = true).pcm
+            val loudest = loudestSecond(heard.copyOfRange(chime.size, heard.size))
+            assertTrue("a voice at $db dBFS reaches $loudest", loudest <= -13)
+        }
+    }
+
+    @Test fun aReplyOrTimerIsPlayedSampleForSampleHoweverQuiet() {
+        for (sound in listOf(talking(-16.0), chime + talking(-26.0))) {
+            assertArrayEquals(sound, announced(sound, broadcast = false).pcm)
+        }
+    }
+
+    @Test fun aBroadcastAlreadyAtTheLevelOfAReplyIsHardlyChanged() {
+        val voice = talking(-16.0)
+        val heard = announced(chime + voice, broadcast = true).pcm
+        assertEquals(level(voice), level(heard, chime.size), 1.5)
+    }
+
+    @Test fun aLoudClickInAQuietBroadcastStaysUnderTheCeilingAndTheVoiceAfterItIsStillLifted() {
+        val voice = talking(-26.0)
+        val click = RATE + RATE / 20
+        for (i in click until click + 16) voice[i] = if (i % 2 == 0) 26_000 else -26_000
+        val heard = announced(chime + voice, broadcast = true).pcm
+        val peak = heard.maxOf { abs(it.toInt()) }
+        assertTrue("peak $peak is above -1.5 dBFS", peak <= 27_571)
+        val after = click + RATE / 50
+        val lifted = heard.copyOfRange(chime.size, heard.size)
+        val raised = level(lifted, after, after + RATE / 10) - level(voice, after, after + RATE / 10)
+        assertTrue("the rest of that word is raised by only $raised dB", raised > 7)
+    }
+
+    @Test fun aSuddenlyLoudWordIsTurnedDownRatherThanFlattened() {
+        val voice = talking(-26.0, 2) + talking(-12.0, 1)
+        val heard = announced(chime + voice, broadcast = true).pcm
+        val flattened = voice.indices.count { abs(heard[chime.size + it].toInt()) >= 27_560 && abs(voice[it].toInt()) < 27_000 }
+        assertTrue("$flattened samples flattened, more than 5 ms", flattened <= RATE / 200)
+    }
+
+    @Test fun theRoomIsNotMadeLouderInAPauseAndSilenceStaysSilent() {
+        val silence = ShortArray(RATE)
+        for (noise in listOf(-55.0, -45.0, -38.0)) {
+            val pause = room(noise)
+            val said = chime + talking(-26.0, 3, noise)
+            val heard = announced(said + pause + silence, broadcast = true).pcm
+            val settled = RATE * 2 / 5
+            val raised = level(heard, said.size + settled, said.size + pause.size) - level(pause, settled)
+            assertTrue("a room at $noise dBFS is raised by $raised dB", raised < 1)
+            assertArrayEquals(silence, heard.copyOfRange(said.size + pause.size, heard.size))
+        }
+    }
+
+    @Test fun liftingABroadcastChangesNeitherItsLengthNorWhatTheLibraryIsToldHasPlayed() {
+        val sound = chime + talking(-26.0)
+        val lifted = announced(sound, broadcast = true)
+        assertEquals(announced(sound, broadcast = false).reports, lifted.reports)
+        assertEquals(sound.size, lifted.reports.sum())
+    }
+
+    @Test fun aBroadcastIsLiftedAlikeHoweverTheLibraryHandsItOver() {
+        val sound = chime + talking(-26.0)
+        val whole = level(announced(sound, broadcast = true).pcm, chime.size)
+        for (frames in listOf(8, 100)) {
+            assertEquals("$frames frames at a time", whole, level(announced(sound, broadcast = true, frames).pcm, chime.size), 1.0)
+        }
     }
 
     private companion object {

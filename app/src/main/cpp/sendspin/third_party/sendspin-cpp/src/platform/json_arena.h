@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -274,15 +275,82 @@ inline JsonDocument make_json_document(SendspinArenaAllocator& arena) {
     return JsonDocument(&arena);
 }
 
+/// @brief Whether a T can point into a parsed document: a pointer, a std::string_view, or a
+/// JsonVariant, JsonObject, JsonArray (or their Const forms) or JsonString, alone or in a
+/// std::optional. ParsedJsonMessage::extract() refuses to return one, since the document is gone
+/// by the time the caller reads it.
+template <typename T>
+struct RefersIntoDocument
+    : std::bool_constant<std::is_pointer_v<T> || std::is_same_v<T, std::string_view> ||
+                         std::is_same_v<T, JsonVariant> || std::is_same_v<T, JsonVariantConst> ||
+                         std::is_same_v<T, JsonObject> || std::is_same_v<T, JsonObjectConst> ||
+                         std::is_same_v<T, JsonArray> || std::is_same_v<T, JsonArrayConst> ||
+                         std::is_same_v<T, JsonString>> {};
+template <typename T>
+struct RefersIntoDocument<std::optional<T>> : RefersIntoDocument<std::remove_cv_t<T>> {};
+
+/// @brief ArduinoJson reader over `len` bytes of text that records how far a parse read, since
+/// deserializeJson() stops after the root value and reports success whatever follows it
+class CountingJsonReader {
+public:
+    CountingJsonReader(const char* data, size_t len) : data_(data), len_(len) {}
+
+    /// @brief The next byte, or -1 at the end
+    int read() {
+        return this->pos_ < this->len_ ? static_cast<unsigned char>(this->data_[this->pos_++]) : -1;
+    }
+
+    /// @brief Copies up to @p length bytes into @p buffer and returns how many it copied
+    // NOLINTNEXTLINE(readability-identifier-naming): the name ArduinoJson's Reader calls
+    size_t readBytes(char* buffer, size_t length) {
+        const size_t n = std::min(length, this->len_ - this->pos_);
+        std::memcpy(buffer, this->data_ + this->pos_, n);
+        this->pos_ += n;
+        return n;
+    }
+
+    /// @brief Whether every byte the parse left unread is JSON whitespace (RFC 8259 section 2)
+    bool rest_is_whitespace() const {
+        for (size_t i = this->pos_; i < this->len_; ++i) {
+            const char c = this->data_[i];
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+private:
+    // Pointer fields
+    const char* data_;
+
+    // size_t fields
+    size_t len_;
+    size_t pos_{0};
+};
+
+/// @brief How ParsedJsonMessage::parse() went
+enum class JsonParseResult : uint8_t {
+    /// Parsed, with an object at its root
+    OBJECT,
+    /// Not JSON, JSON whose root is not an object, or an object followed by more than whitespace
+    MALFORMED,
+    /// An object over a limit of the client's own (the allocator ran out, or ArduinoJson's nesting
+    /// limit was passed), so the text may still be valid JSON
+    OVER_LIMIT,
+};
+
 /**
  * @brief A parsed inbound JSON message, read once and released before anything acts on it
  *
  * Extract, then release, then act: extract() hands the root to a callable that copies what the
- * caller needs into plain values, then destroys the document, so no handler ever receives the
- * JsonObject and a reply the handler builds fits the arena beside nothing (see
- * SendspinArenaAllocator). read() looks at the root without releasing it, for a step that only
- * decides which extraction applies (a message type); release() drops a document whose payload
- * the caller does not read. None of them may be called after the document is released.
+ * caller needs into plain values, then destroys the document, so a reply a handler builds fits the
+ * arena beside nothing (see SendspinArenaAllocator). A callable may copy straight into its
+ * destination rather than a plain value (the metadata role's slot), as long as it builds nothing
+ * in the arena and keeps no view of the document. read() looks at the root without releasing it,
+ * for a step that only decides which extraction applies (a message type); release() drops a
+ * document whose payload the caller does not read. None of them may be called after the document is
+ * released.
  *
  * The document is destroyed rather than clear()ed: JsonDocument::clear() frees the variant pools
  * before the strings above them, which strands the parse's pool in the arena until reset().
@@ -293,13 +361,26 @@ public:
     explicit ParsedJsonMessage(SendspinArenaAllocator& arena) : doc_(std::in_place, &arena) {}
 
     /// @brief Parses @p len bytes of JSON text, copying its strings into the document
-    /// @return false on a parse error or an empty (null) document
-    bool parse(const char* data, size_t len) {
+    JsonParseResult parse(const char* data, size_t len) {
         if (!this->doc_) {
-            return false;
+            return JsonParseResult::MALFORMED;
+        }
+        // A root that is not an object is malformed however far a parse would get before a limit
+        // stops it, and its first byte names it (RFC 8259 section 2).
+        const std::string_view text(data, len);
+        const size_t first = text.find_first_not_of(" \t\n\r");
+        if (first == std::string_view::npos || text[first] != '{') {
+            return JsonParseResult::MALFORMED;
         }
         JsonDocument& doc = *this->doc_;
-        return !deserializeJson(doc, data, len) && !doc.isNull();
+        CountingJsonReader reader(data, len);
+        const DeserializationError error = deserializeJson(doc, reader);
+        if (error == DeserializationError::NoMemory || error == DeserializationError::TooDeep) {
+            return JsonParseResult::OVER_LIMIT;
+        }
+        return !error && doc.is<JsonObject>() && reader.rest_is_whitespace()
+                   ? JsonParseResult::OBJECT
+                   : JsonParseResult::MALFORMED;
     }
 
     /// @brief Calls @p reader with the root object and returns its result, keeping the document
@@ -316,6 +397,9 @@ public:
             extractor(this->root());
             this->release();
         } else {
+            using Extracted = std::decay_t<std::invoke_result_t<Extractor&, JsonObject>>;
+            static_assert(!RefersIntoDocument<Extracted>::value,
+                          "extract() releases the document: return an owned value, not a view");
             auto extracted = extractor(this->root());
             this->release();
             return extracted;

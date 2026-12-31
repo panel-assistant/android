@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import quoteattr
@@ -28,8 +30,17 @@ def fetch(url):
     request = urllib.request.Request(url, headers={
         'User-Agent': 'Panel-Assistant-Brand-Sync/1.0', 'Cache-Control': 'no-cache',
     })
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read()
+    # A dropped network is tried again: one moment without it failed a whole CI run. An HTTP error is an answer.
+    for wait in (1, 3, None):
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                return response.read()
+        except urllib.error.HTTPError:
+            raise
+        except OSError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def name_svg(wordmark):

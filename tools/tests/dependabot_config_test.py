@@ -219,7 +219,6 @@ class EcosystemInventoryTest(unittest.TestCase):
         for expected in (
             ("github-actions", "/"),
             ("npm", "/tools/test"),
-            ("npm", "/tools/profile-editor"),
             ("docker", "/.devcontainer"),
         ):
             self.assertIn(

@@ -1,26 +1,23 @@
 package io.panelassistant.android.util
 
 import io.panelassistant.android.platform.Daemon
-import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
 import java.io.File
 
 /**
- * Owns one helper-backed APK install through terminal daemon reply. A current helper receives bytes
- * over the authenticated socket, so its SELinux domain never opens app-private storage. Closing that
+ * Owns one helper-backed APK install through terminal daemon reply. The helper receives bytes over
+ * the authenticated socket, so its SELinux domain never opens app-private storage. Closing that
  * socket ends source consumption even when the install outcome is unknown.
  *
- * An older helper rejects the stream verb before payload and falls back to the path-based transaction:
- * the source is then claimed into unique persistent staging and retained after an indeterminate call.
+ * A helper that rejects all streamed install verbs fails closed with a retryable error; the
+ * retired path-based `INSTALL` verb is never sent.
  */
 internal class HelperInstallTransaction(
     private val daemon: Daemon,
     private val timeoutMs: Long = INSTALL_TIMEOUT_MS,
-    private val staging: HelperInstallStaging = HelperInstallStaging.shared,
 ) {
     fun install(
         apk: File,
-        stagingDir: File,
         strictUpgrade: Boolean = false,
         component: String = if (strictUpgrade) "webview" else "apk",
         retainSource: Boolean = false,
@@ -68,7 +65,7 @@ internal class HelperInstallTransaction(
             }
             DaemonStreamResult.NotSubmitted -> {
                 deleteInput()
-                return refusal ?: InstallOutcome.Retryable("install failed: daemon unreachable")
+                return refusal ?: helperUnreachable(component)
             }
             DaemonStreamResult.Indeterminate -> {
                 deleteInput()
@@ -79,32 +76,12 @@ internal class HelperInstallTransaction(
         }
 
         // Without a caller admission an upgrade-only install never reaches a verb that permits downgrades,
-        // and the path-based verb is never used for one.
-        if (upgradeOnly) {
-            deleteInput()
-            return InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
-        }
-
-        val owned = staging.claim(apk, stagingDir)
-            ?: return InstallOutcome.Retryable("install failed: could not claim helper staging")
-        // Unsupported accepted no payload. Claiming a legacy input is still preparation: this is a
-        // fresh installer submission, so authority may have changed during negotiation or staging.
-        val installCommand = "INSTALL ${owned.absolutePath}"
-        val result = if (submissionAllowed == null) daemon.sendLong(installCommand, timeoutMs)
-            else daemon.sendLong(installCommand, timeoutMs, submissionAllowed)
-        return when (result) {
-            is DaemonLongResult.Reply -> {
-                staging.release(owned, delete = true)
-                daemonInstallReply(result.value, component, readReason = false)
-            }
-            DaemonLongResult.NotSubmitted -> {
-                staging.release(owned, delete = true)
-                refusal ?: InstallOutcome.Retryable("install failed: daemon unreachable")
-            }
-            DaemonLongResult.Indeterminate -> {
-                staging.release(owned, delete = false)
-                indeterminate(component, "helper staging retained for safety")
-            }
+        // and the path-based INSTALL verb is retired.
+        deleteInput()
+        return if (upgradeOnly) {
+            InstallOutcome.Retryable("install refused: helper does not support upgrade-only installation")
+        } else {
+            InstallOutcome.Retryable("install refused: helper does not support streamed installation")
         }
     }
 
@@ -143,13 +120,18 @@ internal class HelperInstallTransaction(
         else InstallOutcome.Retryable(message, presentation)
     }
 
+    private fun helperUnreachable(component: String): InstallOutcome.Retryable = InstallOutcome.Retryable(
+        "install failed: daemon unreachable",
+        InstallPresentation("install-helper-unreachable", mapOf("component" to component)),
+    )
+
     private fun indeterminate(component: String, detail: String): InstallOutcome.Retryable = InstallOutcome.Retryable(
         "install outcome unknown: $detail",
         FailureReason.UNKNOWN_REPLY.presentation(component),
         mayHaveCommitted = true,
     )
 
-    private enum class FailureReason(val description: String, val durable: Boolean = false) {
+    internal enum class FailureReason(val description: String, val durable: Boolean = false) {
         NO_SPACE("insufficient free storage on the panel"),
         STAGING_FAILED("the root helper could not stage the APK"),
         UPLOAD_FAILED("the APK upload to the root helper did not complete"),

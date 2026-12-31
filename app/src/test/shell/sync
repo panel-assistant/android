@@ -1,0 +1,4 @@
+#!/bin/sh
+# First on the unit tests' PATH (app/build.gradle.kts). The scripts under test call sync after almost every step, and the
+# real one saves the whole machine's disk each time, for folders that are deleted a moment later.
+exit 0

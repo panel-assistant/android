@@ -50,6 +50,12 @@ internal data class ManualBrightnessPreferenceSnapshot(
     val remainingMs: Long = 0L,
 )
 
+internal enum class ManualBrightnessCaptureOutcome {
+    IGNORED,
+    REFINED,
+    CAPTURED,
+}
+
 /**
  * A finite manual anchor layered after the complete automatic brightness policy.
  *
@@ -77,22 +83,82 @@ internal class ManualBrightnessAuthority(
         modelContextKey: String,
         ambientSourceKey: String,
         persist: Boolean = true,
-    ): Boolean {
+    ): Boolean = captureOutcome(
+        requestedLevel = requestedLevel,
+        automaticTarget = automaticTarget,
+        currentApplied = currentApplied,
+        origin = origin,
+        modelContextKey = modelContextKey,
+        ambientSourceKey = ambientSourceKey,
+        persist = persist,
+    ) != ManualBrightnessCaptureOutcome.IGNORED
+
+    @Synchronized
+    fun captureOutcome(
+        requestedLevel: Int,
+        automaticTarget: Int,
+        currentApplied: Int,
+        origin: BrightnessPreferenceOrigin,
+        modelContextKey: String,
+        ambientSourceKey: String,
+        persist: Boolean = true,
+        ignoreDeadband: Boolean = false,
+    ): ManualBrightnessCaptureOutcome {
         val requested = requestedLevel.coerceIn(visibleFloor, visibleCeiling)
-        if (abs(requested - currentApplied) < COMMAND_DEADBAND) return false
-        val next = ManualBrightnessPreferenceRecord(
+        val effectiveRequested = if (origin == BrightnessPreferenceOrigin.ANDROID_SYSTEM) {
+            requestedLevel.coerceIn(0, visibleCeiling)
+        } else {
+            requested
+        }
+        val automatic = automaticTarget.coerceIn(visibleFloor, visibleCeiling)
+        if (ignoreDeadband || abs(effectiveRequested - currentApplied) >= COMMAND_DEADBAND) {
+            val next = ManualBrightnessPreferenceRecord(
+                requestedLevel = requested,
+                autoTargetAtStart = automatic,
+                origin = origin,
+                startedWallMs = wallClockMs(),
+                startedElapsedMs = elapsedRealtimeMs(),
+                bootCount = processBootCount,
+                modelContextKey = modelContextKey,
+                ambientSourceKey = ambientSourceKey,
+            )
+            record = next
+            if (persist) store.save(next)
+            return ManualBrightnessCaptureOutcome.CAPTURED
+        }
+        val current = record ?: return ManualBrightnessCaptureOutcome.IGNORED
+        if (!canRefineLocked(current, origin, modelContextKey, ambientSourceKey)) {
+            return ManualBrightnessCaptureOutcome.IGNORED
+        }
+        // Only refine while the screen is still anchored at this manual choice, never after an
+        // automatic adjustment has moved the screen away from it.
+        if (abs(currentApplied - current.requestedLevel) >= COMMAND_DEADBAND) {
+            return ManualBrightnessCaptureOutcome.IGNORED
+        }
+        if (requested == current.requestedLevel && effectiveRequested == currentApplied) {
+            return ManualBrightnessCaptureOutcome.IGNORED
+        }
+        val refined = current.copy(
             requestedLevel = requested,
-            autoTargetAtStart = automaticTarget.coerceIn(visibleFloor, visibleCeiling),
-            origin = origin,
-            startedWallMs = wallClockMs(),
-            startedElapsedMs = elapsedRealtimeMs(),
-            bootCount = processBootCount,
-            modelContextKey = modelContextKey,
-            ambientSourceKey = ambientSourceKey,
+            autoTargetAtStart = automatic,
         )
-        record = next
-        if (persist) store.save(next)
-        return true
+        record = refined
+        if (persist) store.save(refined)
+        return ManualBrightnessCaptureOutcome.REFINED
+    }
+
+    private fun canRefineLocked(
+        current: ManualBrightnessPreferenceRecord,
+        origin: BrightnessPreferenceOrigin,
+        modelContextKey: String,
+        ambientSourceKey: String,
+    ): Boolean {
+        if (current.origin != origin ||
+            current.modelContextKey != modelContextKey ||
+            current.ambientSourceKey != ambientSourceKey
+        ) return false
+        val age = ageMs(current) ?: return false
+        return age < REFINE_WINDOW_MS
     }
 
     @Synchronized fun persistCurrent() { record?.let(store::save) }
@@ -194,5 +260,6 @@ internal class ManualBrightnessAuthority(
         const val DURATION_MS = 4L * 60L * 60L * 1_000L
         const val INITIAL_AUTO_AUTHORITY = 0.20
         const val COMMAND_DEADBAND = 4
+        const val REFINE_WINDOW_MS = 10_000L
     }
 }

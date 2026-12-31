@@ -135,7 +135,10 @@ internal class WakeMediaRecoveryGate {
     }
 }
 
-/** Exact scripts evaluated in the live dashboard to distinguish healthy resumed media from a dead camera card. */
+/**
+ * Exact scripts evaluated in the live dashboard to distinguish healthy resumed media from a dead camera card. A
+ * notification card's camera is not counted: it starts with the wake it caused, and replaces a stalled stream itself.
+ */
 internal object WakeMediaRecoveryScript {
     private const val STATE = "__haPanelWakeMedia"
 
@@ -145,7 +148,7 @@ internal object WakeMediaRecoveryScript {
           const videos=[];
           const visit=root=>{
             root.querySelectorAll('video').forEach(video=>videos.push(video));
-            root.querySelectorAll('*').forEach(element=>{if(element.shadowRoot)visit(element.shadowRoot);});
+            root.querySelectorAll('*').forEach(element=>{if(element.shadowRoot&&element.localName!=='panel-assistant-notification-surface')visit(element.shadowRoot);});
           };
           const live=video=>{const stream=video.srcObject;return !!(stream&&typeof stream.getVideoTracks==='function'&&stream.getVideoTracks().some(track=>track.readyState==='live'));};
           const visible=video=>{const rect=video.getBoundingClientRect();const style=getComputedStyle(video);return video.isConnected&&rect.width>0&&rect.height>0&&rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)!==0;};
@@ -1027,7 +1030,7 @@ internal object FrozenMediaScript {
           const videos=[];
           const visit=root=>{
             root.querySelectorAll('video').forEach(video=>videos.push(video));
-            root.querySelectorAll('*').forEach(element=>{if(element.shadowRoot)visit(element.shadowRoot);});
+            root.querySelectorAll('*').forEach(element=>{if(element.shadowRoot&&element.localName!=='panel-assistant-notification-surface')visit(element.shadowRoot);});
           };
           const live=video=>{const stream=video.srcObject;return !!(stream&&typeof stream.getVideoTracks==='function'&&stream.getVideoTracks().some(track=>track.readyState==='live'));};
           const visible=video=>{const rect=video.getBoundingClientRect();const style=getComputedStyle(video);return video.isConnected&&rect.width>0&&rect.height>0&&rect.bottom>0&&rect.right>0&&rect.top<innerHeight&&rect.left<innerWidth&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)!==0;};

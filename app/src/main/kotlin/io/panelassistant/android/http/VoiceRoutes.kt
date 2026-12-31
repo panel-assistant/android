@@ -17,6 +17,16 @@ private const val MAX_WAKE_WORD_IMPORT_BYTES = 4L * 1024L * 1024L
 private const val WAKE_WORD_IMPORT_DEADLINE_MS = 30_000L
 private val SESSION_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
 
+/** Whether the panel's own page asks: over its socket or the sidebar relay, or same-origin with the request marked. */
+private fun fromPanelPage(call: OpCall): Boolean {
+    val fromDoorPage = call.http == null && (call.origin.peerAddress != null || call.origin.isUser)
+    return fromDoorPage || proximityUiRequestAllowed(
+        call.request.headers["Origin"], call.request.headers["Referer"],
+        call.request.headers["Host"], call.request.headers["Sec-Fetch-Site"],
+        call.request.headers["X-Voice-UI"],
+    )
+}
+
 internal fun Route.voiceRoutes(
     hasMicrophone: () -> Boolean,
     microphone: () -> io.panelassistant.android.audio.MicrophoneStatus,
@@ -63,16 +73,28 @@ internal fun Route.voiceRoutes(
         call.response.headers.append("Cache-Control", "no-store")
         call.respondText(voiceDiagnosticsJson(voiceDiagnostics.diagnostics(), microphone()), ContentType.Application.Json)
     }
+    // The last command's audio for its owner to play back, in parts. A read, never a command: a command's reply is kept
+    // in replay memory, which would hold the audio past the next command. The panel's own UI only, as tuning is.
+    get("/voice/diagnostics/audio") {
+        if (!fromPanelPage(call)) {
+            call.respondText("{\"error\":${Json.str("Play this from the panel's Configure page.")}}",
+                ContentType.Application.Json, HttpStatusCode.Forbidden)
+            return@get
+        }
+        call.response.headers.append("Cache-Control", "no-store")
+        val part = call.request.queryParameters["part"]?.toIntOrNull() ?: 0
+        val body = voiceDiagnostics.commandAudio()?.let { commandAudioJson(it, part) }
+        if (body == null) {
+            call.respondText("{\"error\":\"gone\"}", ContentType.Application.Json, HttpStatusCode.NotFound)
+            return@get
+        }
+        call.respondText(body, ContentType.Application.Json)
+    }
     // Starts, keeps or stops a tuning session. It leases the microphone, so it is the panel's own UI only,
     // as proximity setup is: its socket and the sidebar relay, or a same-origin page that marks the request.
     post("/voice/diagnostics", name = "voice.diagnostics.set") {
-        val fromDoorPage = call.http == null && (call.origin.peerAddress != null || call.origin.isUser)
-        if (!fromDoorPage && !proximityUiRequestAllowed(
-                call.request.headers["Origin"], call.request.headers["Referer"],
-                call.request.headers["Host"], call.request.headers["Sec-Fetch-Site"],
-                call.request.headers["X-Voice-UI"],
-            )) {
-            call.respondText("{\"error\":${Json.str("Tune the microphone from this panel's HTML UI.")}}",
+        if (!fromPanelPage(call)) {
+            call.respondText("{\"error\":${Json.str("Tune the microphone from this panel's Configure page.")}}",
                 ContentType.Application.Json, HttpStatusCode.Forbidden)
             return@post
         }
@@ -89,7 +111,8 @@ internal fun Route.voiceRoutes(
             ?: withContext(Dispatchers.IO) { voiceDiagnostics.diagnosticsAction(action, sessionId) }
         call.response.headers.append("Cache-Control", "no-store")
         if (refusal != null) {
-            call.respondText("{\"error\":${Json.str(refusal)}}", ContentType.Application.Json, HttpStatusCode.Conflict)
+            val code = io.panelassistant.android.assist.VoiceAssistantCoordinator.diagnosticsRefusalCode(refusal)
+            call.respondText("{\"error\":${Json.str(refusal)}${code?.let { ",\"code\":${Json.str(it)}" }.orEmpty()}}", ContentType.Application.Json, HttpStatusCode.Conflict)
             return@post
         }
         call.respondText(voiceDiagnosticsJson(voiceDiagnostics.diagnostics(), microphone(), withLastCommand = false),

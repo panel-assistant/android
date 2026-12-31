@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">Перезавантаження хоста</string>
     <string name="ha_reason_core_update">Оновлення Home Assistant Core</string>
     <string name="ha_reason_unknown">Причина невідома</string>
-    <string name="ha_not_measured">Час до відновлення ще не виміряно</string>
     <string name="ha_taking_longer">Триває довше, ніж зазвичай</string>
     <string name="ha_step_stopping">Зупинка</string>
     <string name="ha_step_starting">Запуск</string>
@@ -12,11 +11,16 @@
     <string name="ha_step_offline">Офлайн</string>
     <string name="ha_step_retrying">Повторна спроба</string>
     <string name="ha_unreachable_retrying">Не вдається з’єднатися з Home Assistant</string>
-    <string name="ha_until_back">до повернення Home Assistant</string>
     <string name="ha_past_usual">Довше, ніж зазвичай</string>
     <string name="ha_reloading_detail">Ваша інформаційна панель перезавантажується</string>
     <string name="ha_usually">%1$s · зазвичай %2$s</string>
     <string name="ha_restarted_in">Перезапуск тривав %1$s</string>
     <string name="ha_exact_seconds">%1$d с</string>
     <string name="ha_exact_minutes_seconds">%1$d хв %2$d с</string>
+    <string name="ha_not_measured">Ваша інформаційна панель знову з’явиться автоматично</string>
+    <string name="ha_step_ready">Готово</string>
+    <string name="ha_until_dashboard">до готовності інформаційної панелі</string>
+    <string name="ha_dashboard_ready">Інформаційна панель готова</string>
+    <string name="ha_still_starting">Очікування: %1$s</string>
+    <string name="ha_integrations_set_up">Налаштовано %1$d із %2$d інтеграцій</string>
 </resources>

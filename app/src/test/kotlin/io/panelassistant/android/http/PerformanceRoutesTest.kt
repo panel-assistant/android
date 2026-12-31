@@ -2,6 +2,7 @@ package io.panelassistant.android.http
 
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -10,6 +11,7 @@ import io.ktor.http.contentType
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.testing.testApplication
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -18,6 +20,7 @@ class PerformanceRoutesTest {
         var admitted = true
         var bindingCalls = 0
         var perfCalls = 0
+        var cardCosts = JSONObject("""{"cards":[{"type":"tile","name":"Lamp","ms":2.5}]}""")
         application {
             paneldRoot(
                 allowedHosts = { emptySet() },
@@ -31,6 +34,7 @@ class PerformanceRoutesTest {
                             admitted
                         },
                         perf = { perfCalls++; "{\"sample\":1}" },
+                        cardCosts = { cardCosts },
                         binding = { bindingCalls++; if (bindingCalls == 1) null else "{\"bound\":true}" },
                     )
                 }
@@ -42,6 +46,14 @@ class PerformanceRoutesTest {
         assertEquals(ContentType.Application.Json, perf.contentType())
         assertEquals("{\"sample\":1}", perf.bodyAsText())
         assertEquals(1, perfCalls)
+
+        val timed = client.post("/api/v1/dashboard/card-costs")
+        assertEquals(HttpStatusCode.OK, timed.status)
+        assertEquals(cardCosts.toString(), timed.bodyAsText())
+        cardCosts = JSONObject("""{"error":"not_shown"}""")
+        val dark = client.post("/api/v1/dashboard/card-costs")
+        assertEquals(HttpStatusCode.Conflict, dark.status)
+        assertEquals("""{"error":"not_shown"}""", dark.bodyAsText())
 
         val invalid = client.get("/api/v1/perf/binding?comparison_id=wrong")
         assertEquals(HttpStatusCode.BadRequest, invalid.status)

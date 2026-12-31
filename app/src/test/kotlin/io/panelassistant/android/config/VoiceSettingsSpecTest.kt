@@ -1,5 +1,7 @@
 package io.panelassistant.android.config
 
+import io.panelassistant.android.Config
+import io.panelassistant.android.fakePreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,16 +16,18 @@ class VoiceSettingsSpecTest {
     private val audioSource = requireNotNull(SettingsRegistry.spec("voice_audio_source"))
     private val sensitivity = requireNotNull(SettingsRegistry.spec("voice_sensitivity"))
 
+    private val requireSpeech = requireNotNull(SettingsRegistry.spec("voice_require_speech"))
     private val micGain = requireNotNull(SettingsRegistry.spec("voice_mic_gain_db"))
     private val wakeChime = requireNotNull(SettingsRegistry.spec("voice_wake_chime"))
     private val stopWord = requireNotNull(SettingsRegistry.spec("voice_stop_word"))
+    private val thinkingSound = requireNotNull(SettingsRegistry.spec("voice_thinking_sound"))
     private val captureRate = requireNotNull(SettingsRegistry.spec("voice_capture_rate"))
     private val captureChannels = requireNotNull(SettingsRegistry.spec("voice_capture_channels"))
     private val captureDownmix = requireNotNull(SettingsRegistry.spec("voice_capture_downmix"))
     private val microphoneMute = requireNotNull(SettingsRegistry.spec("microphone_mute"))
 
     private val everyMicrophoneGatedVoiceSpec =
-        listOf(voiceEnabled, microphoneMute, wakeWords, pipelines, audioSource, sensitivity, micGain, wakeChime, stopWord, captureRate, captureChannels, captureDownmix) +
+        listOf(voiceEnabled, microphoneMute, wakeWords, pipelines, audioSource, sensitivity, requireSpeech, micGain, wakeChime, stopWord, thinkingSound, captureRate, captureChannels, captureDownmix) +
             listOf("room_noise_sensor", "adaptive_volume", "adaptive_volume_quiet_percent").map { requireNotNull(SettingsRegistry.spec(it)) }
 
     @Test fun `the wake sound remains on by default and is a per-panel choice`() {
@@ -192,6 +196,35 @@ class VoiceSettingsSpecTest {
         assertTrue(SettingValue.validate(pipelines, """{"okay_nabu":1}""") is Validation.Bad)
         assertTrue(SettingValue.validate(pipelines, """{"okay_nabu":null}""") is Validation.Bad)
         assertTrue(SettingValue.validate(pipelines, """{"okay_nabu":["x"]}""") is Validation.Bad)
+    }
+
+    /** Holding a wake word can lose a real one, so nothing is held until the owner picks it. */
+    @Test fun `voice_require_speech holds nothing by default and stores the chosen words sorted, once each`() {
+        assertEquals("[]", requireSpeech.default)
+        assertEquals("[]", (SettingValue.validate(requireSpeech, "[]") as Validation.Ok).normalized)
+        val ok = SettingValue.validate(requireSpeech, """["okay_nabu","hey_jarvis","hey_mycroft","okay_nabu"]""") as Validation.Ok
+        assertEquals("""["hey_jarvis","hey_mycroft","okay_nabu"]""", ok.normalized)
+    }
+
+    @Test fun `voice_require_speech refuses a wake word the speech check would miss or was never measured on`() {
+        listOf("""["alexa"]""", """["hey_jarvis","my_own_word"]""", "[1]", "[null]", "{}", "hey_jarvis").forEach {
+            assertTrue(it, SettingValue.validate(requireSpeech, it) is Validation.Bad)
+        }
+    }
+
+    /** Read each time the listener is armed, so a damaged store must leave the wake word working, never throw. */
+    @Test fun `the stored require-speech words reach the listener, and a damaged value holds nothing`() {
+        fun stored(raw: String?) = Config(fakePreferences(initial = listOfNotNull(raw?.let { "voice_require_speech" to it }).toMap()).instance).voiceRequireSpeech
+        assertEquals(setOf("hey_jarvis", "okay_nabu"), stored("""["hey_jarvis","okay_nabu"]"""))
+        assertEquals(setOf("hey_jarvis"), stored("""["alexa","hey_jarvis",3]"""))
+        listOf(null, "[]", "", "{}", "not json").forEach { assertEquals("$it", emptySet<String>(), stored(it)) }
+    }
+
+    /** The settings page shows and saves back what it reads, and a save with a word it cannot show would be refused. */
+    @Test fun `a damaged require-speech list reads back as only the words it can hold`() {
+        fun read(raw: String) = Config(fakePreferences(initial = mapOf("voice_require_speech" to raw)).instance).getRaw(requireSpeech)
+        assertEquals("""["hey_jarvis","okay_nabu"]""", read("""["okay_nabu","alexa","hey_jarvis",3]"""))
+        assertEquals("[]", read("not json"))
     }
 
     @Test fun `voice_audio_source is an enum defaulting to voice_recognition`() {

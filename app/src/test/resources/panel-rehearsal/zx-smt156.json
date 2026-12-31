@@ -1,0 +1,106 @@
+{
+  "id": "zx-smt156",
+  "evidence": "owner",
+  "source": "Recorded owner reports (GitHub #236, PR #247) and firmware analysis (RK3566 R128)",
+  "facts": {
+    "model": "rk3566_t",
+    "device": "rk3566_t",
+    "productVersion": "",
+    "buildDisplay": "ZX-SMT156-R128V1.2B-15.6-GG-J4.58-20250401",
+    "board": "rk30sdk",
+    "product": "rk3566_t",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": false,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [],
+  "gpioControl": {
+    "available": true,
+    "initial": {
+      "0": false,
+      "1": true,
+      "2": true,
+      "3": false
+    }
+  },
+  "ledJni": {
+    "available": true
+  },
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": false,
+    "hasTemperature": false,
+    "hasHumidity": false,
+    "lightLux": 220.0,
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempCenti": 2280,
+      "helperHumidityCenti": 4700
+    }
+  },
+  "expect": {
+    "screenOffRoute": "brightness-zero",
+    "screenOffMechanism": "brightness_zero",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 160,
+    "brightnessSettingWritten": 160,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 2,
+      "kind": "gpio_control",
+      "gpioIndices": [
+        3,
+        2
+      ],
+      "initialStates": [
+        false,
+        true
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 2,
+      "gpioIndices": [
+        0,
+        1
+      ]
+    },
+    "led": {
+      "kind": "rk3576_ioctl",
+      "expectedRgb": [
+        15,
+        7,
+        0
+      ]
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 220,
+    "proximity": {
+      "present": false,
+      "kind": "absent"
+    },
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempReported": "22.8",
+      "helperHumidityReported": "47"
+    }
+  }
+}

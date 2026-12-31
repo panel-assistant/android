@@ -281,7 +281,6 @@ class TameDurableOwnershipCompositionTest {
 
         @Synchronized
         override fun persist(mutation: StateMutation): Boolean = write {
-            if (mutation.clear) values.clear()
             mutation.changes.forEach { (key, value) ->
                 if (value == null) values.remove(key) else values[key] = value
             }

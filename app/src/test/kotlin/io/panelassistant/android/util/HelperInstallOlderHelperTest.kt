@@ -29,7 +29,7 @@ class HelperInstallOlderHelperTest {
         val admissions = mutableListOf<Int>()
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), replacingSelf = true,
+            source, replacingSelf = true,
             beforeSubmit = { admissions += helper.commands.size; null },
         )
 
@@ -51,7 +51,7 @@ class HelperInstallOlderHelperTest {
         val helper = OlderHelper(known = setOf("INSTALLSTREAM", "INSTALL"))
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), strictUpgrade = true, retainSource = true, beforeSubmit = { null },
+            source, strictUpgrade = true, retainSource = true, beforeSubmit = { null },
         )
 
         assertEquals(InstallOutcome.Succeeded, outcome)
@@ -65,7 +65,7 @@ class HelperInstallOlderHelperTest {
         val refused = InstallOutcome.Rejected("refused (panel-app downgrades are not permitted)")
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), replacingSelf = true,
+            source, replacingSelf = true,
             beforeSubmit = { if (helper.commands.size < 2) null else refused },
         )
 
@@ -79,7 +79,7 @@ class HelperInstallOlderHelperTest {
         val source = apk("self.apk", byteArrayOf(1, 2, 3))
         val helper = OlderHelper(known = setOf("INSTALLSTREAM", "INSTALL"))
 
-        val outcome = HelperInstallTransaction(helper).install(source, temporary.newFolder(), replacingSelf = true)
+        val outcome = HelperInstallTransaction(helper).install(source, replacingSelf = true)
 
         assertTrue(outcome is InstallOutcome.Retryable)
         assertEquals(listOf("INSTALLSTREAMUPGRADE2 3", "INSTALLSTREAMUPGRADE 3"), helper.commands)
@@ -91,7 +91,7 @@ class HelperInstallOlderHelperTest {
         val helper = OlderHelper(known = setOf("INSTALL"))
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), replacingSelf = true, beforeSubmit = { null },
+            source, replacingSelf = true, beforeSubmit = { null },
         )
 
         assertTrue(outcome is InstallOutcome.Retryable)
@@ -109,7 +109,7 @@ class HelperInstallOlderHelperTest {
         )
 
         val outcome = HelperInstallTransaction(helper).install(
-            source, temporary.newFolder(), replacingSelf = true, beforeSubmit = { null },
+            source, replacingSelf = true, beforeSubmit = { null },
         )
 
         assertTrue(outcome is InstallOutcome.Rejected)

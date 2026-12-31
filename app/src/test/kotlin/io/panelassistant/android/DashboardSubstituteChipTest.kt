@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.os.SystemClock
 import android.view.View
 import android.view.Gravity
 import android.widget.FrameLayout
@@ -7,32 +8,52 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.panelassistant.android.assist.MicrophoneMutedChip
+import io.panelassistant.android.control.WorkingViews
+import io.panelassistant.android.control.WorkingViewsRunner
+import io.panelassistant.android.assist.VoiceTimerChip
+import io.panelassistant.android.assist.VoiceTimers
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardResolution
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardSource
-import io.panelassistant.android.i18n.CatalogueLoader
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.panelassistant.android.util.DashboardPath
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import java.io.File
+import org.junit.runner.RunWith
 
+@RunWith(WorkingViewsRunner::class)
 class DashboardSubstituteChipTest {
+    @Test fun `opposite microphone changes before one draw only animate the last state`() {
+        val view = DashboardRendererRig.allocate(RecordingNoticeView::class.java).apply {
+            host = DashboardRendererRig.allocate(NoticeRoot::class.java).apply { tags = mutableMapOf() }
+        }
+        val chip = MicrophoneMutedChip::class.java.getDeclaredConstructor(
+            CompactNotice::class.java, String::class.java, String::class.java,
+        ).apply { isAccessible = true }.newInstance(notice(view), "Muted", "On")
+        SystemClock.beginSensorTest()
+        try {
+            for (muted in listOf(false, true)) {
+                view.posts = 0
+                chip.show(!muted, announce = true)
+                chip.show(muted, announce = true)
+                WorkingViews.draw()
+                assertEquals(if (muted) "Muted" else "On", view.contentDescription)
+                assertEquals("only the last transition may schedule an animation", 1, view.posts)
+                checkNotNull(view.next).run()
+                SystemClock.advanceSensorTest(1_000)
+                assertEquals(if (muted) View.VISIBLE else View.GONE, view.visibility)
+            }
+        } finally {
+            SystemClock.endSensorTest()
+        }
+    }
+
     @Test fun `substitute notice keeps configured path literal and clears when no substitute is shown`() {
         // The mockable Android jar cannot construct views. Only framework leaves are stand-ins;
         // DashboardSubstituteChip.update and CompactNotice.show and hide all execute unchanged.
         val view = DashboardRendererRig.allocate(RecordingNoticeView::class.java)
-        val notice = DashboardRendererRig.allocate(CompactNotice::class.java)
-        val mark = DashboardRendererRig.allocate(RecordingMark::class.java).apply {
-            params = DashboardRendererRig.allocate(LinearLayout.LayoutParams::class.java)
-        }
-        fun fill(name: String, value: Any) = CompactNotice::class.java.getDeclaredField(name)
-            .apply { isAccessible = true }.set(notice, value)
-        fill("view", view)
-        fill("title", DashboardRendererRig.allocate(TextView::class.java))
-        fill("detail", DashboardRendererRig.allocate(TextView::class.java))
-        fill("mark", mark)
-        fill("scale", 1f)
-        // Source-text reason: shipped catalogue assets are runtime input data, not source assertions.
-        val strings = CatalogueLoader { File("src/main/assets", it).readText() }.strings("en")
+        val notice = notice(view)
+        val strings = packagedCatalogues().strings("en")
         val chip = DashboardSubstituteChip::class.java.getDeclaredConstructor(
             CompactNotice::class.java, String::class.java, String::class.java,
         ).apply { isAccessible = true }.newInstance(
@@ -45,16 +66,66 @@ class DashboardSubstituteChipTest {
 
         assertEquals(View.VISIBLE, view.visibility)
         assertEquals(
-            "Dashboard not found. /missing?x={shown} is not on this Home Assistant, so the panel shows /lovelace.",
+            "Dashboard not found. This panel cannot open /missing?x={shown}, so it shows /lovelace. Choose a dashboard in Configure → Dashboard.",
             view.contentDescription,
         )
+        chip.update("/missing?x={shown}", substitute)
+        assertEquals("a screen reader is told once, not on every update", 1, view.announcements)
 
         chip.update("/lovelace", HomeDashboardResolution("/lovelace", HomeDashboardSource.EXPLICIT))
         assertEquals("an explicitly resolved dashboard needs no notice", View.GONE, view.visibility)
         chip.update("/missing", substitute)
         assertEquals(View.VISIBLE, view.visibility)
+        assertEquals("a notice that comes back is told again", 2, view.announcements)
         chip.update("/missing", null)
         assertEquals("a missing resolution hides the previous notice", View.GONE, view.visibility)
+    }
+
+    @Test fun `the timer chip counts down the next timer while the dashboard shows and leaves with the last one`() {
+        var now = 0L
+        val timers = VoiceTimers { now }
+        val view = DashboardRendererRig.allocate(RecordingNoticeView::class.java)
+        val chip = VoiceTimerChip::class.java.getDeclaredConstructor(CompactNotice::class.java, VoiceTimers::class.java)
+            .apply { isAccessible = true }.newInstance(notice(view), timers)
+        timers.changed = chip::render
+
+        timers.set(listOf(VoiceTimers.Timer(null, 3_700), VoiceTimers.Timer("pasta", 61)))
+        assertEquals(View.VISIBLE, view.visibility)
+        assertEquals("1:01  +1. pasta", view.contentDescription)
+        now += view.delay
+        view.next?.run()
+        assertEquals("1:00  +1. pasta", view.contentDescription)
+        now = 61_000
+        view.next?.run()
+        assertEquals("1:00:39", view.contentDescription)
+
+        view.next = null
+        timers.rest()
+        assertEquals("a paused dashboard shows no timer that may since be cancelled", View.GONE, view.visibility)
+        chip.render()
+        assertEquals("nor does an update already on its way", View.GONE, view.visibility)
+        assertEquals("and the count stops", null, view.next)
+        timers.changed = chip::render
+        chip.render()
+        assertEquals("1:00:39", view.contentDescription)
+        assertEquals(View.VISIBLE, view.visibility)
+        timers.set(emptyList())
+        assertEquals(View.GONE, view.visibility)
+    }
+
+    private fun notice(view: View): CompactNotice {
+        val notice = DashboardRendererRig.allocate(CompactNotice::class.java)
+        val mark = DashboardRendererRig.allocate(RecordingMark::class.java).apply {
+            params = DashboardRendererRig.allocate(LinearLayout.LayoutParams::class.java)
+        }
+        fun fill(name: String, value: Any) = CompactNotice::class.java.getDeclaredField(name)
+            .apply { isAccessible = true }.set(notice, value)
+        fill("view", view)
+        fill("title", DashboardRendererRig.allocate(TextView::class.java))
+        fill("detail", DashboardRendererRig.allocate(TextView::class.java))
+        fill("mark", mark)
+        fill("scale", 1f)
+        return notice
     }
 
     @Test fun `held notification buttons stay below bottom notices including notices shown later`() {
@@ -157,6 +228,17 @@ class DashboardSubstituteChipTest {
         var host: NoticeRoot? = null
         var params: FrameLayout.LayoutParams? = null
         var notice: CompactNotice? = null
+        var announcements = 0
+        var next: Runnable? = null
+        var posts = 0
+        var delay = 0L
+        override fun postDelayed(action: Runnable?, delayMillis: Long): Boolean {
+            posts++
+            next = action
+            delay = delayMillis
+            return true
+        }
+        override fun announceForAccessibility(text: CharSequence?) { announcements++ }
         override fun getLayoutParams(): ViewGroup.LayoutParams? = params
         override fun setLayoutParams(params: ViewGroup.LayoutParams?) { this.params = params as? FrameLayout.LayoutParams }
         override fun getRootView(): View? = host

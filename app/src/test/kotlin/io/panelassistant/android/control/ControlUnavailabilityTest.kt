@@ -204,6 +204,5 @@ class ControlUnavailabilityTest {
             priorState = null
             return true
         }
-        override fun retireLegacyStreamState(): Boolean = true
     }
 }

@@ -1,9 +1,7 @@
 package io.panelassistant.android
 
-import android.media.ScriptedAudioManager
 import android.net.DashboardPageOrigin
 import android.net.Uri
-import android.os.Handler
 import android.os.SystemClock
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -15,7 +13,7 @@ import io.panelassistant.android.audio.MicState
 import io.panelassistant.android.audio.MicrophoneAdmission
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
-import io.panelassistant.android.audio.PageMicrophoneYield
+import io.panelassistant.android.audio.PageCaptureYield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
@@ -29,7 +27,8 @@ import org.junit.Test
  * A dashboard page's permission request, answered by the activity's own WebChromeClient.
  *
  * The WebView cannot grant part of a request: `PermissionRequest.grant` with fewer resources than were
- * asked for denies the whole request. So a page that asks for the camera and the microphone together is
+ * asked for denies the whole request. So on a panel whose camera no page may have, which is every panel here
+ * ([DashboardPageCameraTest] has the others), a page that asks for the camera and the microphone together is
  * refused at once, and the wake word is never paused for it; a Home Assistant page that asks for the
  * microphone alone goes to the page microphone, which pauses the wake word and grants what was asked.
  *
@@ -43,7 +42,7 @@ class DashboardPagePermissionCallerTest {
     private val client: WebChromeClient by lazy {
         DashboardActivity::class.java.getDeclaredMethod("dashboardChromeClient", java.lang.Long.TYPE)
             .apply { isAccessible = true }
-            .invoke(rig.activity, rig.get("rendererGeneration")) as WebChromeClient
+            .invoke(rig.activity, rig.generation) as WebChromeClient
     }
 
     @Before fun wire() {
@@ -53,12 +52,7 @@ class DashboardPagePermissionCallerTest {
         // The activity makes its page microphone from getSystemService(AudioManager), which an allocated
         // activity answers with null on the plain JVM; this is the same class over an audio manager that
         // reports no active recordings, so the microphone is seen free as soon as the wake word lets go.
-        // Wired to the activity's own admission check, as its factory wires it.
-        val admitted = DashboardActivity::class.java.getDeclaredMethod("pageMicrophoneAdmitted").apply { isAccessible = true }
-        rig.set(
-            "pageMicrophoneOwner",
-            DashboardPageMicrophone(rig.get("main") as Handler, ScriptedAudioManager()) { admitted.invoke(rig.activity) as Boolean },
-        )
+        rig.givePageCapture()
         assertEquals("fixture: the panel's Home Assistant address", HOME_ASSISTANT, rig.config.haEffectiveUrl)
     }
 
@@ -241,7 +235,7 @@ class DashboardPagePermissionCallerTest {
     }
 
     /** The wake word's recorder, open until the test closes it. */
-    private class OpenWakeRecorder : MicrophoneSource {
+    internal class OpenWakeRecorder : MicrophoneSource {
         val open = MutableStateFlow<MicState>(MicState.Open(listOf(MicHolder(MicPurpose.WAKE_WORD, 10, true)), false))
         override val state: StateFlow<MicState> get() = open
         override fun lease(purpose: MicPurpose, priority: Int, consumer: PcmConsumer, queueFrames: Int): MicLease =
@@ -249,7 +243,7 @@ class DashboardPagePermissionCallerTest {
     }
 
     /** The panel's wake word, which always agrees to step aside and counts how often it was asked. */
-    private class RecordingListening : PageMicrophoneYield {
+    private class RecordingListening : PageCaptureYield {
         var yields = 0
         override fun yieldToPage(): Boolean { yields++; return true }
         override fun resumeAfterPage() = Unit

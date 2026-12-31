@@ -20,6 +20,12 @@ object LocalAdminEndpoint {
         return "http://${authorityHost(host)}:$port$path"
     }
 
+    /** [pathAndQuery] with [parameter] added to its query, ahead of any `#fragment`. */
+    fun withQuery(pathAndQuery: String, parameter: String): String {
+        val address = pathAndQuery.substringBefore('#')
+        return address + (if ('?' in address) "&" else "?") + parameter + pathAndQuery.substring(address.length)
+    }
+
     fun loopbackUrl(port: Int, pathAndQuery: String = "/"): String = url(LOOPBACK, port, pathAndQuery)
 
     /** A URL a phone on the panel's network can open: [ipv4], else [ipv6], by [scannableHost]; null when neither is. */

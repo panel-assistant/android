@@ -40,6 +40,7 @@ class ManagedEntityUiTest {
                     assertEquals(available, response.bodyAsText().contains("href=\"entities"))
                     val bookmark = client.get("/entities?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }
                     assertEquals(if (available) HttpStatusCode.OK else HttpStatusCode.Gone, bookmark.status)
+                    assertEquals(!available, bookmark.bodyAsText().contains("<p>Panel Assistant now manages which entities"))
                 }
                 verifyEditor(true)
                 val target = fixture.config.dashboardEntityTargetKey

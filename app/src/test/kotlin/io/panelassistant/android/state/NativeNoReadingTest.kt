@@ -49,6 +49,49 @@ internal class NativeNoReadingTest : PanelRuntimeRig() {
         } finally { rig.close() }
     }
 
+    /** The owner has two switches to look at, so the reason names the one that is off. */
+    @Test(timeout = 90_000) fun roomNoiseSaysWhetherItIsTurnedOffOrNotShared() {
+        val rig = rig()
+        try {
+            val sensor = requireNotNull(SettingsRegistry.spec("room_noise_sensor"))
+            val native = session(rig)
+            fun reasonWith(on: Boolean, shared: Boolean): String {
+                rig.config.setRaw(sensor, on.toString())
+                rig.config.setHaExposed("room_noise_level", shared)
+                rig.core.reconcile("room_noise_level")
+                drainStatePump()
+                return reason(fullSync(native, unknownGranted = true), "room_noise_level")
+            }
+            assertEquals("turned_off", reasonWith(on = false, shared = true))
+            assertEquals("not_shared", reasonWith(on = true, shared = false))
+            assertEquals("waiting", reasonWith(on = true, shared = true))
+        } finally { rig.close() }
+    }
+
+    /** The page reads whether a sensor is shared from the registry; the reports must agree when nobody chose. */
+    @Test(timeout = 90_000) fun anUntouchedPanelSharesWhatItsPageSaysItShares() {
+        // The rig shares a few entities itself; this panel's owner has chosen nothing.
+        val rig = rig(lightChannel = { true }, hasCht8305 = true, configure = { config ->
+            val editor = config.editor()
+            SettingsRegistry.persistedExposureDefaults().keys.forEach(editor::remove)
+            check(config.commit(editor))
+        })
+        try {
+            val report = fullSync(session(rig), unknownGranted = true)
+            val readings = SettingsRegistry.SPECS.filter { it.ha != null && it.readOnly }
+                .associate { it to reason(report, it.key) }.filterValues { it != "not reported" }
+            val reported = readings.keys.map { it.key }
+            assertTrue(
+                "missing from $reported",
+                reported.containsAll(listOf("auto_sleep_activity", "room_noise_level", "illuminance", "humidity")),
+            )
+            assertEquals(
+                readings.keys.filterNot { it.haExposedByDefault }.map { it.key },
+                readings.filterValues { it == "not_shared" }.keys.map { it.key },
+            )
+        } finally { rig.close() }
+    }
+
     @Test(timeout = 90_000) fun anIntegrationThatDidNotGrantTheStateGetsUnavailable() {
         val rig = rig()
         try {
@@ -64,7 +107,8 @@ internal class NativeNoReadingTest : PanelRuntimeRig() {
         val rig = rig()
         try {
             val native = session(rig)
-            rig.core.publishLight(42)
+            rig.core.rememberLight(42)
+            rig.core.publishLight()
             assertEquals(42, observation(fullSync(native, unknownGranted = true), "illuminance").getInt("value"))
 
             rig.config.setHaExposed("illuminance", false)

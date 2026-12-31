@@ -19,11 +19,13 @@
 #pragma once
 
 #include "constants.h"
+#include "crypto/keys.h"
 #include "inline_vector.h"
 #include "protocol_messages.h"
 #include "record_store.h"
 #include "sendspin/client.h"
 #include "sendspin/types.h"
+#include "time_filter.h"
 
 #include <array>
 #include <atomic>
@@ -33,7 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <vector>
+#include <string_view>
 
 namespace sendspin {
 
@@ -42,7 +44,6 @@ class SendspinArenaAllocator;
 class SendspinClient;
 class SendspinConnection;
 class SendspinServerConnection;
-class SendspinTimeFilter;
 class SendspinWsServer;
 
 /// @brief Converts a duration in seconds to microseconds at compile time.
@@ -74,12 +75,12 @@ static constexpr double REPROVE_TIMEOUT_S = NURSERY_ESTABLISH_TIMEOUT_S;
 
 /// @brief Timeout in microseconds (derived from REPROVE_TIMEOUT_S).
 static constexpr int64_t REPROVE_TIMEOUT_US = seconds_to_us(REPROVE_TIMEOUT_S);
-/// @brief Consecutive unanswered client/time messages the derived liveness timeout tolerates.
+/// @brief Consecutive time bursts with no reply the derived liveness timeout tolerates.
 static constexpr int64_t LIVENESS_TOLERATED_MISSES = 2;
 
-/// @brief Returns config.liveness_timeout_ms or, if unset, a timeout derived from the time burst
-/// settings that outlasts LIVENESS_TOLERATED_MISSES consecutive unanswered time messages by at
-/// least one response timeout; either is capped at SendspinClientConfig::MAX_LIVENESS_TIMEOUT_MS.
+/// @brief Returns config.liveness_timeout_ms or, if unset, LIVENESS_TOLERATED_MISSES + 1 times
+/// SendspinClientConfig::MAX_BURST_SPACING_MS, whatever the configured burst cadence; either is
+/// capped at SendspinClientConfig::MAX_LIVENESS_TIMEOUT_MS.
 /// @param config The client configuration.
 /// @return Timeout in milliseconds; 0 or negative disables the check.
 int64_t resolve_liveness_timeout_ms(const SendspinClientConfig& config);
@@ -100,19 +101,11 @@ bool liveness_expired(int64_t now_us, uint32_t last_receive_us, int64_t timeout_
 /// @param timeout_us Liveness timeout in microseconds, positive.
 int64_t liveness_remaining_us(int64_t now_us, uint32_t last_receive_us, int64_t timeout_us);
 
-/// @brief Interval (milliseconds) at which the protocol task re-checks a network that is not ready
-/// before starting the WebSocket server
-///
-/// The network provider has no readiness event, so the task polls it while the server is down.
-/// The interval bounds the delay between the network coming up and the server listening; a
-/// second is short beside the reconnect backoff of a server that found no listener.
-static constexpr uint32_t NETWORK_POLL_INTERVAL_MS = 1000;
-
 /// @brief A connection that has not completed the hello handshake
 ///
 /// The hello is sent once, by the hello scan in ConnectionManager::scan_nursery() that first sees
-/// the connection's Noise handshake complete, so whether it was attempted lives here and leaves
-/// the nursery with the connection.
+/// the connection's server/hello arrived, so whether it was attempted lives here and leaves the
+/// nursery with the connection.
 struct NurseryEntry {
     /// The only long-term owner, except for an ESP inbound connection, which its httpd session owns
     std::shared_ptr<SendspinConnection> conn;
@@ -142,8 +135,8 @@ struct AdmittedEntry {
     /// SendspinClient::publish_client_state()).
     bool state_held{false};
     /// This connection's time burst holds a high-performance request: from the tick its burst
-    /// came due until the burst completes or the connection leaves the slot. The burst sends
-    /// nothing until the main loop has granted the request (see run_time_sync()).
+    /// came due until no burst runs once it is granted, or the connection leaves the slot. The
+    /// burst sends nothing until the main loop has granted the request (see run_time_sync()).
     bool high_performance_held{false};
 };
 
@@ -157,7 +150,9 @@ struct AdmittedEntry {
 /// inbound gate reports the transport closed or its upgrade completes, when the destructor's join
 /// is short, or at `deadline_us`. A connection whose upgrade had completed when it was released
 /// is not parked: its destructor's stop is that of an open transport, on ESP up to the websocket
-/// task's one-second read poll (see ConnectionManager::release_connection()). Protocol task only.
+/// task's one-second read poll (see ConnectionManager::release_connection()). The shutdown pass
+/// parks an attempt still connecting too, and stop() leaves it parked. Protocol task; the main
+/// loop while the client is stopped.
 struct ReapEntry {
     /// The released connection; detached, its transport closed without blocking.
     std::shared_ptr<SendspinConnection> conn;
@@ -199,6 +194,13 @@ struct ServerPairingMessage {
 
     // server/pair-confirm fields
     std::array<uint8_t, 64> server_kc{};  ///< Server CPace confirmation tag
+};
+
+/// @brief The primary connection's server identity, held inline so the publish and the main
+/// loop's copy (SendspinClient::server_information()) copy it without a heap allocation
+struct PublishedServer {
+    IdText server_id{};
+    ServerName name{};
 };
 
 /// @brief Pairing-UI display flags snapshotted from a connection's PairingSession.
@@ -270,15 +272,19 @@ public:
     /// - SendspinClient::cleanup_connection_state() resets the client-wide state (event ring,
     ///   group, time-sync report, pairing notes) only when the teardown covers every role,
     ///   which is keyed on no remaining connection owning one.
-    /// - The time filter and server information slots follow primary() (the player's owner, else
-    ///   the first admitted), so a role owned by another connection converts with the wrong clock.
-    /// - group/update, leave() and get_server_information() are singular: they follow primary().
+    /// - clock() and the server information follow primary() (the player's owner, else the first
+    ///   admitted), so a role owned by another connection converts with the wrong clock.
+    /// - group/update, leave(), the server information and is_paired() are singular: they follow
+    ///   primary().
     /// - The artwork binary gate (SendspinClient::process_binary_message()) passes any admitted
     ///   connection while none owns the role.
     /// - A role released by a dropped connection is not reassigned to another admitted connection
     ///   that has it active until that connection's next activation.
     /// - An activation that adds a role another admitted connection owns never claims or
     ///   arbitrates for it (claimable_roles() simply leaves it out).
+    /// - open_pairing_window() skips the round-count reset while any connection's attempt is under
+    ///   way, yet still starts another connection's held-back dynamic attempt, which then runs at
+    ///   the standing round limit.
     /// - The socket budget: GRACEFUL_SOCKETS in start(), the default server_max_connections, and
     ///   the MAX_OPEN_CONNECTIONS < RecordStore::MIN_MAX_RECORDS static_assert below.
     static constexpr size_t MAX_ADMITTED = 1;
@@ -305,7 +311,9 @@ public:
     /// pass can reach. A release that finds it full logs a warning and drops the entry parked
     /// longest, whose destructor's join is then paid on the protocol task: the shortest of the
     /// parked ones, since its attempt is the furthest along, and at most what remains of its
-    /// connect timeout.
+    /// connect timeout. The shutdown pass does not evict: the list has one spare entry beyond the
+    /// capacity for the one outbound attempt it can park, so stop() does not pay that join
+    /// (unless the spare is still held by an attempt left over from the previous run).
     static constexpr size_t REAPING_CAPACITY = MAX_NURSERY_ENTRIES + MAX_ADMITTED;
 
     /// @brief Every managed connection at one moment: the admitted ones and the nursery.
@@ -325,8 +333,8 @@ public:
     ///
     /// Server configuration is read from the client's config when the server object is created;
     /// a restart reuses the object. A server that did not start here is started by the protocol
-    /// task once the network is ready (maybe_start_ws_server()). Main loop only, before the
-    /// protocol task starts: everything it writes is the task's from then on.
+    /// task once the main loop finds the network ready (maybe_start_ws_server()). Main loop only,
+    /// before the protocol task starts: everything it writes is the task's from then on.
     void start();
 
     /// @brief Closes admission (ProtocolTask::close_accepts()) and wakes the protocol task.
@@ -340,18 +348,26 @@ public:
     /// transport of every connection still parked for reaping (the shutdown pass's disconnect()
     /// closed the ones it took out of the slots), stops the WebSocket server (joining its
     /// transport threads), then releases those connections, whose destructors may join an outbound
-    /// transport thread. Main loop only.
+    /// transport thread, and the parked ones whose transport has closed (reap_finished()). Main
+    /// loop only.
     ///
     /// Blocks on the transports' own teardown: the host server joins every accepted connection
     /// thread, including a raw socket that never completed its WebSocket upgrade, which can hold
     /// the join for the full WS_HANDSHAKE_TIMEOUT_SECS (3 s); the ESP server waits for the httpd
     /// task to exit, and an outbound connection's transport stop is synchronous
-    /// (esp_websocket_client_stop() / ix::WebSocket::stop()), up to its connect timeout
-    /// (SendspinClientConnection::CONNECT_TIMEOUT_MS) for one still connecting.
+    /// (esp_websocket_client_stop() / ix::WebSocket::stop()). An outbound attempt still connecting
+    /// is never joined here: it stays parked for reaping.
     /// @return The pairing prompts the dropped connections left showing. The caller dismisses
     ///         them (SendspinClient::note_pairing_ui_dismissals()) after its own
     ///         cleanup_connection_state(), which would otherwise wipe the queued notes.
     PairingUiSnapshot finish_stop();
+
+    /// @brief Drops the connections parked for reaping whose transport has closed, so their
+    /// destructors' joins are short, and with `drop_one_opened` also the first one whose upgrade
+    /// completed after its release, whose destructor stops an open transport (on ESP up to the
+    /// websocket task's one-second read poll). Main loop, while the client is stopped:
+    /// finish_stop() drops only the closed ones, SendspinClient::loop() one opened one per call.
+    void reap_finished(bool drop_one_opened);
 
     // ========================================
     // Any thread
@@ -366,20 +382,27 @@ public:
         return this->connected_.load(std::memory_order_acquire);
     }
 
-    /// @brief Returns the time filter of the primary admitted connection (see primary()), or
-    /// nullptr when none is admitted. Any thread.
+    /// @brief Returns whether the primary admitted connection is a paired session, keyed by the
+    /// long-term PSK of a pairing record (README.md "Definitions"); false when none is admitted.
+    /// Any thread: reads a flag refresh_published_state() writes each tick.
+    bool is_paired() const {
+        return this->paired_.load(std::memory_order_acquire);
+    }
+
+    /// @brief Returns the clock of the primary admitted connection (see primary()), as of the
+    /// protocol task's last refresh_published_state(), or nullopt when none is admitted. Any
+    /// thread.
     ///
     /// Reads published_ behind the leaf published_mutex_, so a role thread converting
     /// timestamps (the sync task per chunk, the visualizer drain per frame) never waits on the
-    /// protocol task. Hands out the filter, never the connection: a connection's destructor can
-    /// join its transport thread, which must not happen on a role thread, while the filter's last
-    /// drop only frees memory.
-    std::shared_ptr<SendspinTimeFilter> time_filter() const;
+    /// protocol task. A copy of the filter's transform, so a reader shares nothing with the
+    /// connection or its filter.
+    std::optional<TimeTransform> clock() const;
 
-    /// @brief Returns a copy of the primary admitted connection's server information, or nullopt
-    /// when none is admitted. Any thread: reads a slot written at admission and cleared on the
-    /// drop, behind the leaf published_mutex_.
-    std::optional<ServerInformationObject> server_information() const;
+    /// @brief Returns the primary admitted connection's server information, or nullopt when none
+    /// is admitted. Any thread: copies the inline id and name out of a slot written at admission
+    /// and cleared on the drop, behind the leaf published_mutex_.
+    std::optional<PublishedServer> server_information() const;
 
     // ========================================
     // Transport threads
@@ -409,14 +432,15 @@ public:
     /// If the inbound slots are full (outbound entries do not count), or admission is closed, the
     /// newcomer is refused with a goodbye, which reaches the peer because its session is already
     /// upgraded. Sends client/init immediately: the connection is already WS-upgraded, so there is
-    /// no earlier signal to wait for; the hello is armed once the Noise handshake completes.
+    /// no earlier signal to wait for; the hello is sent once server/hello arrives.
     void accept(std::shared_ptr<SendspinConnection> conn);
 
     /// @brief Initiates an outbound connection to a Sendspin server (SendspinClient::connect_to()).
-    /// Logs an error and connects nothing when the connection's inbound gate has no event group
+    /// Logs an error and connects nothing when the connection's block cannot be allocated
+    /// (make_connection_in_block()) or its inbound gate has no event group
     /// (InboundGate::is_created()).
     /// @param url WebSocket URL of the server to connect to.
-    void connect_to(const std::string& url);
+    void connect_to(std::string url);
 
     /// @brief Goodbyes and drops every connected managed connection (SendspinClient::disconnect())
     /// through drop_connection(), so the goodbye is the last thing on the wire (the pairing
@@ -438,8 +462,8 @@ public:
     /// @brief Opens the pairing window (SendspinClient::confirm_pairing_window(), the operator
     /// gesture). If an attempt is already waiting in AWAIT_PAIRING_WINDOW, the window admits it
     /// immediately; otherwise it stands open for WINDOW_LIFETIME_US (5 minutes) awaiting a
-    /// pairing activate. The gesture is also the deliberate operator action that clears a
-    /// standing round limit (pairing.md "Rounds").
+    /// pairing activate. Made at a standing round limit with no attempt under way, the gesture
+    /// also resets the round count (pairing.md "Rounds").
     void open_pairing_window();
 
     /// @brief Closes the pairing window (SendspinClient::cancel_pairing_window()).
@@ -453,10 +477,10 @@ public:
     // Protocol task: message handlers
     // ========================================
 
-    /// @brief Applies a server/activate: trust enforcement, pairing-method admissibility, role
-    /// ownership and removals, and, for a nursery connection that is now operational, admission
-    /// before this returns.
-    void on_server_activate(SendspinConnection* conn, ServerActivateMessage&& msg);
+    /// @brief Applies a server/activate: the admissibility check, the pairing-method check,
+    /// role ownership and removals, and, for a nursery connection that is now operational,
+    /// admission before this returns.
+    void on_server_activate(SendspinConnection* conn, const ServerActivateMessage& msg);
 
     /// @brief Handles a pair/abort from the server (an unrecognized reason arrives as
     /// METHOD_NOT_SUPPORTED). Only an admitted connection hosts a pairing attempt.
@@ -468,9 +492,12 @@ public:
     /// @brief Advances the pairing-code state machine of an admitted connection.
     void on_pairing_message(SendspinConnection* conn, const ServerPairingMessage& message);
 
+    /// @brief Closes a connection that sent a malformed message, silently; a pairing attempt it
+    /// ends is reported as UNKNOWN.
+    void close_on_malformed_message(SendspinConnection* conn);
+
     /// @brief Records a completed pairing: the server/pair-finalize handler stored the long-term
-    /// record for `conn`. Closes the pairing window the attempt ran under and queues
-    /// on_pairing_succeeded.
+    /// record for `conn`. Closes the pairing window the attempt ran under and queues on_paired.
     void on_pairing_succeeded(SendspinConnection* conn);
 
     /// @brief Drops a lost connection (the transport closed with every message it sent processed,
@@ -479,7 +506,9 @@ public:
 
     /// @brief psk_ids backing a currently-open connection, admitted or in the nursery. These are
     /// the records a completed pairing must not evict (pairing.md "Pairing Records").
-    [[nodiscard]] std::vector<std::string> open_connection_psk_ids() const;
+    /// Each points into its connection, so it is valid only within the protocol-task step that
+    /// called this, which owns every connection.
+    [[nodiscard]] InlineVector<const IdText*, MAX_OPEN_CONNECTIONS> open_connection_psk_ids() const;
 
     // ========================================
     // Protocol task: tick
@@ -511,16 +540,17 @@ public:
     /// @brief Drives each admitted, operational connection's time burst: requests the
     /// high-performance hold when a burst comes due and sends its first client/time only once the
     /// main loop has granted that request (SendspinClient::high_performance_granted()), releases
-    /// the hold when the burst completes without waiting for anything, reports a completed
-    /// burst's filter error to the main loop, and sends a client/state that waited for the clock
+    /// the hold, waiting for nothing, once no burst runs, reports a completed
+    /// burst's filter error to the main loop once the filter has a measurement, and sends a
+    /// client/state that waited for the clock
     /// @return Milliseconds until the earliest burst is due, or ProtocolTask::NO_DEADLINE; a
     ///         burst waiting for its grant adds no deadline, since the grant wakes the task.
     uint32_t run_time_sync();
 
-    /// @brief Refreshes what other threads read without a protocol-task lock: the time filter and
-    /// server-information slots (from primary()), and lowers the connected flag when no admitted
-    /// connection is operational. Called at the end of every tick and after every change to the
-    /// admitted array.
+    /// @brief Refreshes what other threads read without a protocol-task lock: each admitted slot's
+    /// clock, the primary() slot, its server information and whether its session is paired, and
+    /// lowers the connected flag when no admitted connection is operational. Called at the end of
+    /// every tick and after every change to the admitted array.
     void refresh_published_state();
 
     /// @brief Publishes the connected flag (is_connected()) as it stands, raising it as well as
@@ -538,7 +568,8 @@ public:
 
     /// @brief The shutdown pass: snapshots the pairing-UI flags, detaches every managed
     /// connection, empties the slots, closes the pairing window, and goodbyes and closes each
-    /// connection with reason shutdown. The connections are kept for finish_stop().
+    /// connection with reason shutdown. The connections are kept for finish_stop(), except an
+    /// outbound attempt still connecting, which is parked for reaping.
     void shutdown();
 
     // ========================================
@@ -556,9 +587,10 @@ public:
     /// @brief The admitted connection that owns `role`, or nullptr when none does.
     SendspinConnection* role_owner(SendspinRole role) const;
 
-    /// @brief The admitted connection whose clock and server information the client reports: the
-    /// owner of the player role, or the first admitted connection when no connection owns it.
-    /// With MAX_ADMITTED 1 that is the admitted connection. nullptr when none is admitted.
+    /// @brief The admitted connection whose clock, server information and paired flag the client
+    /// reports: the owner of the player role, or the first admitted connection when no connection
+    /// owns it. With MAX_ADMITTED 1 that is the admitted connection. nullptr when none is
+    /// admitted.
     AdmittedEntry* primary();
 
     /// @brief Whether an admitted connection is connected and operational: what is_connected()
@@ -585,11 +617,14 @@ public:
 
     /// @brief Sets the last-played server_id for handoff preference decisions. Main loop before the
     /// protocol task starts (SendspinClient::load_last_played_server()), protocol task after.
-    /// @param server_id The server_id of the last-played server; empty clears it.
-    void set_last_played_server_id(const std::string& server_id);
+    /// @param server_id The server_id of the last-played server; empty, or longer than a peer_id,
+    ///                  clears it.
+    void set_last_played_server_id(std::string_view server_id) {
+        (void)this->last_played_server_id_.assign(server_id);
+    }
 
-    /// @brief Returns the current last-played server_id, or nullopt if unset. Protocol task.
-    const std::optional<std::string>& last_played_server_id() const {
+    /// @brief Returns the current last-played server_id, empty if unset. Protocol task.
+    const IdText& last_played_server_id() const {
         return this->last_played_server_id_;
     }
 
@@ -598,20 +633,22 @@ private:
     // Tick steps
     // ========================================
 
-    /// @brief Starts the WS server once the network becomes ready. A persistent failure (e.g. the
-    /// server port is already in use) is retried with backoff instead of on every tick, which
-    /// would spam the log. Nothing while admission is closed.
-    /// @return Milliseconds until the next attempt or readiness poll, or NO_DEADLINE once started.
+    /// @brief Starts the WS server once the main loop has found the network ready. A persistent
+    /// failure (e.g. the server port is already in use) is retried with backoff instead of on
+    /// every tick, which would spam the log. Nothing while admission is closed.
+    /// @return Milliseconds until an armed retry is due; otherwise NO_DEADLINE once started or
+    ///         while the network is down (the main loop wakes the task when it comes up).
     uint32_t maybe_start_ws_server(int64_t now_us);
 
-    /// @brief Arms hellos for nursery connections whose Noise handshake just completed and sends
-    /// the ones that are due (the level-triggered hello scan), admits the ones that are now
-    /// operational, and reaps the ones that miss the establish deadline.
+    /// @brief Sends hellos for nursery connections whose server/hello has arrived (the
+    /// level-triggered hello scan), admits the ones that are now operational, and reaps the ones
+    /// that miss the establish deadline.
     /// @return Milliseconds until the next hello attempt or establish deadline.
     uint32_t scan_nursery(int64_t now_us);
 
     /// @brief Drops the released outbound connections whose transport has closed or opened, or
-    /// whose deadline has passed (see ReapEntry).
+    /// whose deadline has passed (see ReapEntry); the deadline drop is skipped once the shutdown
+    /// pass has run.
     /// @return Milliseconds until the earliest remaining deadline, or NO_DEADLINE; a transport's
     ///         close or upgrade wakes the task itself.
     uint32_t reap_released(int64_t now_us);
@@ -661,7 +698,7 @@ private:
                                         std::optional<SendspinGoodbyeReason> reason);
 
     /// @brief Refuses an accept queued before admission closed and taken after: goodbye with
-    /// reason shutdown and a close, and the connection kept for finish_stop().
+    /// reason shutdown and a close, and the connection released.
     void refuse_accept(std::shared_ptr<SendspinConnection> conn);
 
     /// @brief Goodbyes and closes `conn` with reason shutdown, and keeps it for finish_stop(). Its
@@ -685,7 +722,7 @@ private:
     // Hello handshake
     // ========================================
 
-    /// @brief Sends the hello message to a connection whose Noise handshake completed, and marks
+    /// @brief Sends the hello message to a connection whose server/hello arrived, and marks
     /// it sent on success.
     /// @param conn The nursery connection to send the hello to.
     /// @return False if the send failed on a connected transport, which the caller closes without
@@ -701,7 +738,7 @@ private:
 
     /// @brief Decides whether an incoming connection should displace an admitted one.
     ///
-    /// Applies admission.h::should_admit_connection; trust enforcement runs earlier, on the
+    /// Applies admission.h::should_admit_connection; the admissibility check runs earlier, on the
     /// activate.
     /// @param admitted The admitted connection the incoming one conflicts with, or nullptr.
     /// @param new_conn The newly proven candidate connection. Must not be null.
@@ -747,7 +784,7 @@ private:
     /// Removing a record from the RecordStore does not by itself end a session that is already
     /// running on it: a connection caches its resolved psk_id and PSK category at Noise-handshake
     /// completion (see SendspinConnection::get_psk_category()) and never re-resolves them against
-    /// the store. Without this sweep a revoked device would keep its LONG_TERM trust (and with
+    /// the store. Without this sweep a revoked device would keep its LONG_TERM category (and with
     /// it playback) until it happened to disconnect, so revocation would not take effect until
     /// the peer's next connection.
     ///
@@ -755,7 +792,7 @@ private:
     ///
     /// @param psk_id psk_id whose sessions are no longer trusted.
     /// @param except Connection to leave alone (its caller is already dropping it), or nullptr.
-    void drop_connections_using_psk_id(const std::string& psk_id, const SendspinConnection* except);
+    void drop_connections_using_psk_id(const IdText& psk_id, const SendspinConnection* except);
 
     // ========================================
     // Pairing handlers
@@ -777,8 +814,7 @@ private:
     /// @param server_id conn->get_server_id(), captured by handle_enter_pairing().
     /// @param selected_method The selected method; DYNAMIC_PAIRING_CODE or STATIC_PAIRING_CODE.
     void handle_enter_pairing_code(SendspinConnection* conn, uint32_t pairing_index,
-                                   const std::string& server_id,
-                                   SendspinPairMethod selected_method);
+                                   const IdText& server_id, SendspinPairMethod selected_method);
 
     /// @brief Runs the Pairing-PSK branch of handle_enter_pairing(): resolves the pairing
     /// outcome and sends client/pair-init followed by client/pair-finalize with the long-term
@@ -787,7 +823,7 @@ private:
     /// @param pairing_index Current pairing_index counter, captured by handle_enter_pairing().
     /// @param server_id conn->get_server_id(), captured by handle_enter_pairing().
     void handle_enter_pairing_psk(SendspinConnection* conn, uint32_t pairing_index,
-                                  const std::string& server_id);
+                                  const IdText& server_id);
 
     /// @brief Handles a pair/abort on an admitted connection.
     /// Cleans up pairing state. Per pairing.md "pair/abort", only closes the connection for reason
@@ -801,7 +837,7 @@ private:
     ///
     /// Captures the code-emission / pairing-window flags before clear_pairing_state() resets
     /// them, optionally sends a wire pair/abort, clears the pairing state, optionally drops the
-    /// connection, then queues on_pairing_failed and dismisses any pairing UI left showing (via
+    /// connection, then queues on_pairing_aborted and dismisses any pairing UI left showing (via
     /// SendspinClient::note_pairing_ui_dismissals()). When `drop_action` is not KEEP_OPEN,
     /// drop_connection() -> the admitted-slot cleanup runs before the note_* calls, matching the
     /// ordering every call site needs (the cleanup wipes the queued pairing notes). `conn` must be
@@ -811,7 +847,7 @@ private:
     ///        (best-effort). Leave nullopt when the abort was received from the peer, or when
     ///        pairing.md "Protocol Errors" forbids sending one.
     /// @param drop_action        Disposition for the connection; see PairingDropAction.
-    /// @param public_reason      Reason delivered to the application via on_pairing_failed.
+    /// @param public_reason      Reason delivered to the application via on_pairing_aborted.
     /// @param goodbye_reason     Read only when drop_action is CLOSE_WITH_GOODBYE, so callers for
     ///        the other actions omit it.
     void abort_pairing_attempt(
@@ -917,12 +953,12 @@ private:
     // task only.
     InlineVector<NurseryEntry, MAX_NURSERY_ENTRIES> nursery_;
     // Released outbound connections waiting for their transports to finish (see ReapEntry).
-    // Protocol task, then the main loop's finish_stop() once the task is joined.
-    InlineVector<ReapEntry, REAPING_CAPACITY> reaping_;
-    // Connections the shutdown pass took out of the slots, and accepts it refused, closed by
-    // their disconnect() and kept for finish_stop() to release. Written by the protocol task's
-    // shutdown pass, read on the main loop once the task is joined.
-    std::vector<std::shared_ptr<SendspinConnection>> closing_;
+    // Protocol task, then the main loop while the client is stopped.
+    InlineVector<ReapEntry, REAPING_CAPACITY + 1> reaping_;
+    // Connections the shutdown pass took out of the slots, closed by their disconnect() and kept
+    // for finish_stop() to release: at most the admitted and nursery ones. Written by the
+    // protocol task's shutdown pass, read on the main loop once the task is joined.
+    InlineVector<std::shared_ptr<SendspinConnection>, MAX_OPEN_CONNECTIONS> closing_;
 
     // Pointer fields
     SendspinClient* client_;
@@ -935,9 +971,9 @@ private:
     std::unique_ptr<SendspinWsServer> ws_server_;
 
     // String fields
-    /// server_id of the last-played server; nullopt if unset. Written on the main loop by
+    /// server_id of the last-played server; empty if unset. Written on the main loop by
     /// start()'s load, before the protocol task runs, then protocol task only.
-    std::optional<std::string> last_played_server_id_;
+    IdText last_played_server_id_;
 
     // 64-bit fields
     /// From resolve_liveness_timeout_ms(), in microseconds; 0 or negative disables the check.
@@ -979,18 +1015,28 @@ private:
     /// What is_connected() reports. Written by the protocol task (raised by publish_connected(),
     /// lowered by refresh_published_state() too), read from any thread.
     std::atomic<bool> connected_{false};
+    /// What is_paired() reports. Written by the protocol task (refresh_published_state()), read
+    /// from any thread.
+    std::atomic<bool> paired_{false};
 
-    /// @brief What other threads read of the primary admitted connection, written together
-    struct PublishedPrimary {
-        std::shared_ptr<SendspinTimeFilter> time_filter;
-        std::optional<ServerInformationObject> server_information;
+    /// @brief Each admitted slot's clock (admitted_[slot]), nullopt for a free slot
+    using ClockSlots = std::array<std::optional<TimeTransform>, MAX_ADMITTED>;
+
+    /// @brief What other threads read of the admitted connections
+    struct PublishedState {
+        ClockSlots clocks{};
+        /// The slot in clocks of the primary connection (primary()), MAX_ADMITTED for none.
+        size_t primary_slot{MAX_ADMITTED};
+        /// The primary connection's server identity.
+        std::optional<PublishedServer> server;
     };
-    /// Guards published_. A leaf (docs/conventions.md): held only to copy or swap a member, so it
-    /// also serialises the role threads' time_filter() reads behind server_information() copies.
+    /// Guards published_. A leaf (docs/conventions.md): held only to copy a member, so it
+    /// also serialises the role threads' clock() reads behind server_information() copies.
     mutable std::mutex published_mutex_;
-    /// Written by the protocol task (refresh_published_state()); read from any thread
-    /// (time_filter(), server_information()): role threads, the main loop, the consumer.
-    PublishedPrimary published_;
+    /// Written by the protocol task (refresh_published_state()), which, as its only writer, also
+    /// reads it without the lock; read from any thread (clock(), server_information()): role
+    /// threads, the main loop, the consumer.
+    PublishedState published_;
 };
 
 }  // namespace sendspin

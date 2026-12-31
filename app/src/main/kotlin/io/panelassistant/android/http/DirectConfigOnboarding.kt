@@ -45,10 +45,19 @@ internal class DirectConfigOnboarding(private val config: Config) {
             val snapshot = if (primaryHost != null && primaryHost == HaServerTrust.httpsHostOf(offered)) {
                 delivered.takeIf { it.isNotEmpty() }?.let { HaServerTrust.Snapshot(primaryHost, it) }
             } else null
-            (withTimeoutOrNull(HaUrlHandover.PROBE_DEADLINE_MS) { verifyHandedOverHaUrl(offered, snapshot) }
+            (withTimeoutOrNull(HaUrlHandover.PROBE_DEADLINE_MS) { probeHaUrl(offered, snapshot) }
                 ?: HaUrlHandover.Outcome.TIMEOUT)
                 .also { Log.i(TAG, "config: handed-over Home Assistant URL verification ${it.name.lowercase()}") }
         }
+    }
+
+    /** A pasted dashboard and a reverse proxy mount can have identical paths. Only refuse a typed
+     *  path if it actually serves a page or a missing route in place of the sign-in providers. */
+    suspend fun isPageAddress(url: String): Boolean {
+        if (java.net.URI(url).rawPath.isNullOrEmpty()) return false
+        return withTimeoutOrNull(HaUrlHandover.PROBE_DEADLINE_MS) {
+            probeHaUrl(url, trust = null, typedPath = true)
+        } == HaUrlHandover.Outcome.NOT_HOME_ASSISTANT
     }
 
     /**
@@ -58,9 +67,10 @@ internal class DirectConfigOnboarding(private val config: Config) {
      * no "Login attempt failed" notification. See [HaUrlHandover] for why anything else answering,
      * including a bare 200, is a failure.
      */
-    private suspend fun verifyHandedOverHaUrl(
+    private suspend fun probeHaUrl(
         url: String,
         trust: HaServerTrust.Snapshot?,
+        typedPath: Boolean = false,
     ): HaUrlHandover.Outcome {
         val probe = HaUrlHandover.probeUrl(url) ?: return HaUrlHandover.Outcome.INVALID
         val connection = runCatching { java.net.URL(probe).openConnection() as java.net.HttpURLConnection }
@@ -71,7 +81,7 @@ internal class DirectConfigOnboarding(private val config: Config) {
         val io = ioScope.async {
             // HttpURLConnection handshakes on this I/O thread with the as-yet uncommitted certificate.
             if (trust != null) HaServerTrust.withSnapshot(trust) { readProbe(connection) }
-            else readProbe(connection)
+            else readProbe(connection, typedPath)
         }
         return try {
             io.await()
@@ -81,7 +91,7 @@ internal class DirectConfigOnboarding(private val config: Config) {
         }
     }
 
-    private fun readProbe(connection: java.net.HttpURLConnection): HaUrlHandover.Outcome =
+    private fun readProbe(connection: java.net.HttpURLConnection, typedPath: Boolean = false): HaUrlHandover.Outcome =
         runCatching {
             try {
                 connection.requestMethod = "GET"
@@ -91,7 +101,11 @@ internal class DirectConfigOnboarding(private val config: Config) {
                 connection.setRequestProperty("Accept", "application/json")
                 val status = connection.responseCode
                 val contentType = connection.contentType
-                if (HaUrlHandover.mayBeHomeAssistant(status, contentType)) {
+                if (typedPath && status != 200 && status != 404) {
+                    // A redirect, a proxy challenge or an unavailable server says nothing about the path.
+                    connection.closeBody()
+                    HaUrlHandover.Outcome.UNREACHABLE
+                } else if (HaUrlHandover.mayBeHomeAssistant(status, contentType)) {
                     val body = connection.inputStream.use { readBoundedBody(it) }
                     HaUrlHandover.classifyResponse(status, contentType, body)
                 } else {

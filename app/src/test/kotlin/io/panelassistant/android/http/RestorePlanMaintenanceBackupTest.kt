@@ -42,7 +42,6 @@ class RestorePlanMaintenanceBackupTest {
         "dashboard_theme",
         "dashboard_zoom",
         "friendly_name",
-        "ha_area",
         "ha_client_id",
         "ha_refresh_token",
         "ha_token",
@@ -140,7 +139,7 @@ class RestorePlanMaintenanceBackupTest {
 
     private fun plan(archived: Map<String, String>): RestoreSettingsDecision {
         val (migrated, _) = Migrations.migrate(SettingsRegistry.SCHEMA, archived)
-        return planRestoreSettings(migrated, null)
+        return planRestoreSettings(migrated)
     }
 
     @Test fun `a 1_0_10 Meta Portal backup with Keep USB ADB on restores`() {
@@ -165,7 +164,7 @@ class RestorePlanMaintenanceBackupTest {
         assertEquals("alpha", filtered.values["panel_id"])
         assertFalse("usb_adb_persist" in filtered.values)
         assertTrue("usb_adb_persist" in filtered.skipped)
-        assertTrue(filtered.warnings.any { it.startsWith("usb_adb_persist:") && "Keep ADB off" in it })
+        assertTrue(filtered.warnings.any { it.startsWith("Keep USB ADB on:") && "Keep ADB off" in it })
         assertEquals("false", restore("false", keepOff = true).values["usb_adb_persist"])
         assertEquals("true", restore("true", keepOff = false).values["usb_adb_persist"])
     }
@@ -177,7 +176,7 @@ class RestorePlanMaintenanceBackupTest {
         val locked = archive.withAvailableLiveSettings(capable)
         assertEquals("true", locked.values["adb_keep_off"])
         assertFalse("usb_adb_persist" in locked.values)
-        assertTrue(locked.warnings.any { it.startsWith("usb_adb_persist:") && "Keep ADB off" in it })
+        assertTrue(locked.warnings.any { it.startsWith("Keep USB ADB on:") && "Keep ADB off" in it })
 
         val usbOnly = archive.withAvailableLiveSettings(Capabilities(canPersistUsbAdb = true))
         assertTrue("adb_keep_off" in usbOnly.skipped)

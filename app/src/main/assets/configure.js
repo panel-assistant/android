@@ -18,6 +18,7 @@
   // Whether the latest input event on a number field was a step (arrow key or spinner), not typing.
   var stepping = false;
   var configWatch = null;
+  var areaToConfirm = null;
 
   function fieldOf(key) {
     for (var i = 0; i < cfg.schema.length; i++) if (cfg.schema[i].key === key) return cfg.schema[i];
@@ -29,7 +30,7 @@
   }
   function textEntry(node) {
     return !!node && (node.tagName === "TEXTAREA" ||
-      (node.tagName === "INPUT" && !/^(checkbox|radio|button|submit)$/.test(node.type)));
+      (node.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range)$/.test(node.type)));
   }
   function exposeId(key) { return "ha_expose_" + key; }
 
@@ -61,7 +62,6 @@
   function adoptStatus(body) {
     var fields = {
       haAuth: ["ha_auth", function (v) { return v || {}; }],
-      haAreaUserOverride: ["ha_area_user_override", function (v) { return v === true; }],
       applyPending: ["apply_pending", function (v) { return v || {}; }],
       gestureActions: ["gesture_actions", function (v) { return Array.isArray(v) ? v : []; }],
       applyStalled: ["apply_stalled", stalledMap],
@@ -70,6 +70,9 @@
       rendererPending: ["renderer_pending", stalledMap],
       rendererCentral: ["renderer_central", function (v) { return v && typeof v === "object" ? v : null; }],
       systemCentral: ["system_central", function (v) { return v && typeof v === "object" ? v : null; }],
+      bluetoothCentral: ["bluetooth_central", function (v) { return v && typeof v === "object" ? v : null; }],
+      assistCentral: ["assist_central", function (v) { return v && typeof v === "object" ? v : null; }],
+      behaviourCentral: ["behaviour_central", function (v) { return v && typeof v === "object" ? v : null; }],
     };
     var changed = false;
     Object.keys(fields).forEach(function (name) {
@@ -111,8 +114,8 @@
     if (any(["auto_sleep", "presence_mode"]) && !haChanged) cfg.invalidateAutoSleepData(false);
     if ((haChanged || any(["auto_sleep", "room_lights_presence", "ha_area"])) && cfg.invalidateRoomLights) cfg.invalidateRoomLights();
     if ((haChanged || any(["auto_sleep", "presence_mode"])) && cfg.values.auto_sleep === "true") setTimeout(cfg.loadAutoSleepData, 0);
+    if (haChanged || any(["ha_area"])) cfg.scheduleAutoSleepPrerequisite();
     if (haChanged) {
-      cfg.scheduleAutoSleepPrerequisite();
       cfg.loadHaUserStatus();
       cfg.loadHomeDashboards();
       cfg.voicePipelinesCatalog = null;
@@ -124,8 +127,16 @@
     if (keys.indexOf("zigbee_router") >= 0) cfg.loadRadio();
   }
 
-  // cfg.render waits while a field holds unsent typed text (configure-render.js); this is its test.
-  cfg.typingHeld = function () { return Object.keys(typing).length > 0; };
+  // cfg.render waits while a field holds unsent typed text or a button or link is pressed (configure-render.js);
+  // this is its test. A redraw between press and release replaces what is pressed, and the browser drops the click.
+  // [pressed] is that press's pointerdown event, or null.
+  var pressed = null, heldDraws = [];
+  cfg.renderHeld = function () { return !!pressed || Object.keys(typing).length > 0; };
+  // For a part that redraws itself without cfg.render: true while a press holds it, and [draw] runs on the release.
+  cfg.heldByPress = function (draw) {
+    if (pressed) heldDraws.push(draw);
+    return !!pressed;
+  };
   function renderWhenIdle() {
     cfg.render();
     if (!cfg.renderOwed) cfg.configCardGeometryChanged();
@@ -136,6 +147,12 @@
     var previousUrl = cfg.values.ha_url, previousAuth = cfg.haAuth;
     var values = panelValues(body), expose = body.ha_expose || {}, changedKeys = [];
     Object.keys(values).forEach(function (key) {
+      // The move can succeed before Home Assistant states the Area. Even when the picker already
+      // shows it, that confirmation can change the panel's answer about Auto-sleep.
+      if (key === "ha_area" && values[key] === areaToConfirm) {
+        areaToConfirm = null;
+        cfg.scheduleAutoSleepPrerequisite();
+      }
       cfg.panel[key] = values[key];
       var hold = holds[key];
       // A proposed value nobody sent gives way when the panel's own value changes (browser sign-in wrote it).
@@ -171,22 +188,59 @@
     else delete cfg.rowMessages[key];
     var old = document.querySelector("#cfg-" + key + " .cfg-row-message");
     if (old) old.remove();
-    if (!message) return;
-    // Cleared first, so a refusal identical to the last one is announced again.
-    var live = document.getElementById("cfg-msg");
-    live.textContent = "";
-    setTimeout(function () { live.textContent = message; }, 50);
+    if (message) cfg.announce(message);
+  }
+
+  cfg.showRowMessage = showRowMessage;
+
+  function unconfirmedText() {
+    return cfg.i18nText("configure.save.unconfirmed", "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.");
+  }
+
+  // One request sends one change, so a partial save that lists only a follow-up step as failed did store it.
+  function onlyEffectFailed(body) {
+    return body.status === "saved-partial" && Array.isArray(body.rejected) &&
+      /^(renderer|\w+_effect)$/.test(body.rejected.join());
   }
 
   function refusal(reply, body) {
+    if (onlyEffectFailed(body)) return cfg.i18nText("configure.save.partial", "Saved, but the panel could not finish applying it to the dashboard. Select Reload on the Dashboard tab, then check the dashboard.");
+    if (body.status === "commit-failed") {
+      var lockReason =
+        body.error === "kiosk-root" ? cfg.i18nText("configure.kiosk.root", "Locking the dashboard requires direct root access. Check Root (su) under Capabilities.") :
+        body.error === "kiosk-stopping" ? cfg.i18nText("configure.kiosk.stopping", "Panel Assistant is restarting. Try locking the dashboard again in a moment.") :
+        body.error === "kiosk-marker" ? cfg.i18nText("configure.kiosk.marker", "Panel Assistant could not save the recovery file needed to unlock Android safely.") :
+        body.error === "kiosk-policy" ? cfg.i18nText("configure.kiosk.policy", "Android did not accept the immersive mode command for the dashboard lock.") : "";
+      if (lockReason) return cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: lockReason });
+    }
+    if (body.status === "commit-failed" || body.status === "saved-partial" || typeof reply.result === "string" && reply.result.trim() === "configuration commit failed") {
+      return cfg.i18nText("configure.save.not_applied", "Not saved. The panel could not make this change. Try again; if it keeps failing, open an issue and attach the Diagnostics dump from the Dashboard tab.");
+    }
     // A page that did not know the row was locked (opened before its origin changed) still gets the reason in its language.
     var reason = body.error === "owner-only-setting" ?
       cfg.i18nText("configure.owner_only.change_elsewhere", "Change this on the panel itself, or on this panel's Configure page in Panel Assistant.") :
+      body.error === "auto-sleep-prerequisite-unavailable" ? cfg.i18nText("configure.auto_sleep.area_check_failed", "This panel does not know its Home Assistant Area yet. Check that it is connected under Configure → Home Assistant connection, and that Panel Assistant is running in Home Assistant.") :
+      body.error === "auto-sleep-sign-in-refused" ? cfg.i18nText("configure.auto_sleep.reconnect_first", "Home Assistant refused this panel’s sign-in. Select Reconnect under Configure → Home Assistant connection.") :
       (typeof reply.result === "string" && reply.result.trim()) || (typeof body.message === "string" && body.message.trim()) ||
       (typeof body.error === "string" ? body.error + (body.reason ? " (" + body.reason + ")" : "") : "");
     return reason
       ? cfg.i18nText("configure.save.refused", "Not saved: {reason}", { reason: reason })
-      : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: reply.status || reply.code || reply.outcome });
+      : unconfirmedText();
+  }
+
+  // The panel refuses a settings request while it is still saving another, so each waits for the one before it.
+  var lastSettings = Promise.resolve();
+  function requestSettings(args) {
+    var reply = lastSettings.then(function () { return window.PaneldTransport.request("settings", args); });
+    lastSettings = reply.catch(function () {});
+    return reply;
+  }
+  cfg.requestSettings = requestSettings;   // the microphone wizard's writes wait their turn too
+
+  // The language needs a new page, which would drop a change still waiting.
+  function reloadWhenSaved() {
+    var last = lastSettings;
+    last.then(function () { if (last === lastSettings) cfg.reloadForSavedUiLanguage(); else reloadWhenSaved(); });
   }
 
   // Sends one finished gesture. [queued] is a gesture finished while an earlier one was in flight: it carries
@@ -213,7 +267,7 @@
       args.ha_url = cfg.values.ha_url;
       delete holds.ha_url;
     }
-    window.PaneldTransport.request("settings", args).then(function (reply) {
+    requestSettings(args).then(function (reply) {
       settle(id, key, expose, call, reply);
     }, function () {
       settle(id, key, expose, call, null);
@@ -225,7 +279,8 @@
     if (!hold || hold.call !== call) return;
     hold.flight = false;
     var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
-    var partial = body.status === "saved-partial" && Array.isArray(body.applied) && body.applied.indexOf(id) >= 0;
+    // A dashboard choice still waiting for the renderer is stored, but listed only as pending.
+    var partial = onlyEffectFailed(body) && (body.applied || []).concat(body.pending || []).indexOf(id) >= 0;
     var applied = !!reply && (reply.outcome === "applied" || partial);
     var value;
     if (applied) {
@@ -238,6 +293,7 @@
       value = hold.pushed && latest !== hold.before ? latest : stored != null ? stored : hold.sent;
       var field = fieldOf(key);
       if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
+      if (id === "ha_area") areaToConfirm = value;
       if (expose) cfg.panelExpose[key] = value;
       else cfg.panel[key] = value;
     }
@@ -246,23 +302,27 @@
     // refusal of the newer change puts this value back, not the one from before it.
     if (hold.queued || hold.timer || hold.local) {
       if (applied) { hold.before = value; hold.pushed = false; }
+      // A queued move can be refused, leaving this Area in effect.
+      if (applied && id === "ha_area") refreshDependents([id], false);
       if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); }
       return;
     }
     delete holds[id];
     if (!applied) {
-      showRowMessage(key, !reply ? cfg.i18nText("configure.error.network", "Failed (network)") : refusal(reply, body));
+      showRowMessage(key, !reply ? unconfirmedText() : refusal(reply, body));
       restore(key, expose);
       return;
     }
     if (expose) cfg.expose[key] = value;
     else if (!typing[key]) cfg.values[key] = value;   // newer typed text stays until it is committed
     showRowMessage(key, partial ? refusal(reply, body) : "");
-    if (!expose && key === "ui_language") { cfg.reloadForSavedUiLanguage(); return; }
+    if (!expose && key === "ui_language") { reloadWhenSaved(); return; }
     var previousUrl = cfg.values.ha_url, previousAuth = cfg.haAuth;
     adoptStatus(body);
     var haChanged = haConnectionChanged(previousUrl, previousAuth, key === "ha_url" || key === "ha_token");
     renderWhenIdle();
+    var pending = !expose && !partial && document.querySelector("#cfg-" + key + " .apply-pending-status,#cfg-" + key + " .renderer-pending-status,#cfg-" + key + " .ha-area-picker .hd-area-note:not([hidden])");
+    if (pending) cfg.announce(pending.textContent);
     refreshDependents([id], haChanged);
   }
 
@@ -292,11 +352,12 @@
       if (control.disabled || !control.checkValidity || control.checkValidity()) continue;
       // A step is the arrow increment, not a rule: the panel accepts any in-range value.
       if (validity && validity.stepMismatch && !validity.rangeUnderflow && !validity.rangeOverflow && !validity.badInput) continue;
+      if (validity && validity.customError) return control.validationMessage;
       return field.type === "INT" && field.min != null && field.max != null
         ? cfg.i18nText("configure.validation.whole_range", "{label} must be a whole number between {min} and {max}.", { label: field.label, min: field.min, max: field.max })
         : field.min != null && field.max != null
         ? cfg.i18nText("configure.validation.range", "{label} must be between {min} and {max}.", { label: field.label, min: field.min, max: field.max })
-        : cfg.i18nText("configure.validation.invalid", "{label} has an invalid value.", { label: field.label });
+        : control.validationMessage;   // only a Custom dashboard path, which words its own rule
     }
     return "";
   }
@@ -351,13 +412,13 @@
     showRowMessage(key, "");
     var args = {};
     args[clear || "renderer_own_clear"] = key;
-    window.PaneldTransport.request("settings", args).then(function (reply) {
+    requestSettings(args).then(function (reply) {
       var body = reply && reply.result && typeof reply.result === "object" ? reply.result : {};
       if (reply.outcome === "applied") { adopt(body); return; }
       showRowMessage(key, refusal(reply, body));
       renderWhenIdle();
     }, function () {
-      showRowMessage(key, cfg.i18nText("configure.error.network", "Failed (network)"));
+      showRowMessage(key, unconfirmedText());
       renderWhenIdle();
     });
   };
@@ -394,7 +455,6 @@
       cfg.panelExpose = Object.assign({}, cfg.expose);
       adoptStatus(res[1]);
       cfg.haAreaSeed = res[1].ha_area_catalog || null;
-      cfg.haAreaUserOverride = res[1].ha_area_user_override === true;
       if (cfg.values.auto_sleep === "true") cfg.configCardExpected.autoSleep = true;
       if (cfg.haAuth.configured === true) cfg.configCardExpected.ha = true;
       haConnectionChanged(undefined, {}, true);
@@ -412,7 +472,6 @@
         if (state === "known" && body && typeof body === "object") adopt(body);
       });
     }).catch(function (e) {
-      document.getElementById("cfg-status").textContent = cfg.i18nText("configure.load_failed", "Could not load settings ({error}).", { error: e });
       if (!Array.isArray(cfg.schema) || !cfg.schema.some(function (field) { return document.getElementById("cfg-" + field.key); })) window.HaI18n.pageFailure("config.schema / config · " + e);
     });
   }
@@ -433,7 +492,7 @@
   function applyPendingStatusText(key) {
     return cfg.applyStalled[key] === true
       ? cfg.i18nText("configure.save.hardware_unavailable", "Saved. This panel has no way to apply it yet; it will be applied if that changes.")
-      : cfg.i18nText("configure.save.hardware_pending", "Saved desired value; hardware application is pending.");
+      : cfg.i18nText("configure.save.hardware_pending", "Saved, but the panel has not applied this yet. It tries again each time it starts, so if this note stays, restart the panel.");
   }
 
   cfg.applyPendingStatusText = applyPendingStatusText;
@@ -466,7 +525,26 @@
     document.addEventListener("focusout", function (event) {
       var key = keyOf(event.target);
       if (key) flush(key);
-      if (cfg.renderOwed && !cfg.typingHeld()) setTimeout(renderWhenIdle, 0);
+      if (cfg.renderOwed && !cfg.renderHeld()) setTimeout(renderWhenIdle, 0);
+    });
+    document.addEventListener("pointerdown", function (event) {
+      pressed = !event.button && event.target.closest && event.target.closest("a,button,label,input[type=range],[role=button],[role=option]") ? event : null;
+    }, true);
+    // The click's own handlers draw at once. A click the page makes itself, to save a download, releases nothing.
+    document.addEventListener("click", function (event) { if (event.isTrusted) pressed = null; }, true);
+    // A mouse's click follows the release in the same task, so an owed redraw runs after it; a finger's or pen's comes as a
+    // separate event a moment later. A drag ends without a release.
+    ["pointerup", "pointercancel", "dragend"].forEach(function (name) {
+      document.addEventListener(name, function (event) {
+        var released = pressed;
+        setTimeout(function () {
+          // On a busy page the next press can come before this runs; its own release draws.
+          if (pressed && pressed !== released) return;
+          pressed = null;
+          heldDraws.splice(0).forEach(function (draw) { draw(); });
+          if (cfg.renderOwed && !cfg.renderHeld()) renderWhenIdle();
+        }, event.pointerType === "mouse" ? 0 : 100);
+      }, true);
     });
     // A step debounce still running when the page is hidden is sent now, not lost.
     document.addEventListener("visibilitychange", function () {
@@ -505,6 +583,7 @@
       if (wasFiltering && !cfg.filterText) cfg.configCardGeometryChanged();
     }
     filter.addEventListener("input", function () {
+      cfg.hashJumpUntil = -1; // a jump still settling must not clear the filter being typed
       if (filterTimer) clearTimeout(filterTimer);
       filterTimer = setTimeout(applyFilter, 120);
     });

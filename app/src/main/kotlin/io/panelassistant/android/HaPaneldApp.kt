@@ -9,6 +9,7 @@ import android.os.Build
 import io.panelassistant.android.storage.ProcessStartWallClock
 import androidx.appcompat.app.AppCompatDelegate
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.security.AndroidTls13
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.GuardDbSentinelLoad
@@ -25,23 +26,29 @@ class HaPaneldApp : Application() {
     internal var guardDbFreshStartupPending = false
         private set
 
+    internal lateinit var processDiagnostics: AppProcessDiagnostics
+        private set
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         // The earliest point this process runs; storage remediation proves files orphaned against it.
         val startElapsed = android.os.Process.getStartElapsedRealtime()
-        ProcessStartWallClock.capture(
-            System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - startElapsed),
-            startElapsed,
-        )
-        io.panelassistant.android.control.Su.installBootHistory(base.noBackupFilesDir)
+        val startMillis = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - startElapsed)
+        ProcessStartWallClock.capture(startMillis, startElapsed)
+        processDiagnostics = AppProcessDiagnostics.capture(base, startMillis)
+        io.panelassistant.android.control.Su.installBootHistory(base)
         // Install before providers and components so debug mutations publish a durable transition
         // epoch and Guard maintenance successors can verify the sealed epoch without opening the DB.
         RemoteDebugSecurityTransitionGate.install(base.noBackupFilesDir)
         // This is earlier than ContentProvider creation. Merely finding a valid or corrupt marker
         // closes ordinary DB/service admission until onCreate reconciles the root journal.
         GuardDbProcessAdmission.prime(base)
-        // Before anything builds an SSLContext or TrustManagerFactory (the WebView included). The
-        // snapshot is read lazily at the first refused handshake, never here: no database at attach.
+        keepWebViewStatisticsInMemory(base.noBackupFilesDir)
+        // Before anything builds an SSLContext, TrustManagerFactory, or HttpsURLConnection (the
+        // WebView included). AndroidTls13 runs first so Conscrypt supplies TLS 1.3 on API < 29
+        // without taking over TrustManagerFactory, leaving HaServerTrust in front of platform trust.
+        // The snapshot is read lazily at the first refused handshake, never here: no database at attach.
+        AndroidTls13.install()
         HaServerTrust.install()
         val config by lazy { Config(this) }
         HaServerTrust.setSource { config.haTrustBinding() }
@@ -51,6 +58,7 @@ class HaPaneldApp : Application() {
         super.onCreate()
         observeWallClockSteps()
         io.panelassistant.android.util.ConfirmedSelfInstaller.watchActivities(this)
+        watchAppScreenActivities(this)
         // Guard DB recovery returns before Config may open the protected database. Its UI and foreground
         // notification still need the last selected language, so restore it from the pre-database settings
         // file before taking that early return.

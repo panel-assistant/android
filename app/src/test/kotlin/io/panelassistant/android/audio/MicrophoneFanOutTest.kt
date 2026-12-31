@@ -457,9 +457,12 @@ class MicrophoneFanOutTest {
         val holdAtFrameStart = java.util.concurrent.atomic.AtomicBoolean(false)
         val heldAtFrameStart = java.util.concurrent.atomic.AtomicBoolean(false)
         val releaseFrameStart = CountDownLatch(1).also { gates.add(it) }
+        val framesBegun = AtomicInteger()
+        val framesDelivered = AtomicInteger()
         val fan = MicrophoneFanOut(
             deviceFactory = devices(device),
             nanoTime = {
+                framesBegun.incrementAndGet()
                 if (holdAtFrameStart.get()) {
                     heldAtFrameStart.set(true)
                     try { releaseFrameStart.await(5, TimeUnit.SECONDS) } finally { heldAtFrameStart.set(false) }
@@ -472,13 +475,19 @@ class MicrophoneFanOutTest {
         sources.add(fan)
         val events = LinkedBlockingQueue<Any>()
         val lease = fan.lease(MicPurpose.WAKE_WORD, consumer = object : PcmConsumer {
-            override fun onFrame(frame: PcmFrame) { events.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) }) }
+            override fun onFrame(frame: PcmFrame) {
+                events.put(frame.samples.maxOf { kotlin.math.abs(it.toInt()) })
+                framesDelivered.incrementAndGet()
+            }
             override fun onResumed() { events.put("resumed") }
         }, queueFrames = 64)
         fun loud(size: Int = readSize) = ShortArray(size) { 16_000 }
         repeat(2) { reads.put(loud()) }
         assertNotNull("a frame arrives before the turn", events.poll(5, TimeUnit.SECONDS))
         awaitTrue("capture waits for more audio before the turn") { taken.get() == 2 && reads.isEmpty() && waiting.get() }
+        // A frame already handed to the consumer finishes after a pause, so one still on its way here could be
+        // recorded after the events are cleared. Capture has begun one more frame than it has completed.
+        awaitTrue("the consumer has every frame from before the turn") { framesDelivered.get() == framesBegun.get() - 1 }
 
         lease.pause()
         holdAtFrameStart.set(true)
@@ -825,9 +834,98 @@ class MicrophoneFanOutTest {
     private fun fanOut(device: PcmCaptureDevice, clock: AtomicLong = AtomicLong(0L)): MicrophoneFanOut =
         fanOutOf({ device }, clock)
 
+    // ---- what a conversation hears ---------------------------------------------------------------
+
+    @Test
+    fun onlyTheLeasesAConversationListensToGetTheCleanedSound() {
+        val device = FakeCaptureDevice()
+        val stage = NegatingStage()
+        val fan = fanOutOf({ device }, stageFactory = { stage })
+        val consumers = MicPurpose.entries.associateWith { RecordingConsumer() }
+        val leases = consumers.map { (purpose, consumer) -> fan.lease(purpose, consumer = consumer, queueFrames = 8) }
+        awaitTrue("the first lease opens the device") { device.openCount.get() == 1 }
+
+        device.offerFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { (it + 1).toShort() })
+
+        awaitTrue("every lease receives the frame") { consumers.values.all { it.frames.get() == 1 } }
+        val hearsCleaned = consumers.filterValues { it.lastFrame.get()!![0] == (-1).toShort() }.keys
+        assertEquals(setOf(MicPurpose.INTERCOM, MicPurpose.STREAM), hearsCleaned)
+        leases.forEach { it.close() }
+        awaitTrue("the stage ends with the capture that built it") { stage.closes.get() == 1 }
+    }
+
+    @Test
+    fun aFailingStageIsDroppedAndTheConversationGoesOnAsCaptured() {
+        val device = FakeCaptureDevice()
+        val stage = NegatingStage(failOnFrame = 2)
+        val fan = fanOutOf({ device }, stageFactory = { stage })
+        val consumer = RecordingConsumer()
+        val lease = fan.lease(MicPurpose.INTERCOM, consumer = consumer, queueFrames = 8)
+        awaitTrue("the lease opens the device") { device.openCount.get() == 1 }
+
+        device.offerFrames(3, from = 1)
+
+        awaitTrue("no frame is lost to the failure") { consumer.frames.get() == 3 }
+        assertArrayEquals(
+            "frames after the failure arrive as captured",
+            ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { i -> (3 * 1_000 + i).toShort() },
+            consumer.lastFrame.get(),
+        )
+        lease.close()
+        assertEquals("the failed stage is closed once", 1, stage.closes.get())
+    }
+
+    @Test
+    fun aConversationThatEndsWhileTheWakeWordListensLeavesNothingToTheNextOne() {
+        val device = FakeCaptureDevice()
+        val caller = EchoReference()
+        val opened = CopyOnWriteArrayList<IdleCanceller>()
+        val fan = fanOutOf(
+            { device },
+            stageFactory = { ConversationStage(caller, log = {}, open = { IdleCanceller().also(opened::add) }) },
+        )
+        val wakeWord = RecordingConsumer()
+        fan.lease(MicPurpose.WAKE_WORD, consumer = wakeWord, queueFrames = 8)
+        val firstCall = caller.open(MicrophoneSource.SAMPLE_RATE_HZ, 1)
+        val firstListener = fan.lease(MicPurpose.STREAM, consumer = RecordingConsumer(), queueFrames = 8)
+        awaitTrue("the microphone listens") { device.waitingForAudio }
+        device.offerFrames(1, from = 1)
+        awaitTrue("the first call is heard") { wakeWord.frames.get() == 1 }
+        assertEquals(1, opened.size)
+
+        firstListener.close()
+        device.offerFrames(1, from = 2)
+        awaitTrue("the wake word listens on") { wakeWord.frames.get() == 2 }
+        assertEquals("the canceller is freed though its track is still open", 1, opened[0].closes.get())
+
+        firstCall.close()
+        caller.open(MicrophoneSource.SAMPLE_RATE_HZ, 1)
+        fan.lease(MicPurpose.STREAM, consumer = RecordingConsumer(), queueFrames = 8)
+        device.offerFrames(1, from = 3)
+        awaitTrue("the second call is heard") { wakeWord.frames.get() == 3 }
+        assertEquals("the second call has a canceller of its own", 2, opened.size)
+        assertEquals("freed once only", 1, opened[0].closes.get())
+    }
+
+    @Test
+    fun aStageThatCannotStartLeavesTheConversationAsCaptured() {
+        val device = FakeCaptureDevice()
+        val fan = fanOutOf({ device }, stageFactory = { throw IllegalStateException("no stage") })
+        val consumer = RecordingConsumer()
+        val lease = fan.lease(MicPurpose.INTERCOM, consumer = consumer, queueFrames = 8)
+        awaitTrue("the lease opens the device") { device.openCount.get() == 1 }
+
+        device.offerFrames(1, from = 1)
+
+        awaitTrue("the frame arrives") { consumer.frames.get() == 1 }
+        lease.close()
+        awaitTrue("the device is let go") { device.closeCount.get() == 1 }
+    }
+
     private fun fanOutOf(
         deviceFactory: () -> PcmCaptureDevice,
         clock: AtomicLong = AtomicLong(0L),
+        stageFactory: () -> CaptureStage? = { null },
     ): MicrophoneFanOut {
         val fan = MicrophoneFanOut(
             deviceFactory = deviceFactory,
@@ -836,6 +934,7 @@ class MicrophoneFanOutTest {
             threadNamePrefix = "test-mic",
             // Rebuilds are proven in MicrophoneFanOutRecoveryTest; here a timer would only add timing.
             rebuildScheduler = { _, _ -> AutoCloseable {} },
+            stageFactory = stageFactory,
         )
         sources.add(fan)
         return fan
@@ -989,5 +1088,33 @@ private class ThrowingConsumer : RecordingConsumer() {
     override fun onFrame(frame: PcmFrame) {
         attempts.incrementAndGet()
         throw IllegalStateException("this consumer always fails")
+    }
+}
+
+/** Changes nothing; counts how often it was freed. */
+private class IdleCanceller : EchoCanceller {
+    val closes = AtomicInteger()
+
+    override fun process(samples: ShortArray, speaker: ShortArray?) = Unit
+
+    override fun report() = ""
+
+    override fun close() {
+        closes.incrementAndGet()
+    }
+}
+
+/** Hands a conversation the negated samples, so a cleaned frame is told apart from a raw one; optionally fails on frame n. */
+private class NegatingStage(private val failOnFrame: Int = -1) : CaptureStage {
+    val closes = AtomicInteger()
+    private var calls = 0
+
+    override fun process(samples: ShortArray, timestampNs: Long): ShortArray? {
+        if (++calls == failOnFrame) throw IllegalStateException("stage failed")
+        return ShortArray(samples.size) { (-samples[it]).toShort() }
+    }
+
+    override fun close() {
+        closes.incrementAndGet()
     }
 }

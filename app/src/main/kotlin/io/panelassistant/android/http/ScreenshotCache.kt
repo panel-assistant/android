@@ -34,20 +34,19 @@ internal class ScreenshotCache(private val filesDir: File) {
 
     fun read(id: String): ByteArray? = runCatching {
         if (!id.matches(Regex("[0-9a-f]{64}"))) return@runCatching null
-        File(screenshotCacheDir, "$id.png").takeIf { it.isFile && it.length() > 0 }?.readBytes()
+        // Pictures are not synced, so a power cut can leave a damaged one under its name.
+        File(screenshotCacheDir, "$id.png").readBytes().takeIf { idOf(it) == id }
     }.getOrNull()
+
+    private fun idOf(png: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(png).joinToString("") { "%02x".format(it) }
 
     @Synchronized
     fun store(png: ByteArray): String? =
         runCatching {
             val dir = screenshotCacheDir.apply { mkdirs() }
-            val id = MessageDigest.getInstance("SHA-256")
-                .digest(png)
-                .joinToString("") { "%02x".format(it) }
-            val target = File(dir, "$id.png")
-            if (!target.isFile) {
-                atomicReplace(File(dir, "$id.png.new"), target, png)
-            }
+            val id = idOf(png)
+            if (read(id) == null) atomicReplace(File(dir, "$id.png.new"), File(dir, "$id.png"), png)
             val previous = storedScreenshotCacheId()
             atomicReplace(File(dir, "current.new"), screenshotCachePointer, "$id\n".toByteArray())
             dir.listFiles()

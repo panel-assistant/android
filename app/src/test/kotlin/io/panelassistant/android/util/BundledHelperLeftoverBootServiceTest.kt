@@ -5,6 +5,9 @@ import io.panelassistant.android.util.BundledHelperShellFixtures.runCommand
 import io.panelassistant.android.util.BundledHelperShellFixtures.writeExecutable
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,11 +51,13 @@ class BundledHelperLeftoverBootServiceTest {
     private class Panel(val root: File) {
         val init = File(root, "proc/1/root")
         val calls = File(root, "stop-calls")
+        val propReads = File(root, "prop-calls")
         val state = File(root, "svc-state")
         val props = File(root, "props")
         val registration = File(init, "system/etc/init/hapaneld-helper.rc")
         fun initFile(path: String) = File(init, path).apply { parentFile!!.mkdirs() }
         fun stopCalls(): List<String> = if (calls.isFile) calls.readLines() else emptyList()
+        fun propCalls(): List<String> = if (propReads.isFile) propReads.readLines() else emptyList()
         fun run(): Int = runCommand(leftoverBootServiceStopCommand(root.absolutePath)).exitCode
     }
 
@@ -73,6 +78,7 @@ class BundledHelperLeftoverBootServiceTest {
             val bin = File(root, "system/bin").apply { mkdirs() }
             writeExecutable(File(bin, "getprop"), """
                 #!/bin/sh
+                printf '%s\n' "${'$'}1" >> '${panel.propReads.absolutePath}'
                 if [ "${'$'}1" != init.svc.hapaneld_helper ]; then
                   sed -n "s/^${'$'}1=//p" '${panel.props.absolutePath}'; exit 0
                 fi
@@ -108,7 +114,7 @@ class BundledHelperLeftoverBootServiceTest {
     }
 
     @Test fun `a fork caught mid-start is waited out and then stopped`() {
-        withPanel("running", "restarting") { panel ->
+        withPanel("running", "running", "restarting") { panel ->
             panel.leftover()
             assertEquals(0, panel.run())
             assertEquals(listOf("hapaneld_helper"), panel.stopCalls())
@@ -129,10 +135,21 @@ class BundledHelperLeftoverBootServiceTest {
             panel.leftover()
             assertEquals(0, panel.run())
             assertEquals(emptyList<String>(), panel.stopCalls())
+            assertEquals(
+                "already stopped leaves without reading boot or import properties",
+                listOf("init.svc.hapaneld_helper"),
+                panel.propCalls(),
+            )
+        }
+        withPanel("restarting", "stopped") { panel ->
+            panel.leftover()
+            assertEquals(0, panel.run())
+            assertEquals(emptyList<String>(), panel.stopCalls())
         }
         withPanel("restarting") { panel ->
             assertEquals(0, panel.run())
             assertEquals(emptyList<String>(), panel.stopCalls())
+            assertEquals(emptyList<String>(), panel.propCalls())
         }
     }
 
@@ -308,7 +325,7 @@ class BundledHelperLeftoverBootServiceTest {
     @Test fun `the stop runs once per process behind a serving helper and again after an in-process replacement`() {
         val outcomes = ArrayDeque(listOf(false, true, true))
         var runs = 0
-        val latch = LeftoverBootServiceLatch { runs++; outcomes.removeFirst() }
+        val latch = LeftoverBootServiceLatch(dispatch = Runnable::run) { runs++; outcomes.removeFirst() }
         val excluded = BundledHelperInstaller.Result.values().filter {
             it != BundledHelperInstaller.Result.ALREADY_CURRENT && it != BundledHelperInstaller.Result.INSTALLED
         }
@@ -328,7 +345,92 @@ class BundledHelperLeftoverBootServiceTest {
 
     @Test fun `a fresh install is followed by the stop too`() {
         var runs = 0
-        LeftoverBootServiceLatch { runs++; true }.afterCheck(BundledHelperInstaller.Result.INSTALLED)
+        LeftoverBootServiceLatch(dispatch = Runnable::run) { runs++; true }
+            .afterCheck(BundledHelperInstaller.Result.INSTALLED)
         assertEquals(1, runs)
+    }
+
+    @Test fun `afterCheck returns without waiting for the leftover service check to finish`() {
+        val callerReturned = AtomicBoolean(false)
+        val allowFinish = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        var ranOffCallerThread = false
+        var workerThread: Thread? = null
+        var runs = 0
+        val latch = LeftoverBootServiceLatch {
+            runs++
+            workerThread = Thread.currentThread()
+            allowFinish.await(2, TimeUnit.SECONDS)
+            ranOffCallerThread = callerReturned.get()
+            finished.countDown()
+            true
+        }
+        latch.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        callerReturned.set(true)
+        allowFinish.countDown()
+        assertTrue("background check finishes", finished.await(5, TimeUnit.SECONDS))
+        workerThread!!.join(5_000)
+        assertFalse("worker thread exited after settling", workerThread!!.isAlive)
+        assertTrue("caller must not wait for the check to finish", ranOffCallerThread)
+        assertEquals("ha-paneld-leftover-boot-service", workerThread!!.name)
+        assertEquals(1, runs)
+        latch.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals("settled check is not repeated", 1, runs)
+    }
+
+    @Test fun `concurrent checks coalesce while a replacement in flight runs again afterwards`() {
+        val queued = ArrayDeque<Runnable>()
+        var runs = 0
+        var latchRef: LeftoverBootServiceLatch? = null
+        val latch = LeftoverBootServiceLatch(dispatch = { queued.addLast(it) }) {
+            runs++
+            if (runs == 1) {
+                // While the first check is in flight, another ALREADY_CURRENT coalesces and INSTALLED re-arms.
+                latchRef!!.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+                latchRef!!.afterCheck(BundledHelperInstaller.Result.INSTALLED)
+            }
+            true
+        }
+        latchRef = latch
+        latch.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        latch.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals("at most one worker is dispatched while a run is queued", 1, queued.size)
+        queued.removeFirst().run()
+        assertEquals("first run plus the re-armed run behind INSTALLED", 2, runs)
+        assertEquals("re-armed run ran on the same worker without a second dispatch", 0, queued.size)
+        latch.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals("settled after the re-armed run", 0, queued.size)
+    }
+
+    @Test fun `a throwing check or dispatch leaves the latch retryable`() {
+        var stopCalls = 0
+        val throwingStop = LeftoverBootServiceLatch(dispatch = Runnable::run) {
+            stopCalls++
+            if (stopCalls == 1) throw IllegalStateException("boom")
+            true
+        }
+        throwingStop.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals(1, stopCalls)
+        throwingStop.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals("a check that threw stays unsettled and retries", 2, stopCalls)
+        throwingStop.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals("settled once the retry succeeds", 2, stopCalls)
+
+        var dispatchCalls = 0
+        var runCalls = 0
+        val throwingDispatch = LeftoverBootServiceLatch(dispatch = { task ->
+            dispatchCalls++
+            if (dispatchCalls == 1) throw IllegalStateException("cannot start thread")
+            task.run()
+        }) {
+            runCalls++
+            true
+        }
+        throwingDispatch.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals(1, dispatchCalls)
+        assertEquals(0, runCalls)
+        throwingDispatch.afterCheck(BundledHelperInstaller.Result.ALREADY_CURRENT)
+        assertEquals("a failed dispatch clears running so the next check retries", 2, dispatchCalls)
+        assertEquals(1, runCalls)
     }
 }

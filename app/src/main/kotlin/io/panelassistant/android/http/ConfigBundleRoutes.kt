@@ -1,6 +1,5 @@
 package io.panelassistant.android.http
 
-import io.panelassistant.android.canonicalHaOrigin
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
 import io.panelassistant.android.DashboardEntityBackupState
@@ -17,7 +16,6 @@ import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
 import io.panelassistant.android.config.withoutRevisionHaConnection
 import io.panelassistant.android.haAuthSnapshot
-import io.panelassistant.android.haUrl
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.Json
 import io.ktor.http.ContentType
@@ -28,8 +26,10 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.Route
+import io.panelassistant.android.gesture.PanelGestureRuntime
+import io.panelassistant.android.gesture.PanelGestures
 import org.json.JSONObject
-import io.panelassistant.android.http.ConfigValueProjection.Companion.ENTITY_REVISION_PREFIX
+import io.panelassistant.android.ENTITY_REVISION_PREFIX
 
 /** Versioned config exchange and revision rollback use the same accepted-config transaction. */
 internal class ConfigBundleRoutes(
@@ -101,6 +101,7 @@ internal class ConfigBundleRoutes(
             call.respondText("""{"status":"wrong-kind-or-schema"}""", ContentType.Application.Json, HttpStatusCode.BadRequest)
             return
         }
+        if (refuseBeforeVersion1(call, bundle)) return
         val (migrated, warnings) = Migrations.migrate(bundle.schema, bundle.values)
         val fleet = call.request.queryParameters["mode"] == "fleet"
         val dryRun = call.request.queryParameters["dry_run"] == "1"
@@ -127,13 +128,9 @@ internal class ConfigBundleRoutes(
             if (spec == null) { warn.add("unknown key skipped: $key"); continue }
             if (spec.readOnly || spec.transient) { skipped.add(key); continue }
             // The owner's REST API switch stays as it is: an import never turns it on (or off).
-            if (key in SettingsRegistry.ownerOnlyKeys) { skipped.add(key); continue }
+            if (key in SettingsRegistry.neverRestoredKeys) { skipped.add(key); continue }
             if (fleet && (spec.scope != Scope.PORTABLE || spec.secret)) { skipped.add(key); continue }
-            // Same rule the upgrade and the restore apply: a value an older release was allowed to store
-            // is read in the form the current validator understands, so an import of an older export
-            // carries it across instead of silently dropping it. A route naming a different server is
-            // still refused here, exactly as it is there.
-            when (val v = SettingValue.validate(spec, restorableSettingValue(key, raw, canonicalHaOrigin(config.haUrl)))) {
+            when (val v = SettingValue.validate(spec, raw)) {
                 is Validation.Ok -> {
                     // A blank portable HA URL means “renderer not configured” on the source panel. In
                     // fleet mode it must not clear a target's URL and, through import dependencies, its
@@ -190,16 +187,34 @@ internal class ConfigBundleRoutes(
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors + reason), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
         }
-        val unavailable = unavailableRestoreSettings(accepted, capabilities())
-        unavailable.forEach { accepted.remove(it) }
+        val caps = capabilities()
+        val live = values.liveValues()
+        val pending = values.pendingValues()
+        val unapplicable = unapplicableLiveSettings(accepted, caps)
+        val unavailable = config.synchronizedTransaction {
+            unavailableRestoreSettings(
+                accepted,
+                caps,
+                differsFromCurrent = { spec, desired ->
+                    withheldChoiceDiffersFromPanel(spec, desired, config, live, pending)
+                },
+            ) {
+                config.effectiveDefault(it, caps)
+            }
+        }
+        unapplicable.forEach { accepted.remove(it) }
         skipped += unavailable
-        warn += unavailable.map { "$it: unavailable on this panel" }
+        warn += unavailable.map { settingLine(it, "not imported, because this panel does not have it") }
         if (accepted.isEmpty() && errors.isNotEmpty()) {
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
         }
         if (dryRun) {
             val current = values.currentValues()
+            // As the import does: imported gesture choices decide the wave switch, not the exported switch.
+            accepted[PanelGestures.OVERRIDES_KEY]?.takeIf { "wake_on_wave" in accepted }?.let { own ->
+                accepted["wake_on_wave"] = PanelGestureRuntime.waveEnabled(config, PanelGestures.fromJson(own)).toString()
+            }
             call.respondText(
                 configDryRunJson(
                     configPreviewDiff(current, HaTrustedCertificatesAdmission.withOriginChange(accepted, certificateState)),
@@ -286,6 +301,16 @@ internal class ConfigBundleRoutes(
             "{\"id\":$id,\"exported_at\":\"${b.exportedAt}\",\"keys\":${b.values.size}}"
         } + "]"
 
+    private suspend fun refuseBeforeVersion1(call: OpCall, bundle: ConfigBundle): Boolean {
+        if (!SettingsRegistry.isBeforeVersion1(bundle.schema)) return false
+        call.respondText(
+            importJson("rejected", emptyList(), emptyList(), emptyList(), listOf(SettingsRegistry.BEFORE_VERSION_1_REFUSAL)),
+            ContentType.Application.Json,
+            HttpStatusCode.UnprocessableEntity,
+        )
+        return true
+    }
+
     /** Roll back to a stored revision (itself recorded as a new revision, so restores are undoable). */
     suspend fun handleRevisionRestore(call: OpCall, id: Long) {
         val bundle = revisions.get(id)
@@ -293,6 +318,7 @@ internal class ConfigBundleRoutes(
             call.respondText("""{"status":"not-found"}""", ContentType.Application.Json, HttpStatusCode.NotFound)
             return
         }
+        if (refuseBeforeVersion1(call, bundle)) return
         val savedEntityState = revisionEntityState(bundle.values)
         // Settings rollback keeps today's HA credentials. An older snapshot cannot establish
         // authority for them, so the current server continues to own the filter.
@@ -308,13 +334,27 @@ internal class ConfigBundleRoutes(
                 continue
             }
             val spec = SettingsRegistry.spec(key) ?: continue
-            if (spec.readOnly || spec.transient || key in SettingsRegistry.ownerOnlyKeys) continue
+            if (spec.readOnly || spec.transient || key in SettingsRegistry.neverRestoredKeys) continue
             (SettingValue.validate(spec, raw) as? Validation.Ok)?.let { accepted[key] = it.normalized }
         }
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)
-        val skipped = unavailableRestoreSettings(accepted, capabilities())
-        skipped.forEach { accepted.remove(it) }
-        val warnings = skipped.map { "$it: unavailable on this panel" }
+        val caps = capabilities()
+        val live = values.liveValues()
+        val pending = values.pendingValues()
+        val unapplicable = unapplicableLiveSettings(accepted, caps)
+        val skipped = config.synchronizedTransaction {
+            unavailableRestoreSettings(
+                accepted,
+                caps,
+                differsFromCurrent = { spec, desired ->
+                    withheldChoiceDiffersFromPanel(spec, desired, config, live, pending)
+                },
+            ) {
+                config.effectiveDefault(it, caps)
+            }
+        }
+        unapplicable.forEach { accepted.remove(it) }
+        val warnings = skipped.map { settingLine(it, "not imported, because this panel does not have it") }
         if (entityState == null && (
                 accepted["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
                     accepted["dashboard_entity_learning_applied"] == "true"

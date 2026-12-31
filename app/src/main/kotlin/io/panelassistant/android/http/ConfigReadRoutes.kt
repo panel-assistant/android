@@ -26,7 +26,7 @@ internal data class LocalizedConfigSchema(
     val languages: Collection<String>,
 )
 
-/** Select the validated catalogue for any human or machine HTTP surface using one locale precedence. */
+/** Select the catalogue for any human or machine HTTP surface using one locale precedence. */
 internal fun resolvedRequestStrings(
     call: ApplicationCall,
     persistedLanguage: String?,

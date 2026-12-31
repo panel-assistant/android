@@ -10,6 +10,8 @@ import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
+import android.text.Layout
+import android.text.TextPaint
 import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.Gravity
@@ -22,6 +24,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Where a [Notice] card stands. A screen keeps the prominence it had before it moved onto the Notice:
@@ -153,6 +157,8 @@ internal class Notice(
     }
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var brandLayout: LinearLayout? = null
+    /** What [announce] last said, for a card that replaces this one to carry on from. */
+    var announced: String? = null
 
     private val edgeWidth = maxOf(3, px(BORDER))
     private val face = GradientDrawable().apply {
@@ -261,6 +267,22 @@ internal class Notice(
         }
     }
 
+    /**
+     * Have a screen reader say the pill, the hero and the line. Safe to call on every redraw: it speaks when
+     * the card has just [appeared] or its pill or line changed, never because a hero counts.
+     */
+    fun announce(appeared: Boolean = false) {
+        val rows = (0 until body.childCount).map(body::getChildAt).filterIsInstance<TextView>()
+        fun said(tag: String) = rows.firstOrNull { it.tag == tag }?.text ?: ""
+        val step = "${pillText.text} ${said(LINE_TAG)}"
+        if (!appeared && step == announced) return
+        announced = step
+        view.announceForAccessibility(
+            listOf(pillText.text, said(HERO_TAG), said(LINE_TAG)).map { it.toString() }
+                .filter { it.isNotBlank() }.distinct().joinToString(", "),
+        )
+    }
+
     /** One number (a countdown, a count) at the hero size, or a word at the smaller hero size. */
     fun hero(value: CharSequence, word: Boolean = false): TextView = text(HERO_NUMBER, colours.text, PanelFont.light(context)).apply {
         tag = HERO_TAG
@@ -339,6 +361,7 @@ internal class Notice(
     fun progress(): View = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
         isIndeterminate = true
         indeterminateTintList = ColorStateList.valueOf(colours.accent)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the pill names the work
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(SEGMENT))
     }
 
@@ -348,6 +371,7 @@ internal class Notice(
         val segments = labels.map {
             ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
                 isIndeterminate = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the pill names the current step
                 this.max = max
                 progressDrawable = LayerDrawable(arrayOf(
                     GradientDrawable().apply { cornerRadius = corner; setColor(noticeWithAlpha(colours.text, 0x1F)) },
@@ -360,20 +384,7 @@ internal class Notice(
             }
         }
         val names = labels.map { label -> text(LABEL, colours.muted).apply { text = label; ellipsize = null } }
-        fun row(children: List<View>, height: Int) = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            children.forEachIndexed { i, child ->
-                addView(child, LinearLayout.LayoutParams(0, height, 1f).apply { if (i > 0) marginStart = px(SEGMENT_GAP) })
-            }
-        }
-        val view = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(row(segments, px(SEGMENT)))
-            addView(row(names, ViewGroup.LayoutParams.WRAP_CONTENT), LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = px(10f) })
-        }
-        return NoticeTrack(view, segments, names, colours)
+        return NoticeTrack(this, context, segments, names, colours)
     }
 
     /**
@@ -393,12 +404,21 @@ internal class Notice(
             setColor(fill)
             if (stroke != null) setStroke(maxOf(1, px(1f)), stroke)
         }
+        // Inside the button in the card's own colour: an outline in the ink hardly shows against the accent.
+        fun focusRing(): LayerDrawable {
+            val inset = maxOf(3, px(3f))
+            val ring = GradientDrawable().apply {
+                cornerRadius = (corner - inset).coerceAtLeast(0f)
+                setStroke(maxOf(2, px(2f)), colours.surface)
+            }
+            return LayerDrawable(arrayOf(face(colours.accent, null), ring)).apply { setLayerInset(1, inset, inset, inset, inset) }
+        }
         val ink = colours.text
         background = StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled), face(noticeWithAlpha(ink, 0x14), null))
             if (primary) {
-                addState(intArrayOf(android.R.attr.state_pressed), face(noticeWithAlpha(colours.accent, 0xC0), null))
-                addState(intArrayOf(android.R.attr.state_focused), face(colours.accent, ink))
+                addState(intArrayOf(android.R.attr.state_pressed), face(noticeWithAlpha(colours.accent, PRESSED_ALPHA), null))
+                addState(intArrayOf(android.R.attr.state_focused), focusRing())
                 addState(intArrayOf(), face(colours.accent, null))
             } else {
                 addState(intArrayOf(android.R.attr.state_pressed), face(noticeWithAlpha(ink, 0x1F), noticeWithAlpha(ink, 0x3D)))
@@ -476,8 +496,10 @@ internal class Notice(
         const val BORDER = 4f
         /** The lock-up's mark height; the name is 0.71 of it. A quarter larger than the canvas's 24 (maintainer, 2026-10-08). */
         const val MARK = 30f
-        /** The build caption's opacity over the muted colour: lighter, still about 4.5:1 on the card. */
-        const val CAPTION_ALPHA = 0xD0
+        /** The build caption's opacity over the muted colour: lighter, still 4.5:1 on a see-through card. */
+        const val CAPTION_ALPHA = 0xF0
+        /** The filled action's opacity while it is pressed, which its label still reads on. */
+        const val PRESSED_ALPHA = 0xD0
         const val CAPTION = 11f
         const val PILL = 16f
         const val DOT = 9f
@@ -499,13 +521,101 @@ internal class Notice(
     }
 }
 
+/** Pin undersized steps to their label width, then share the remaining pixels by duration.
+ * When even the labels cannot fit, share by text width so longer labels have room to wrap. */
+internal fun noticeTrackWidths(available: Int, labels: List<Int>, durationsMs: List<Long>): List<Int> {
+    val wrap = labels.sum() > available
+    val weights = if (wrap) labels.map { it.toDouble() } else durationsMs.map { it.toDouble() }
+    val widths = labels.toMutableList()
+    val remaining = labels.indices.toMutableList()
+    var pixels = available
+    while (remaining.isNotEmpty()) {
+        val total = remaining.sumOf { weights[it] }
+        fun share(i: Int) = if (total == 0.0) pixels.toDouble() / remaining.size else pixels * weights[i] / total
+        val small = remaining.firstOrNull { !wrap && share(it) < labels[it] }
+        if (small == null) {
+            // Round boundaries, so the two rows use exactly the available width.
+            var edge = 0.0
+            for (i in remaining) {
+                val start = edge.roundToInt()
+                edge += share(i)
+                widths[i] = edge.roundToInt() - start
+            }
+            break
+        }
+        pixels -= labels[small]
+        remaining.remove(small)
+    }
+    return widths
+}
+
 /** A [Notice] step track: segments filled out of the track's max, the current step's name in bold. */
 internal class NoticeTrack(
-    val view: View,
+    notice: Notice,
+    context: Context,
     val segments: List<ProgressBar>,
     private val names: List<TextView>,
     private val colours: NoticeColours,
 ) {
+    private var durations: List<Long>? = null
+    private val gap = notice.px(Notice.SEGMENT_GAP)
+    private val labelWidths by lazy {
+        names.map { name ->
+            val paint = TextPaint(name.paint)
+            fun width(face: Typeface): Float {
+                paint.typeface = face
+                return Layout.getDesiredWidth(name.text, paint)
+            }
+            ceil(maxOf(width(PanelFont.regular(context)), width(PanelFont.medium(context)))).toInt() +
+                name.compoundPaddingLeft + name.compoundPaddingRight
+        }
+    }
+
+    val view: LinearLayout = object : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val times = durations
+            if (times != null && View.MeasureSpec.getMode(widthMeasureSpec) == View.MeasureSpec.EXACTLY) {
+                val available = View.MeasureSpec.getSize(widthMeasureSpec) - gap * (names.size - 1)
+                applyWidths(noticeTrackWidths(available.coerceAtLeast(0), labelWidths, times))
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }.apply {
+        orientation = LinearLayout.VERTICAL
+        fun row(children: List<View>, height: Int) = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            children.forEachIndexed { i, child ->
+                addView(child, LinearLayout.LayoutParams(0, height, 1f).apply { if (i > 0) marginStart = gap })
+            }
+        }
+        addView(row(segments, notice.px(Notice.SEGMENT)))
+        addView(row(names, ViewGroup.LayoutParams.WRAP_CONTENT), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { topMargin = notice.px(10f) })
+    }
+
+    fun setDurations(durationsMs: List<Long>?) {
+        if (durations == durationsMs) return
+        durations = durationsMs
+        if (durationsMs == null) applyWidths(null)
+        // Both rows can have unchanged measure specs even when their children need new widths.
+        for (i in 0 until view.childCount) view.getChildAt(i).forceLayout()
+        view.requestLayout()
+    }
+
+    private fun applyWidths(widths: List<Int>?) {
+        fun size(child: View, index: Int) {
+            (child.layoutParams as LinearLayout.LayoutParams).apply {
+                width = widths?.get(index) ?: 0
+                weight = if (widths == null) 1f else 0f
+            }
+        }
+        names.forEachIndexed { i, name ->
+            size(name, i)
+            size(segments[i], i)
+        }
+    }
+
     private var pulse: ValueAnimator? = null
     private var pulsing: Int? = null
 
@@ -593,6 +703,7 @@ internal class CompactNotice(
         setTextSize(TypedValue.COMPLEX_UNIT_PX, (if (inline) 15f else 17f) * textScale)
         setTextColor(colours.text)
         typeface = PanelFont.medium(context)
+        fontFeatureSettings = "tnum"
         maxLines = 1
     }
     val detail: TextView = TextView(context).apply {

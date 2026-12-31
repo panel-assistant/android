@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Il sensore non rileva in modo affidabile quando sei qui, quindi la presenza resta disattivata. Tieni le mani abbassate.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Il sensore non è riuscito a rilevare in modo affidabile quando sei dove usi abitualmente il pannello, quindi il rilevamento della presenza resterà disattivato. Resta dove sei e tieni le mani abbassate. Ora proverò invece un gesto della mano.</string>
     <string name="proximity_wizard_review_wave_only">Presenza non disponibile.\nGesto verificato.</string>
-    <string name="proximity_wizard_review_neither">Né la presenza né il gesto sono stati verificati. Le impostazioni precedenti verranno mantenute.</string>
     <string name="proximity_wizard_saved_wave_only">Impostazioni del gesto salvate.\nIl rilevamento della presenza non è disponibile.</string>
     <string name="proximity_wizard_prepare">Preparati</string>
     <string name="proximity_wizard_prepare_hint">Il prossimo passaggio inizia automaticamente.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Impostazioni di prossimità salvate</string>
     <string name="proximity_wizard_saving">Salvataggio della calibrazione…</string>
     <string name="proximity_wizard_saving_hint">Attendi il salvataggio delle impostazioni.</string>
-    <string name="proximity_wizard_saved_hint">Se attivato, il risveglio con un gesto usa queste impostazioni. Il risveglio al tocco resta disponibile.</string>
-    <string name="proximity_wizard_cancelled">Configurazione annullata</string>
+    <string name="proximity_wizard_saved_hint">Se attivato, il risveglio con un gesto usa queste impostazioni.</string>
     <string name="proximity_wizard_unchanged">Le impostazioni di prossimità precedenti sono state mantenute.</string>
     <string name="proximity_wizard_timed_out">Tempo per la configurazione scaduto</string>
-    <string name="proximity_wizard_failed">Impossibile verificare il sensore</string>
     <string name="proximity_wizard_unavailable">La configurazione non è più attiva</string>
-    <string name="proximity_wizard_unavailable_hint">Le impostazioni precedenti sono state mantenute. Puoi riavviare la procedura dalla pagina di configurazione.</string>
     <string name="proximity_wizard_binary">Questo sensore rileva solo presenza o assenza di un ostacolo vicino. La distanza di rilevamento non è regolabile.</string>
     <string name="proximity_wizard_progress">Prove superate: %1$d di %2$d</string>
     <string name="proximity_wizard_time">%1$d secondi rimanenti</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Salva</string>
     <string name="proximity_wizard_cancel">Annulla</string>
     <string name="proximity_wizard_done">Fine</string>
-    <string name="proximity_wizard_action_failed">Impossibile completare questo passaggio. Le impostazioni precedenti sono al sicuro.</string>
     <string name="proximity_wizard_speech_waiting">Avvicina una mano al pannello e poi allontanala. Sto controllando che il sensore risponda.</string>
     <string name="proximity_wizard_speech_intro">Prima imparerò dove ti trovi normalmente, poi proverò un rapido avvicinamento della mano per il risveglio. Osserva il grande valore grezzo per individuare la portata utile del sensore. Tocca Avvia quando sei pronto.</string>
     <string name="proximity_wizard_speech_intro_binary">Questo sensore indica solo vicino o libero, quindi la distanza di rilevamento non può essere regolata. Controllerò direzione e affidabilità per presenza e gesti di risveglio. Tocca Avvia quando sei pronto.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Presenza e gesto di risveglio sono stati verificati. Seleziona Salva per usare queste misure oppure Annulla per mantenere le impostazioni precedenti.</string>
     <string name="proximity_wizard_speech_review_presence">La presenza è stata verificata, ma non un gesto di risveglio separato. Seleziona Salva per usare la presenza oppure Annulla per mantenere le impostazioni precedenti.</string>
     <string name="proximity_wizard_speech_review_wave">Il gesto di risveglio è stato verificato, ma la presenza normale no. Seleziona Salva per usare il risveglio con un gesto oppure Annulla per mantenere le impostazioni precedenti.</string>
-    <string name="proximity_wizard_speech_review_neither">Non ho potuto verificare in modo affidabile né la presenza né i gesti di risveglio. Le impostazioni precedenti verranno mantenute.</string>
-    <string name="proximity_wizard_speech_saved_both">Le impostazioni di prossimità sono state salvate. Presenza e risveglio con un gesto possono ora usare queste misure. Il risveglio al tocco resta disponibile.</string>
-    <string name="proximity_wizard_speech_saved_presence">Le impostazioni di presenza sono state salvate. Non era disponibile un gesto di risveglio separato. Il risveglio al tocco resta disponibile.</string>
-    <string name="proximity_wizard_speech_saved_wave">Le impostazioni del gesto di risveglio sono state salvate. Il normale rilevamento della presenza non era disponibile. Il risveglio al tocco resta disponibile.</string>
-    <string name="proximity_wizard_speech_cancelled">La configurazione è stata annullata. Le impostazioni di prossimità precedenti non sono cambiate.</string>
-    <string name="proximity_wizard_speech_timed_out">Il tempo è scaduto prima di poter verificare il sensore. Le impostazioni di prossimità precedenti non sono cambiate.</string>
-    <string name="proximity_wizard_speech_failed">Non ho potuto verificare il sensore in modo affidabile. Le impostazioni di prossimità precedenti non sono cambiate.</string>
+    <string name="proximity_wizard_speech_saved_both">Le impostazioni di prossimità sono state salvate. Presenza e risveglio con un gesto possono ora usare queste misure.</string>
+    <string name="proximity_wizard_speech_saved_presence">Le impostazioni di presenza sono state salvate. Non era disponibile un gesto di risveglio separato.</string>
+    <string name="proximity_wizard_speech_saved_wave">Le impostazioni del gesto di risveglio sono state salvate. Il normale rilevamento della presenza non era disponibile.</string>
     <string name="proximity_wizard_raw_label">Valore grezzo in tempo reale</string>
     <string name="proximity_wizard_raw_waiting">in attesa di una lettura</string>
+    <string name="proximity_wizard_review_nothing_to_save">Il sensore non ha rilevato quando eri qui né quando hai mosso la mano, quindi non c’è nulla da salvare. Le impostazioni precedenti restano invariate. Per riprovare, tocca Annulla e riavvia la configurazione da Configura.</string>
+    <string name="proximity_wizard_stopped">Configurazione interrotta</string>
+    <string name="proximity_wizard_not_finished">Impossibile completare la configurazione</string>
+    <string name="proximity_wizard_run_again_hint">Per ripetere la configurazione, apri Configura, cerca Presenza e riattivazione e seleziona Configura prossimità sul pannello.</string>
+    <string name="proximity_wizard_last_tap_pending">Il pannello sta ancora elaborando il tuo ultimo tocco. Attendi un attimo e, se non cambia nulla, tocca di nuovo.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Non ho rilevato quando eri qui né quando hai mosso la mano, quindi non c’è nulla da salvare. Le impostazioni precedenti restano invariate. Per riprovare, seleziona Annulla e riavvia la configurazione.</string>
+    <string name="proximity_wizard_speech_stopped">Configurazione interrotta. Le impostazioni di prossimità precedenti restano invariate.</string>
+    <string name="proximity_wizard_speech_took_too_long">La configurazione ha superato i cinque minuti e si è interrotta. Le impostazioni di prossimità precedenti restano invariate. Seleziona Riprova per ricominciare.</string>
+    <string name="proximity_wizard_speech_not_finished">Non è stato possibile completare la configurazione. Le impostazioni di prossimità precedenti restano invariate. Seleziona Riprova per fare un altro tentativo.</string>
 </resources>

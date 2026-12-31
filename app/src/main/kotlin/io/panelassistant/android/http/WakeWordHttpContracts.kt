@@ -14,7 +14,8 @@ internal fun wakeWordsResponse(
 ): Pair<HttpStatusCode, String> {
     val words = catalog.available().joinToString(",") { config ->
         "{\"id\":${Json.str(config.id)},\"wake_word\":${Json.str(config.wakeWord)}," +
-            "\"imported\":${!catalog.isBundled(config.id)}}"
+            "\"imported\":${!catalog.isBundled(config.id)}," +
+            "\"speech_check\":${config.id in io.panelassistant.android.assist.wakeword.SpeechGate.HOLDABLE}}"
     }
     val downloads = catalog.downloadable().joinToString(",") { entry ->
         "{\"id\":${Json.str(entry.id)},\"wake_word\":${Json.str(entry.wakeWord)}," +
@@ -68,8 +69,11 @@ internal fun wakeWordInstalled(
             changed()
             HttpStatusCode.OK to "{\"id\":${Json.str(result.config.id)},\"wake_word\":${Json.str(result.config.wakeWord)}}"
         }
-        is io.panelassistant.android.assist.wakeword.WakeWordCatalog.ImportResult.Refused ->
+        is io.panelassistant.android.assist.wakeword.WakeWordCatalog.ImportResult.Refused -> {
+            // The Configure page words these causes in the owner's language.
+            val code = if (result.incomplete) "incomplete" else result.cause?.name?.lowercase()
             (if (result.incomplete) HttpStatusCode.BadGateway else HttpStatusCode.UnprocessableEntity) to
-                "{\"error\":${Json.str(result.reason)}}"
+                "{\"error\":${Json.str(result.reason)}${code?.let { ",\"code\":${Json.str(it)}" }.orEmpty()}}"
+        }
     }
 }

@@ -21,7 +21,7 @@ internal fun componentsCardHtml(
     return """<div class="card" data-layout-key="managed-components">$title
 $compRow
 $installNote
-<p class="note" id="comp-msg"></p></div>"""
+<p class="note" id="comp-msg" role="status"></p></div>"""
 }
 
 /** Companion version picker, release notes, and install/download control. */

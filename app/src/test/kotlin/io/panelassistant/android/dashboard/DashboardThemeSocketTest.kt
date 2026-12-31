@@ -42,7 +42,10 @@ class DashboardThemeSocketTest {
         val harness = """
             const store=new Map();$seed
             globalThis.localStorage={getItem:k=>store.has(k)?store.get(k):null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+            const session=new Map();
+            globalThis.sessionStorage={getItem:k=>session.has(k)?session.get(k):null,setItem:(k,v)=>session.set(k,String(v))};
             globalThis.window=globalThis;window.top=window;
+            globalThis.document={querySelector:q=>q==='home-assistant'?{hass:{selectedTheme:selected}}:null};
             globalThis.location={href:'$haUrl/lovelace/0'};
             globalThis.matchMedia=q=>({media:String(q),matches:false});
             class Native extends EventTarget{
@@ -194,5 +197,75 @@ class DashboardThemeSocketTest {
             """.trimIndent(),
         )
         assertEquals("""{"type":"frontend/set_user_data","key":"theme","value":{"dark":false},"id":9}""", out)
+    }
+
+    // --- flipping a page already shown ------------------------------------------------------------
+
+    private fun flip(dark: Boolean) = "eval(${quote(ExternalAuthProtocol.flipDashboardThemeJs(dark))})"
+
+    @Test fun aShownPageFlipsInPlaceAndTheUsersSavedThemeIsUntouched() {
+        val out = page(
+            true,
+            """
+            serve({id:themeId,type:'event',event:{value:{theme:'dual',primaryColor:'#f00',dark:true}}});
+            const before=dark();
+            const took=${flip(false)};
+            const after=[dark(),selected.theme,selected.primaryColor,mql.matches];
+            settheme({primaryColor:'#0f0'});
+            console.log(JSON.stringify([before,took,after,saved()]));
+            """.trimIndent(),
+        )
+        assertEquals("""[true,true,[false,"dual","#f00",false],[{"theme":"dual","primaryColor":"#0f0","dark":true}]]""", out)
+    }
+
+    @Test fun aPageWhoseUserSavedNoThemeFlipsAndLaterSavesNoScheme() {
+        val out = page(
+            true,
+            """
+            serve({id:themeId,type:'event',event:{value:null}});
+            const took=[${flip(false)},dark(),${flip(true)},dark()];
+            settheme({primaryColor:'#0f0'});
+            console.log(JSON.stringify([took,saved()]));
+            """.trimIndent(),
+        )
+        assertEquals("""[[true,false,true,true],[{"primaryColor":"#0f0"}]]""", out)
+    }
+
+    @Test fun aFlippedPageStaysFlippedWhenTheThemeArrivesAgain() {
+        assertEquals("false", page(true, "${flip(false)}; $darkUser console.log(dark())"))
+    }
+
+    @Test fun aReloadOfAFlippedPageKeepsTheFlip() {
+        // The baked scripts run again in the same WebView, whose session storage outlives the page.
+        val scripts = installed(true)
+        val out = page(
+            true,
+            """
+            ${flip(false)};
+            globalThis.WebSocket=Native;
+            ${scripts.joinToString("\n")}
+            console.log(JSON.stringify([matchMedia('(prefers-color-scheme: dark)').matches,JSON.parse(localStorage.getItem('selectedTheme')).dark]));
+            """.trimIndent(),
+        )
+        assertEquals("[false,false]", out)
+    }
+
+    @Test fun aCardListeningForTheSchemeHearsTheFlipOnce() {
+        val out = page(
+            true,
+            """
+            const heard=[];const gone=()=>heard.push('gone');
+            mql.addEventListener('change',e=>heard.push(e.matches));
+            mql.addListener(gone);mql.removeListener(gone);
+            ${flip(false)};${flip(false)};
+            console.log(JSON.stringify(heard));
+            """.trimIndent(),
+        )
+        assertEquals("[false]", out)
+    }
+
+    @Test fun aPageThatCannotTakeTheFlipSaysSo() {
+        assertEquals("no theme subscription to answer on", "false", page(true, "console.log(eval(${quote(ExternalAuthProtocol.flipDashboardThemeJs(false))}))", scripts = installed(true).dropLast(1)))
+        assertEquals("the frontend kept its own scheme", "false", page(true, "callbacks.clear();console.log(${flip(false)})"))
     }
 }

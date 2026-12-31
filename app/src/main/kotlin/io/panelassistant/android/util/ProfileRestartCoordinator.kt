@@ -45,3 +45,30 @@ class ProfileRestartCoordinator(
         const val BUSY_RETRY_MS = 500L
     }
 }
+
+/**
+ * A button press must never wait behind an update and restart later. Reserve the same exclusive
+ * slot as Configure through the reply grace period and, on acceptance, until this process exits.
+ */
+internal fun scheduleDashboardAppRestart(
+    schedule: (Long, () -> Unit) -> Boolean,
+    safe: () -> Boolean,
+    restart: () -> Boolean,
+): Boolean {
+    if (!safe()) return false
+    val claim = InstallProgress.startConfigMutation() ?: return false
+    var scheduled = false
+    try {
+        scheduled = schedule(ProfileRestartCoordinator.RESPONSE_GRACE_MS) {
+            var committed = false
+            try {
+                committed = safe() && restart()
+            } finally {
+                if (!committed) InstallProgress.finishConfigMutation(claim)
+            }
+        }
+        return scheduled
+    } finally {
+        if (!scheduled) InstallProgress.finishConfigMutation(claim)
+    }
+}

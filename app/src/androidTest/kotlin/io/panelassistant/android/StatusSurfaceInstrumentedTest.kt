@@ -1,11 +1,15 @@
 package io.panelassistant.android
 
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.i18n.AppLocale
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.View
@@ -134,19 +138,34 @@ class StatusSurfaceInstrumentedTest {
                         "probe · výsledek ok",
                         "probe · postup vpřed: 42",
                         "storage (42 MiB volných v souborovém systému)",
-                        "database během startup",
+                        "database Podrobnosti: startup.",
                     ),
                     listOf(
                         "probe" + activity.getString(R.string.guard_db_outcome, "ok"),
                         "probe" + activity.getString(R.string.guard_db_forward_deadline, 42),
                         "storage" + context.nativeString(R.string.storage_capacity_suffix, 42),
-                        "database" + context.nativeString(R.string.database_during_suffix, "startup"),
+                        "database" + context.nativeString(R.string.database_detail_suffix, "startup"),
                     ),
                 )
             }
         } finally {
             Config(context).setRaw(requireNotNull(SettingsRegistry.spec("ui_language")), original)
             instrumentation.runOnMainSync { NativeLocale.apply(original) }
+        }
+    }
+
+    /** The dashboard's frame keeps the way to the navigation bar under its page, so the page is not its first view. */
+    @Test
+    fun theReconnectingNoticeStandsOverThePage() {
+        ActivityScenario.launch(StatusSurfaceTestHost::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val page = EdgePullRefreshLayout(activity) { "" }
+                val frame = DashboardGestureFrame(activity, { false }, {}, {}, { false }, { "" }, { _, _ -> })
+                frame.addView(page)
+                activity.setContentView(frame)
+                DashboardWebCover(activity, Handler(Looper.getMainLooper())).show(frame, dark = true) { it.setBody("Reconnecting") }
+                assertEquals("the notice is directly over the page", frame.indexOfChild(page) + 1, frame.childCount - 1)
+            }
         }
     }
 
@@ -256,6 +275,104 @@ class StatusSurfaceInstrumentedTest {
             }
             assertEquals("the mark moved between phases: $positions", 1, positions.toSet().size)
             assertTrue("the mark must actually be laid out", surface.mark().height > 0)
+        }
+    }
+
+    /** The slow-connection advice and a second load both arrive mid-launch; neither may resize or move the flower. */
+    @Test
+    fun theLaunchFlowerKeepsItsPlaceWhenAdviceAppearsAndThePageLoadsAgain() {
+        BuiltinDashboard.resetRendererPerf()
+        // A panel that once connected in 1 ms, so every load here is slower than usual.
+        BuiltinDashboard.recordLoadStart(1)
+        BuiltinDashboard.recordConnected(2)
+        try {
+            for (fontScale in listOf(1f, 1.3f)) {
+                StatusSurfaceTestHost.fontScaleOverride = fontScale
+                ActivityScenario.launch(StatusSurfaceTestHost::class.java).use { scenario ->
+                    lateinit var screen: DashboardLoadingScreen
+                    lateinit var advice: View
+                    fun flower() = Rect().also { bounds ->
+                        scenario.onActivity { activity ->
+                            activity.settle()
+                            screen.getChildAt(0).let { bounds.set(it.left, it.top, it.right, it.bottom) }
+                        }
+                    }
+                    fun awaitAdvice() {
+                        val deadline = SystemClock.elapsedRealtime() + 5_000
+                        while (advice.visibility != View.VISIBLE) {
+                            assertTrue("the advice never appeared at font scale $fontScale", SystemClock.elapsedRealtime() < deadline)
+                            SystemClock.sleep(20)
+                        }
+                    }
+                    scenario.onActivity { activity ->
+                        screen = DashboardLoadingScreen(activity, Config(activity))
+                        advice = textViews(screen).single { it.text == activity.getString(R.string.dashboard_connection_advice) }
+                        activity.setContentView(screen)
+                    }
+                    val first = flower()
+                    assertTrue("the flower must be laid out: $first", first.width() > 0)
+                    scenario.onActivity { screen.opening(true) }
+                    awaitAdvice()
+                    assertEquals("the advice moved the flower at font scale $fontScale", first, flower())
+                    scenario.onActivity { activity ->
+                        assertTrue(
+                            "the advice must be readable above the footer at font scale $fontScale",
+                            advice.height > 0 && advice.bottom <= textViews(screen)
+                                .single { it.text == activity.getString(R.string.dashboard_powered_by) }.top,
+                        )
+                        screen.opening(true)
+                    }
+                    awaitAdvice()
+                    assertEquals("a second load moved the flower at font scale $fontScale", first, flower())
+                    scenario.onActivity { screen.connected() }
+                    assertEquals("hiding the advice moved the flower at font scale $fontScale", first, flower())
+                }
+            }
+        } finally {
+            StatusSurfaceTestHost.fontScaleOverride = 0f
+            BuiltinDashboard.resetRendererPerf()
+        }
+    }
+
+    /** The rings lead each other towards the middle, which winds their bright patches into a spiral. */
+    @Test
+    fun theInnerRingsOfTheLaunchFlowerTurnFasterAndNothingTurnsWithAnimationsOff() {
+        assertEquals("this test changes and restores the animator scale only on an emulator", "1", shell("getprop ro.kernel.qemu"))
+        val original = shell("settings get global animator_duration_scale")
+        fun await(what: () -> String, met: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 5_000
+            while (!met()) {
+                assertTrue(what(), SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(20)
+            }
+        }
+        try {
+            for (animated in listOf(true, false)) {
+                shell("settings put global animator_duration_scale ${if (animated) 1 else 0}")
+                ActivityScenario.launch(StatusSurfaceTestHost::class.java).use { scenario ->
+                    await({ "the animator scale never reached the app" }) { ValueAnimator.areAnimatorsEnabled() == animated }
+                    lateinit var flower: ViewGroup
+                    scenario.onActivity { activity ->
+                        val screen = DashboardLoadingScreen(activity, Config(activity))
+                        flower = screen.getChildAt(0) as ViewGroup
+                        activity.setContentView(screen)
+                        screen.opening(true)
+                    }
+                    var turned = emptyList<Float>()
+                    fun look() = scenario.onActivity { turned = List(flower.childCount) { flower.getChildAt(it).rotation } }
+                    if (animated) {
+                        await({ "every ring must turn: $turned" }) { look(); turned.isNotEmpty() && turned.all { it > 0f } }
+                        assertEquals("each ring must be ahead of the one outside it: $turned", turned.distinct().sorted(), turned)
+                    } else {
+                        SystemClock.sleep(1_000)
+                        look()
+                        assertTrue("the flower must be on screen", flower.isShown)
+                        assertTrue("nothing may turn with animations off: $turned", turned.all { it == 0f })
+                    }
+                }
+            }
+        } finally {
+            shell(if (original == "null") "settings delete global animator_duration_scale" else "settings put global animator_duration_scale $original")
         }
     }
 
@@ -438,24 +555,24 @@ class StatusSurfaceInstrumentedTest {
                 val phases = listOf(
                     listOf(
                         n.hero("9999"),
-                        n.line(activity.getText(R.string.notice_line_entities_need_decision)),
+                        n.line(activity.getText(R.string.notice_line_checks_need_decision)),
                         n.actions(
                             n.action(activity.getText(R.string.ignore_flagged_entities), primary = true) {},
                             n.action(activity.getText(R.string.disable_entity_filter)) {},
                             n.action(activity.getText(R.string.open_entity_settings)) {},
                         ),
-                        n.footer(activity.getString(R.string.notice_attention_explanation)),
+                        n.footer(activity.getString(R.string.notice_checks_explanation)),
                     ),
                     listOf(
                         n.hero("0:14"),
                         n.line(activity.getText(R.string.cannot_reach_ha)),
                         n.actions(n.action(activity.getText(R.string.retry), primary = true) {}, n.action(activity.getText(R.string.configure)) {}),
-                        n.footer(activity.getString(R.string.cannot_reach_ha_detail,
-                            activity.getString(R.string.ha_transport_dns), "UnknownHostException: homeassistant.example.invalid")),
+                        n.footer(activity.getString(R.string.cannot_check_ha_detail,
+                            activity.getString(R.string.ha_transport_name_not_found), "UnknownHostException: homeassistant.example.invalid")),
                     ),
                     listOf(
                         n.line(activity.getText(R.string.proximity_wizard_review)),
-                        n.footer(activity.getText(R.string.proximity_wizard_review_neither)),
+                        n.footer(activity.getText(R.string.proximity_wizard_review_nothing_to_save)),
                         n.footer(activity.getText(R.string.proximity_wizard_review_hint)),
                         n.actions(
                             n.action(activity.getText(R.string.proximity_wizard_save), primary = true) {},
@@ -555,16 +672,19 @@ class StatusSurfaceInstrumentedTest {
     fun currentLifecycleCardKeepsItsStepsClockAndDetailsReadable() {
         val config = Config(InstrumentationRegistry.getInstrumentation().targetContext)
         val originalTheme = config.dashboardThemeDark
-        data class Case(val name: String, val state: HaLifecycleState, val elapsed: Long?, val expected: Long?, val text: Int, val clock: String? = null, val connected: Boolean = false, val expectedTrack: List<Int>? = null)
+        data class Case(val name: String, val state: HaLifecycleState, val elapsed: Long?, val expected: Long?, val text: Int, val clock: String? = null, val connected: Boolean = false, val expectedTrack: List<Int>? = null, val waiting: List<String> = emptyList())
         val cases = listOf(
-            Case("stopping measured", HaLifecycleState.SHUTTING_DOWN, 30_000L, 113_000L, R.string.ha_until_back, "1:23"),
-            Case("starting measured", HaLifecycleState.STARTING, 90_000L, 113_000L, R.string.ha_until_back, "0:23"),
+            Case("stopping measured", HaLifecycleState.SHUTTING_DOWN, 30_000L, 113_000L, R.string.ha_until_dashboard, "1:23"),
+            Case("starting measured", HaLifecycleState.STARTING, 90_000L, 113_000L, R.string.ha_until_dashboard, "0:23"),
             Case("past usual", HaLifecycleState.STARTING, 999_000L, 380_000L, R.string.ha_past_usual, "+10:19"),
             Case("reloading", HaLifecycleState.BACK_ONLINE, 118_000L, 113_000L, R.string.ha_reloading_detail),
-            Case("offline", HaLifecycleState.CONNECTION_LOST, null, null, R.string.ha_offline),
+            Case("offline", HaLifecycleState.CONNECTION_LOST, null, null, R.string.ha_connection_trouble),
             Case("stopping unmeasured", HaLifecycleState.SHUTTING_DOWN, null, null, R.string.ha_not_measured),
             Case("starting unmeasured", HaLifecycleState.STARTING, null, null, R.string.ha_not_measured),
-            Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true, expectedTrack = listOf(10_000, 10_000, 4_000)),
+            Case("dashboard connected during startup", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true, expectedTrack = listOf(10_000, 10_000, 0)),
+            Case("waiting for one integration", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_until_dashboard, "0:20", waiting = listOf("Eufy RoboVac")),
+            Case("waiting for three integrations", HaLifecycleState.STARTING, 80_000L, 100_000L, R.string.ha_reloading_detail, connected = true,
+                waiting = listOf("Eufy RoboVac", "Home Connect Alternative", "Passive BLE Monitor")),
         )
         val failures = mutableListOf<String>()
         try {
@@ -575,18 +695,22 @@ class StatusSurfaceInstrumentedTest {
                     activity.setContentView(root)
                     for (case in cases) {
                         val renderer = RendererAdmissionRuntime.Live(1L, null, case.connected, null)
+                        val history = RestartHistory(activity)
+                        val reason = HaLifecycleReason.CORE_UPDATE.wireValue
+                        val saved = history.load(reason)
+                        history.save(reason, case.expected?.let { "20000,${it - 30000},10000" }.orEmpty())
                         val bar = HaLifecycleBar.attach(activity, root, { renderer })
                         val description = "$locale font=$scale dark=$dark ${case.name}"
                         try {
                             val snapshot = HaLifecycle.Snapshot(case.state,
                                 1L, if (case.state == HaLifecycleState.BACK_ONLINE) HaLifecycle.DEFAULT_BACK_ONLINE_WINDOW_MS else 0L,
-                                reason = HaLifecycleReason.CORE_UPDATE, elapsedMs = case.elapsed, expectedMs = case.expected)
+                                reason = HaLifecycleReason.CORE_UPDATE, elapsedMs = case.elapsed, expectedMs = case.expected, startingIntegrations = case.waiting)
                             bar.update(snapshot)
                             case.expectedTrack?.let { expected ->
                                 val progress = viewGroups(root).flatMap { parent ->
                                     (0 until parent.childCount).map(parent::getChildAt).filterIsInstance<ProgressBar>()
                                 }.map { it.progress }
-                                assertEquals("$description: the displayed track is the shared restart clock", expected, progress)
+                                assertEquals("$description: the track follows this dashboard", expected, progress)
                             }
                             activity.settle()
                             val texts = textViews(root).filter { it.isShown && it.text.isNotEmpty() }
@@ -609,6 +733,7 @@ class StatusSurfaceInstrumentedTest {
                             }
                             val expectedFooter = when {
                                 case.state == HaLifecycleState.CONNECTION_LOST -> null
+                                case.waiting.isNotEmpty() -> activity.getString(R.string.ha_still_starting, case.waiting.joinToString())
                                 case.state == HaLifecycleState.BACK_ONLINE -> activity.getString(R.string.ha_restarted_in, duration(118_000L))
                                 case.expected != null -> activity.getString(R.string.ha_usually, activity.getString(R.string.ha_reason_core_update), duration(case.expected))
                                 else -> activity.getString(R.string.ha_reason_core_update)
@@ -646,11 +771,12 @@ class StatusSurfaceInstrumentedTest {
                                 bar.update(snapshot.copy(state = HaLifecycleState.BACK_ONLINE))
                                 activity.settle()
                                 assertTrue("$description: ready and connected closes the notice", textViews(root).none { it.isShown })
-                                assertEquals("$description: closing preserves the renderer's container", 1, root.childCount)
+                                assertEquals("$description: closing preserves the renderer's container", 2, root.childCount)
                             }
                         } catch (failure: AssertionError) {
                             failures += "$description: ${failure.message}"
                         } finally {
+                            history.save(reason, saved)
                             bar.detach()
                             assertEquals("the test retires the native card and its callbacks", 0, root.childCount)
                         }
@@ -667,9 +793,6 @@ class StatusSurfaceInstrumentedTest {
     @Test
     fun czechAndBrazilianPortugueseRealProximityActivityKeepsItsCopyAndActionsReachable() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
-            instrumentation.uiAutomation.executeShellCommand(command),
-        ).bufferedReader().use { it.readText().trim() }
         assertEquals("this test changes and restores font scale only on the AOSP emulator", "1", shell("getprop ro.kernel.qemu"))
         val originalFont = (shell("settings get system font_scale").toFloatOrNull() ?: 1f)
         val config = Config(instrumentation.targetContext)
@@ -686,7 +809,7 @@ class StatusSurfaceInstrumentedTest {
                         Triple("intro", "", R.string.proximity_wizard_intro),
                         Triple("waves", "WAVE", R.string.proximity_wizard_wave_twice),
                         Triple("review", "", R.string.proximity_wizard_review),
-                        Triple("failed", "", R.string.proximity_wizard_failed),
+                        Triple("failed", "", R.string.proximity_wizard_not_finished),
                     )
                     fun publish(stage: String, cue: String) {
                         snapshot.set(JSONObject().put("sessionId", "locale-layout-test")
@@ -745,6 +868,10 @@ class StatusSurfaceInstrumentedTest {
             assertEquals("the emulator's font setting was restored", originalFont, (shell("settings get system font_scale").toFloatOrNull() ?: 1f), 0.001f)
         }
     }
+
+    private fun shell(command: String): String = android.os.ParcelFileDescriptor.AutoCloseInputStream(
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command),
+    ).bufferedReader().use { it.readText().trim() }
 
     private fun viewGroups(view: View): List<ViewGroup> = if (view is ViewGroup) {
         listOf(view) + (0 until view.childCount).flatMap { viewGroups(view.getChildAt(it)) }

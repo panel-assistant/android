@@ -4,6 +4,7 @@ import io.panelassistant.android.sensors.HaAmbientTransport
 import io.panelassistant.android.sensors.HaApiSession
 import io.panelassistant.android.sensors.HaApiSessionProvider
 import io.panelassistant.android.sensors.HaAuthenticationException
+import io.panelassistant.android.sensors.HaHttpStatusException
 import io.panelassistant.android.util.HaTransportEvidence
 import io.panelassistant.android.util.HaTransportFault
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,15 @@ class DashboardV2CompatibilityProbeTest {
             ),
             unavailable,
         )
+    }
+
+    @Test fun `an error answer from Home Assistant is named as an error answer`() = runTest {
+        val unavailable = DashboardV2CompatibilityProbe(
+            HaApiSessionProvider { HaApiSession(URL, "token") },
+            ConfigTransport { throw HaHttpStatusException(502) },
+            Dispatchers.Unconfined,
+        ).check() as DashboardV2ProbeResult.Unavailable
+        assertEquals(HaTransportEvidence(HaTransportFault.HTTP_STATUS, "http_502"), unavailable.evidence)
     }
 
     // A TLS trust failure during the token refresh must render as transport unavailability naming the
@@ -520,6 +530,13 @@ class HaPaneldV2ProtocolTest {
         fun parse(payload: String) = HaPaneldV2Protocol.parse("""{"type":"notificationUnseen","payload":$payload}""")
         assertEquals(HaPaneldV2Protocol.Incoming.NotificationUnseen("n1"), parse("""{"id":"n1"}"""))
         for (payload in listOf("{}", """{"id":""}""", """{"id":1}""", "null"))
+            assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
+    }
+
+    @Test fun `a card says plainly whether it is playing a camera`() {
+        fun parse(payload: String) = HaPaneldV2Protocol.parse("""{"type":"notificationLive","payload":$payload}""")
+        for (live in listOf(true, false)) assertEquals(HaPaneldV2Protocol.Incoming.NotificationLive(live), parse("""{"live":$live}"""))
+        for (payload in listOf("{}", """{"live":"true"}""", """{"live":1}""", "null"))
             assertTrue(payload, parse(payload) is HaPaneldV2Protocol.Incoming.Malformed)
     }
 

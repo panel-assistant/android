@@ -103,4 +103,17 @@ class BrightnessWriteAttributionTest {
         assertTrue(journal.consume(120, 100))
         assertFalse(journal.consume(120, 100))
     }
+
+    @Test fun clearAcceptedExceptDropsOlderAcceptedClaimsAndKeepsCurrentAndPending() {
+        val journal = BrightnessWriteAttribution()
+        journal.record(110, 1_000)
+        val pending = journal.begin(90)
+        val zero = journal.begin(0)
+        journal.clearAcceptedExcept(zero)
+        journal.accept(zero, 1_010)
+
+        assertFalse("pre-off accepted 110 claim is cleared", journal.consume(110, 1_020))
+        assertTrue("unrelated pending claim is preserved", journal.consume(90, 1_020))
+        assertTrue("current zero claim is preserved", journal.consume(0, 1_020))
+    }
 }

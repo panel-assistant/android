@@ -156,7 +156,7 @@ class ProximityTouchCalibrationRuntimeTest {
     }
 
     private fun savedClearMean(touches: MemoryTouches): Double? =
-        touches.values.values.single().let(::JSONObject).optJSONObject("clear")?.getDouble("mean")
+        touches.values.getValue(ProximityCalibrationRuntime.touchKey("generic", "android_hal|test")).let(::JSONObject).optJSONObject("clear")?.getDouble("mean")
 
     @Test fun aModelThatQualifiesOnlyOnceThePersonLeavesIsAdoptedAndSavedWithoutAnotherTouch() {
         val touches = MemoryTouches()

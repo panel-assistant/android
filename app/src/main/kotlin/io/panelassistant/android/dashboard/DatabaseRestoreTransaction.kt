@@ -3,14 +3,12 @@ package io.panelassistant.android.dashboard
 import android.os.Process
 import android.system.Os
 import android.system.OsConstants
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -190,12 +188,14 @@ internal class DatabaseRestoreTransaction(
     private val ownedStableSidecar: (File, Boolean) -> Boolean = ::ownedStableDatabaseSidecar,
     private val supersededFileState: (File) -> SupersededDatabaseBackups.FileState? = { SupersededDatabaseBackups.ownedFileState(it) },
     private val beforeEstablishedReceiptRead: () -> Unit = {},
+    private val files: DurableFiles = DeviceFiles,
     private val cut: (DatabaseRestoreCut) -> Unit = {},
 ) {
     private val directory = requireNotNull(target.absoluteFile.parentFile).absoluteFile.normalize()
     private val normalizedTarget = target.absoluteFile.normalize()
     private val recordFile = File(directory, ".${target.name}.restore.v1")
     private val recordTemporary = File(directory, ".${target.name}.restore.v1.tmp")
+    private val recordTorn = File(directory, ".${target.name}.restore.v1.torn")
     private val preparedFile = File(directory, ".${target.name}.restore.prepared.v1")
 
     fun hasRestoreEvidence(): Boolean =
@@ -239,8 +239,8 @@ internal class DatabaseRestoreTransaction(
         val recovery = identity(staged)
             ?: return DatabaseRestoreResult.Hold("database recovery identity unavailable")
         val superseded = supersededFile(normalizedTarget, sourceSchema)
-        if (!replaceableSupersededTopology(superseded)) {
-            return DatabaseRestoreResult.Hold("superseded destination is not exactly replaceable")
+        if (!replaceableSupersededTopology()) {
+            return DatabaseRestoreResult.Hold("superseded databases are not exactly replaceable")
         }
         if (!copyPrepared(staged, recovery)) {
             return DatabaseRestoreResult.Hold("database recovery preparation failed")
@@ -269,11 +269,7 @@ internal class DatabaseRestoreTransaction(
             !entryExists(preparedFile)
         if (!recordBindsTarget(record) || record.guard?.session != expectedGuardSession) return false
         if (record.state == DatabaseRestoreState.RESTORED) recordSettledSuperseded(record)
-        return runCatching {
-            Files.deleteIfExists(recordTemporary.toPath())
-            Files.delete(recordFile.toPath())
-            syncDirectory()
-        }.getOrDefault(false)
+        return consumeRecord()
     }
 
     /** Settle a receipt only after SQLiteOpenHelper has successfully opened the restored owner. */
@@ -290,18 +286,16 @@ internal class DatabaseRestoreTransaction(
         ) return DatabaseRestoreOpenedReceipt.Hold
         if (record.guard != null) return DatabaseRestoreOpenedReceipt.GuardRetained(record)
         recordSettledSuperseded(record)
-        val consumed = runCatching {
-            Files.deleteIfExists(recordTemporary.toPath())
-            Files.delete(recordFile.toPath())
-            syncDirectory()
-        }.getOrDefault(false)
-        return if (consumed) DatabaseRestoreOpenedReceipt.OrdinaryConsumed
+        return if (consumeRecord()) DatabaseRestoreOpenedReceipt.OrdinaryConsumed
         else DatabaseRestoreOpenedReceipt.Hold
     }
 
+    private fun consumeRecord(): Boolean =
+        deleteIfPresent(recordTemporary) && files.delete(recordFile) && syncDirectory()
+
     private fun recordSettledSuperseded(record: DatabaseRestoreRecord) {
         // The receipt is only for optional reclamation. Failure to record it keeps the image local.
-        SupersededDatabaseBackups.recordSettled(normalizedTarget, record, supersededFileState)
+        SupersededDatabaseBackups.recordSettled(normalizedTarget, record, supersededFileState, files)
     }
 
     /** A live in-process Guard owner accepts its exact receipt or its legitimate terminal removal. */
@@ -334,11 +328,11 @@ internal class DatabaseRestoreTransaction(
             val preparedIsStaged = matches(preparedFile, record.stagedBytes, record.stagedSha256)
             when (record.state) {
                 DatabaseRestoreState.PREPARED -> when {
-                    targetIsSource && preparedIsStaged && replaceableSupersededTopology(aside) -> {
+                    targetIsSource && preparedIsStaged && replaceableSupersededTopology() -> {
                         // PREPARED durably binds the current source before this latest-wins rotation.
-                        // Replacing the one exact prior aside in the same atomic rename means the current
-                        // source is always either canonical or retained here, never absent from both names.
-                        if (!noCanonicalSidecars() || !atomicMove(normalizedTarget, aside, replace = true)) {
+                        // Replacing an exact prior aside of this version in the same atomic rename means the
+                        // current source is always either canonical or retained here, never absent from both names.
+                        if (!noCanonicalSidecars() || !files.atomicRename(normalizedTarget, aside)) {
                             return DatabaseRestoreResult.Hold("database source rename failed")
                         }
                         cut(DatabaseRestoreCut.SOURCE_RENAME)
@@ -365,7 +359,7 @@ internal class DatabaseRestoreTransaction(
                 }
                 DatabaseRestoreState.SOURCE_ASIDE -> when {
                     !entryExists(normalizedTarget) && asideIsSource && preparedIsStaged -> {
-                        if (!atomicMove(preparedFile, normalizedTarget, replace = false)) {
+                        if (!files.atomicRename(preparedFile, normalizedTarget)) {
                             return DatabaseRestoreResult.Hold("database recovery promote failed")
                         }
                         cut(DatabaseRestoreCut.TARGET_RENAME)
@@ -390,6 +384,7 @@ internal class DatabaseRestoreTransaction(
                     ) {
                         return DatabaseRestoreResult.Hold("database RESTORED receipt does not match files")
                     }
+                    deleteOlderSuperseded(kept = aside)
                     cut(DatabaseRestoreCut.BEFORE_RESULT)
                     val result = DatabaseRestoreResult.Restored(
                         SchemaReconcile(
@@ -414,10 +409,7 @@ internal class DatabaseRestoreTransaction(
         if (entryExists(wal) && !ownedStableSidecar(wal, true)) return false
         val shm = File(normalizedTarget.path + "-shm")
         if (entryExists(shm) && !ownedStableSidecar(shm, false)) return false
-        val deletionFailed = listOf(wal, shm).any { file ->
-            entryExists(file) && !runCatching { Files.delete(file.toPath()); true }.getOrDefault(false)
-        }
-        if (deletionFailed) return false
+        if (!deleteIfPresent(wal) || !deleteIfPresent(shm)) return false
         if ((entryExists(wal) || entryExists(shm)) || !syncDirectory()) return false
         return noCanonicalSidecars()
     }
@@ -435,15 +427,7 @@ internal class DatabaseRestoreTransaction(
 
     private fun copyPrepared(staged: File, expected: FileIdentity): Boolean {
         if (entryExists(preparedFile) || entryExists(recordFile) || entryExists(recordTemporary)) return false
-        val copied = runCatching {
-            FileInputStream(staged).use { input ->
-                FileOutputStream(preparedFile).use { output ->
-                    input.copyTo(output)
-                    output.fd.sync()
-                }
-            }
-            true
-        }.getOrDefault(false)
+        val copied = runCatching { files.copyAndSync(staged, preparedFile) }.isSuccess
         if (!copied || !matches(preparedFile, expected.bytes, expected.sha256)) return false
         cut(DatabaseRestoreCut.PREPARED_FILE_SYNC)
         if (!syncDirectory()) return false
@@ -453,35 +437,40 @@ internal class DatabaseRestoreTransaction(
 
     private fun publish(record: DatabaseRestoreRecord): Boolean {
         val bytes = encodeDatabaseRestoreRecord(record)
-        val wrote = runCatching {
-            Files.deleteIfExists(recordTemporary.toPath())
-            FileOutputStream(recordTemporary).use { output ->
-                output.write(bytes)
-                output.fd.sync()
-            }
-            true
-        }.getOrDefault(false)
-        if (!wrote) return false
+        if (!deleteIfPresent(recordTemporary) ||
+            runCatching { files.writeAndSync(recordTemporary, bytes) }.isFailure
+        ) return false
         cut(record.fileSyncCut())
-        if (!atomicMove(recordTemporary, recordFile, replace = true)) return false
+        if (!files.atomicRename(recordTemporary, recordFile)) return false
         cut(record.renameCut())
         if (!syncDirectory()) return false
         cut(record.directorySyncCut())
         return parseDatabaseRestoreRecord(runCatching { recordFile.readBytes() }.getOrNull()) == record
     }
 
+    /**
+     * [publish] syncs the temporary before the rename that commits it, so an ordinary one that does not parse is a
+     * write that was cut short or refused: the record it would have replaced, or none, still stands. It is set aside,
+     * because holding on it would hold at every start. A damaged record keeps both files.
+     */
+    private fun setAsideTornTemporary(): Boolean {
+        if (!exactRegularFile(recordTemporary) || recordTemporary.length() > MAX_RECORD_BYTES) return false
+        val bytes = runCatching { recordTemporary.readBytes() }.getOrNull() ?: return false
+        if (parseDatabaseRestoreRecord(bytes) != null) return false
+        if (entryExists(recordFile) && readRecord(recordFile) == null) return false
+        return files.atomicRename(recordTemporary, recordTorn) && syncDirectory()
+    }
+
     private fun loadAuthoritativeRecord(): DatabaseRestoreRecord? {
-        if (entryExists(recordTemporary)) {
+        if (entryExists(recordTemporary) && !setAsideTornTemporary()) {
             val temporary = readRecord(recordTemporary) ?: return null
             if (!recordBindsTarget(temporary)) return null
             if (!entryExists(recordFile)) {
-                if (!atomicMove(recordTemporary, recordFile, replace = false) || !syncDirectory()) return null
+                if (!files.atomicRename(recordTemporary, recordFile) || !syncDirectory()) return null
             } else {
                 val current = readRecord(recordFile) ?: return null
                 if (!sameTransaction(current, temporary)) return null
-                if (!runCatching { Files.delete(recordTemporary.toPath()); syncDirectory() }.getOrDefault(false)) {
-                    return null
-                }
+                if (!files.delete(recordTemporary) || !syncDirectory()) return null
             }
         }
         return if (entryExists(recordFile) && syncDirectory()) readRecord(recordFile) else null
@@ -489,7 +478,7 @@ internal class DatabaseRestoreTransaction(
 
     /**
      * The prepared copy precedes the first record publication, but no canonical mutation has happened.
-     * Only that exact topology is safe to abandon. One exact standalone superseded database can predate
+     * Only that exact topology is safe to abandon. Exact standalone superseded databases can predate
      * this attempted transaction: deleting the private prepared copy still changes neither canonical nor
      * retained data. A missing source or ambiguous superseded topology remains a physical-recovery hold.
      */
@@ -497,11 +486,7 @@ internal class DatabaseRestoreTransaction(
         if (!exactRegularFile(normalizedTarget) || !exactRegularFile(preparedFile) || !noCanonicalSidecars()) {
             return false
         }
-        if (!safePreMutationSupersededTopology()) return false
-        return runCatching {
-            Files.delete(preparedFile.toPath())
-            syncDirectory()
-        }.getOrDefault(false)
+        return replaceableSupersededTopology() && files.delete(preparedFile) && syncDirectory()
     }
 
     fun supersededObjects(): List<File>? {
@@ -511,25 +496,21 @@ internal class DatabaseRestoreTransaction(
         }
     }
 
-    private fun replaceableSupersededTopology(expected: File): Boolean {
-        val objects = supersededObjects() ?: return false
-        return when (objects.size) {
-            0 -> true
-            1 -> objects.single().name == expected.name && exactStandaloneSuperseded(expected)
-            else -> false
-        }
-    }
+    /** Earlier rollbacks may each have set aside another version; anything that is not such a copy is unknown data. */
+    private fun replaceableSupersededTopology(): Boolean = supersededObjects()?.all(::exactSupersededCopy) == true
 
-    private fun safePreMutationSupersededTopology(): Boolean {
-        val objects = supersededObjects() ?: return false
-        if (objects.isEmpty()) return true
-        if (objects.size != 1) return false
-        val retained = objects.single()
-        val match = Regex(
-            "^${Regex.escape(normalizedTarget.name)}\\.v([1-9][0-9]*)\\.superseded$",
-        ).matchEntire(retained.name) ?: return false
-        if (match.groupValues[1].toIntOrNull() == null) return false
-        return exactStandaloneSuperseded(retained)
+    private fun exactSupersededCopy(file: File): Boolean =
+        SUPERSEDED_VERSION.matchEntire(file.name.removePrefix(normalizedTarget.name))
+            ?.groupValues?.get(1)?.toIntOrNull() != null && exactStandaloneSuperseded(file)
+
+    /**
+     * Only the newest set-aside database is kept. The older ones go once it and the RESTORED record are safely
+     * stored: a power cut repeats this at the next start, and a copy that cannot be deleted never holds a start.
+     */
+    private fun deleteOlderSuperseded(kept: File) {
+        val older = supersededObjects().orEmpty().filter { it.name != kept.name && exactSupersededCopy(it) }
+        older.forEach(files::delete)
+        if (older.isNotEmpty()) syncDirectory()
     }
 
     private fun exactStandaloneSuperseded(file: File): Boolean {
@@ -575,20 +556,9 @@ internal class DatabaseRestoreTransaction(
         DatabaseRestoreState.RESTORED -> DatabaseRestoreCut.RESTORED_RECORD_DIRECTORY_SYNC
     }
 
-    private fun atomicMove(source: File, destination: File, replace: Boolean): Boolean = runCatching {
-        val options = if (replace) {
-            arrayOf(StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } else {
-            arrayOf(StandardCopyOption.ATOMIC_MOVE)
-        }
-        Files.move(source.toPath(), destination.toPath(), *options)
-        true
-    }.getOrDefault(false)
+    private fun deleteIfPresent(file: File): Boolean = !entryExists(file) || files.delete(file)
 
-    private fun syncDirectory(): Boolean = runCatching {
-        FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
-        true
-    }.getOrDefault(false)
+    private fun syncDirectory(): Boolean = runCatching { files.syncDirectory(directory) }.isSuccess
 
     private fun matches(file: File, bytes: Long, sha256: String): Boolean =
         identity(file)?.let { it.bytes == bytes && it.sha256 == sha256 } == true
@@ -620,6 +590,7 @@ internal class DatabaseRestoreTransaction(
         const val MAX_RECORD_BYTES = 2048L
         val DB_SIDECARS = listOf("-wal", "-shm", "-journal")
         val RECOVERY_COMPANIONS = DB_SIDECARS + ".tmp"
+        val SUPERSEDED_VERSION = Regex("""\.v([1-9][0-9]*)\.superseded""")
     }
 }
 

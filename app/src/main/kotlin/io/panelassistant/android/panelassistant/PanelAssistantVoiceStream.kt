@@ -28,11 +28,14 @@ import java.util.Base64
  * If the peer negotiated speaker readiness, PCM is sent only after this admission. An idle
  * stream fails even if both ends are missing. Native END allows a shorter grace for the wire end.
  * Cancelling [play] silences that stream and sends `panel_assistant/voice_stream_stop` if the server
- * has yet to end it. Frames still reach the player in order.
+ * has yet to end it. Frames still reach the player in order. A stream that plays to its own end is answered
+ * with `panel_assistant/voice_stream_result` once the speaker is done, if Panel Assistant takes it.
  */
 internal class PanelAssistantVoiceStream(
     private val player: PanelAssistantVoiceStreamPeer,
     private val requireAcceptance: Boolean = false,
+    /** Whether a Broadcast is playing, and its optional speaker name. */
+    private val onBroadcast: (Boolean, String?) -> Unit = { _, _ -> },
     private val log: (String) -> Unit = {},
 ) : VoiceStreamPlayback {
     /** Signalled whenever a command is waiting for the session loop. */
@@ -46,7 +49,10 @@ internal class PanelAssistantVoiceStream(
     private val outbound = ArrayDeque<JSONObject>()
     private val requests = HashSet<Long>()
 
-    private data class Completion(val end: VoiceStreamEnd, val drain: suspend () -> Unit, val sender: Any?)
+    private data class Completion(val end: VoiceStreamEnd, val drain: suspend () -> Unit, val sender: Any?) {
+        /** Its result was sent, or it was stopped here and has none. */
+        var settled = false
+    }
 
     private data class Playback(
         val end: CompletableDeferred<Completion>,
@@ -54,6 +60,7 @@ internal class PanelAssistantVoiceStream(
         val revokeOutput: () -> Unit,
         val sender: Any?,
         val accepted: Boolean,
+        var speaker: Speaker?,
         val activity: Channel<Unit> = Channel(Channel.CONFLATED),
     )
 
@@ -63,7 +70,13 @@ internal class PanelAssistantVoiceStream(
     private val ends = LinkedHashMap<String, CompletableDeferred<Completion>>()
     private val playing = mutableMapOf<String, Playback>()
     // Retain recent senders across reconnect so queued requests cannot attach themselves to a new sender.
-    private val accepted = LinkedHashMap<String, Any>()
+    private val accepted = LinkedHashMap<String, Accepted>()
+
+    /** Only a Broadcast has a speaker. Its name may be absent. */
+    private class Speaker(val name: String?)
+    private class Accepted(val sender: Any, from: String?, val broadcast: Boolean) {
+        var speaker = if (broadcast) Speaker(from) else null
+    }
 
     /** The player's client id for the hello, or null when it cannot run on this panel. */
     fun clientId(): String? = player.clientId()
@@ -196,21 +209,23 @@ internal class PanelAssistantVoiceStream(
     }
 
     /** Remember the sender that supplied an announcement before its playback can be queued. */
-    fun accept(streamId: String): Boolean = synchronized(lock) {
+    fun accept(streamId: String, from: String? = null, broadcast: Boolean = false): Boolean = synchronized(lock) {
         val mine = sender ?: return false
         if (streamIdOf(streamId) == null) return false
-        val previous = accepted.putIfAbsent(streamId, mine)
+        val previous = accepted.putIfAbsent(streamId, Accepted(mine, from, broadcast))
         if (accepted.size > MAX_RECENT) accepted.remove(accepted.keys.first())
-        previous == null || previous === mine
+        previous == null || previous.sender === mine
     }
 
     /** Called under lock. A retirement for an old sender must not affect the replacement session. */
     private fun canPlay(streamId: String): Boolean {
-        val owner = accepted[streamId]
+        val owner = accepted[streamId]?.sender
         return if (owner != null) owner === sender else !requireAcceptance && grant?.speakerReady != true
     }
 
     // --- The playback side. ---
+
+    override fun isBroadcast(streamId: String): Boolean = synchronized(lock) { accepted[streamId]?.broadcast == true }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun play(streamId: String): VoiceStreamEnd {
@@ -232,13 +247,16 @@ internal class PanelAssistantVoiceStream(
             val playable = accepted && (completed == null ||
                 (completed.sender === mine && completed.end.outcome == OUTCOME_PLAYED))
             val revokeOutput = if (mine != null && playable) {
-                player.permitOutput(streamId)
+                player.permitOutput(streamId, isBroadcast(streamId))
             } else {
                 {}
             }
             val owner = if (completed != null) completed.sender else mine
-            Playback(waiting, drain, revokeOutput, owner, accepted).also {
+            // Taken once: a repeated command for a stream already played names nobody over silence.
+            val speaker = this.accepted[streamId]?.let { taken -> taken.speaker.also { taken.speaker = null } }.takeIf { playable }
+            Playback(waiting, drain, revokeOutput, owner, accepted, speaker).also {
                 playing[streamId] = it
+                if (speaker != null) showSpeaker()
                 if (mine != null && completed == null && grant?.speakerReady == true) {
                     enqueue(JSONObject().put("type", COMMAND_READY).put("stream_id", streamId))
                 }
@@ -248,19 +266,44 @@ internal class PanelAssistantVoiceStream(
             val completion = awaitWireEnd(streamId, playback)
             completion.drain()
             if (!playback.accepted) return VoiceStreamEnd(OUTCOME_FAILED, listenAfter = false)
-            return synchronized(lock) { playbackOutcome(streamId, completion) }
+            return synchronized(lock) { playbackOutcome(streamId, completion).also { report(streamId, completion, it) } }
         } catch (cancelled: CancellationException) {
             synchronized(lock) {
                 if (sender === playback.sender && ends[streamId] === playback.end) retire(streamId)
+                hideSpeaker(playback)
             }
             withContext(NonCancellable) { playback.drain() }
             throw cancelled
         } finally {
             synchronized(lock) {
                 if (playing[streamId] === playback) playing.remove(streamId)
+                hideSpeaker(playback)
             }
             playback.revokeOutput()
         }
+    }
+
+    /** Called under lock, so the newest playback's name is the last one told. */
+    private fun showSpeaker() {
+        val speaker = playing.values.lastOrNull { it.speaker != null }?.speaker
+        onBroadcast(speaker != null, speaker?.name)
+    }
+
+    /** Called under lock when [playback] is over, or silenced and only waiting for the speaker. */
+    private fun hideSpeaker(playback: Playback) {
+        if (playback.speaker == null) return
+        playback.speaker = null
+        showSpeaker()
+    }
+
+    /** Called under lock. Say once what became of a stream this session carried to its end: [local] is this panel's verdict. */
+    private fun report(streamId: String, completion: Completion, local: VoiceStreamEnd) {
+        if (grant?.playbackReceipt != true || completion.settled || completion.end.outcome != OUTCOME_PLAYED ||
+            sender == null || sender !== completion.sender
+        ) return
+        completion.settled = true
+        val outcome = if (local.outcome == OUTCOME_PLAYED && player.outputSilent(streamId)) OUTCOME_SILENT else local.outcome
+        enqueue(JSONObject().put("type", COMMAND_RESULT).put("stream_id", streamId).put("outcome", outcome))
     }
 
     private suspend fun awaitWireEnd(streamId: String, playback: Playback): Completion {
@@ -333,6 +376,7 @@ internal class PanelAssistantVoiceStream(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun retire(streamId: String) {
         synchronized(lock) {
             if (streamIdOf(streamId) == null || sender == null) return
@@ -342,7 +386,10 @@ internal class PanelAssistantVoiceStream(
             player.retire(streamId)
             if (token == null) return
             val end = ends.getOrPut(streamId) { CompletableDeferred() }
-            if (end.isCompleted) return
+            if (end.isCompleted) {
+                end.getCompleted().settled = true
+                return
+            }
             enqueue(JSONObject().put("type", COMMAND_STOP).put("stream_id", streamId))
             end.complete(Completion(RETIRED, player.captureDrain(streamId), sender))
             trim()
@@ -378,12 +425,14 @@ internal class PanelAssistantVoiceStream(
         const val EVENT_CLOSED = "sendspin_closed"
         const val COMMAND_STOP = "panel_assistant/voice_stream_stop"
         const val COMMAND_READY = "panel_assistant/voice_stream_ready"
+        const val COMMAND_RESULT = "panel_assistant/voice_stream_result"
         const val EVENT_SENDSPIN = "sendspin"
         const val EVENT_STREAM_END = "voice_stream_end"
         const val EVENT_STREAM_PROGRESS = "voice_stream_progress"
         const val OUTCOME_FAILED = "failed"
         private val RETIRED = VoiceStreamEnd("preempted", listenAfter = false)
         private const val OUTCOME_PLAYED = "played"
+        private const val OUTCOME_SILENT = "silent"
         private val OUTCOMES = setOf(OUTCOME_PLAYED, "preempted", OUTCOME_FAILED)
         private const val MAX_RECENT = 16
         private const val NATIVE_END_POLL_MS = 100L
@@ -392,6 +441,6 @@ internal class PanelAssistantVoiceStream(
         private const val WIRE_END_GRACE_MS = 3_000L
 
         /** The largest Noise transport message (65 535 bytes), so the largest Sendspin message. */
-        private const val MAX_FRAME_BYTES = 65_535
+        const val MAX_FRAME_BYTES = 65_535
     }
 }

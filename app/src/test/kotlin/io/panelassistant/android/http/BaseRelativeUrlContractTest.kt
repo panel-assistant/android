@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.testsupport.TestSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -11,9 +12,8 @@ import java.io.File
  * proxy, so a new one fails here unless it is listed below with its reason.
  */
 class BaseRelativeUrlContractTest {
-    // Source-text reason: lints every shipped page script and every http markup file for proxy-escaping URLs; no single name is pinned.
+    // Source-text reason: lints every shipped page script and all server markup for proxy-escaping URLs; no single name is pinned.
     private val assets = File("src/main/assets")
-    private val http = File("src/main/kotlin/io/panelassistant/android/http")
 
     /** Quoted literals in page scripts that start with `/` and are not URLs the page loads or links. */
     private val scriptExceptions = mapOf(
@@ -25,8 +25,9 @@ class BaseRelativeUrlContractTest {
         "setup.js" to setOf("/", "/dashboard-name/tab-name"),
         "configure-state.js" to setOf("/"),
         "configure-controls.js" to setOf("/dashboard-name/tab-name"),
-        // Slash comparisons validate Home Assistant image paths inside its dashboard document.
-        "notifications.js" to setOf("/"),
+        // Inside Home Assistant's dashboard document: a slash comparison validates its image paths, and its own
+        // fetchWithAuth puts its address before the camera still's.
+        "notifications.js" to setOf("/", "/api/camera_proxy/"),
         // RTSP stream path appended to the page host, not a panel HTTP URL.
         "configure-help.js" to setOf("/live"),
         // Panel Assistant's All panels route in Home Assistant, opened in the top window, not a panel URL.
@@ -61,15 +62,10 @@ class BaseRelativeUrlContractTest {
     private val markupLiteral = Regex("""(?:(?<!<base )(?:href|src|action)=\\?["']|url=|(?:localizedHref|setupHref)\(")/(?!/)""")
 
     @Test fun `server markup emits no root-relative URL`() {
-        val offenders = http.listFiles { f -> f.extension == "kt" }!!.sortedBy { it.name }
-            // The OAuth callback page is Home Assistant's redirect target on the LAN, never proxied.
-            .filterNot { it.name == "HaOAuthRoutes.kt" }
-            .flatMap { file ->
-                file.readLines().withIndex()
-                    .filter { (_, line) -> markupLiteral.containsMatchIn(line) }
-                    .map { (index, line) -> "${file.name}:${index + 1}: ${line.trim().take(120)}" }
-            }
+        val (callbackPage, offenders) = markupLines { markupLiteral.containsMatchIn(it) }
+            .partition { """<link rel="stylesheet" href="/info.css">""" in it }
         assertEquals("root-relative markup escapes the proxy base", emptyList<String>(), offenders)
+        assertEquals("only the OAuth callback page, a LAN redirect target that is never proxied, links its style from the root: $callbackPage", 1, callbackPage.size)
         listOf("""<a href="/configure">""", """"<a href=\"/install\">"""", "content='2;url=/configure'", """localizedHref("/api", strings)""")
             .forEach { assertTrue(it, markupLiteral.containsMatchIn(it)) }
     }
@@ -85,14 +81,15 @@ class BaseRelativeUrlContractTest {
                 .map { "${file.name}:${it + 1}" }
         }
         val fragmentMarkup = Regex("""href=\\?["']#""")
-        val markupOffenders = http.listFiles { f -> f.extension == "kt" }!!.flatMap { file ->
-            file.readLines().withIndex()
-                .filter { (_, line) -> fragmentMarkup.containsMatchIn(line) && !line.contains("onclick=") }
-                .map { (index, _) -> "${file.name}:${index + 1}" }
-        }
+        val markupOffenders = markupLines { fragmentMarkup.containsMatchIn(it) && !it.contains("onclick=") }
         assertEquals("fragment links leave the page under <base href=\"/\">", emptyList<String>(), scriptOffenders + markupOffenders)
         assertTrue(fragmentScript.containsMatchIn("""el("a", { href: "#" + HASH_OF_DOT[i], text: label })"""))
         assertTrue(!handled.containsMatchIn("""el("a", { href: "#cfg-proximity-learning", class: "pbtn" })"""))
+    }
+
+    /** Every production line of server markup that [matches], with where it is for the failure message. */
+    private fun markupLines(matches: (String) -> Boolean): List<String> = TestSources.productionCode().flatMap { (path, code) ->
+        code.lines().withIndex().filter { matches(it.value) }.map { (index, line) -> "$path:${index + 1}: ${line.trim().take(120)}" }
     }
 
     private fun pageSources(): List<File> =

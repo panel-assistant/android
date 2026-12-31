@@ -7,7 +7,7 @@
     <string name="proximity_wizard_presence_refused_hint">The sensor cannot reliably tell when you stand here, so presence stays off. Keep your hands down.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">The sensor could not reliably tell when you are standing where you normally use the panel, so presence detection will stay off. Stay where you are and keep your hands down. Next I will test a hand wave instead.</string>
     <string name="proximity_wizard_review_wave_only">Presence unavailable.\nWave verified.</string>
-    <string name="proximity_wizard_review_neither">Neither presence nor wave was verified. Your previous settings will be kept.</string>
+    <string name="proximity_wizard_review_nothing_to_save">The sensor could not tell when you stood here or waved, so there is nothing to save. Your previous settings stay as they are. To try again, tap Cancel and start setup again from Configure.</string>
     <string name="proximity_wizard_saved_wave_only">Wave settings saved.\nPresence detection is unavailable.</string>
     <string name="proximity_wizard_prepare">Get ready</string>
     <string name="proximity_wizard_prepare_hint">The next step starts automatically.</string>
@@ -49,13 +49,13 @@
     <string name="proximity_wizard_saved">Proximity settings saved</string>
     <string name="proximity_wizard_saving">Saving calibration…</string>
     <string name="proximity_wizard_saving_hint">Please wait while your settings are saved.</string>
-    <string name="proximity_wizard_saved_hint">Wake on wave uses these settings when enabled. Touch to wake is still available.</string>
-    <string name="proximity_wizard_cancelled">Setup cancelled</string>
+    <string name="proximity_wizard_saved_hint">Wake on wave uses these settings when enabled.</string>
+    <string name="proximity_wizard_stopped">Setup stopped</string>
     <string name="proximity_wizard_unchanged">Your previous proximity settings have been kept.</string>
     <string name="proximity_wizard_timed_out">Setup timed out</string>
-    <string name="proximity_wizard_failed">The sensor could not be verified</string>
+    <string name="proximity_wizard_not_finished">Setup could not finish</string>
     <string name="proximity_wizard_unavailable">Setup is no longer active</string>
-    <string name="proximity_wizard_unavailable_hint">Your previous settings have been kept. You can start setup again from the configuration page.</string>
+    <string name="proximity_wizard_run_again_hint">To run setup again, open Configure, find Presence &amp; wake and select Set up proximity on panel.</string>
     <string name="proximity_wizard_binary">This sensor detects near or clear only. Its detection distance cannot be adjusted.</string>
     <string name="proximity_wizard_progress">Checks passed: %1$d of %2$d</string>
     <string name="proximity_wizard_time">%1$d seconds remaining</string>
@@ -64,7 +64,7 @@
     <string name="proximity_wizard_save">Save</string>
     <string name="proximity_wizard_cancel">Cancel</string>
     <string name="proximity_wizard_done">Done</string>
-    <string name="proximity_wizard_action_failed">That step could not be completed. Your previous settings are safe.</string>
+    <string name="proximity_wizard_last_tap_pending">The panel is still working on your last tap. Wait a moment, then tap again if nothing changes.</string>
     <string name="proximity_wizard_speech_waiting">Move a hand toward the panel and away again. I am checking that the sensor is responding.</string>
     <string name="proximity_wizard_speech_intro">I will learn where you normally stand, then test a quick hand approach for wake. Watch the large raw value to find the sensor’s useful range. Tap Start when ready.</string>
     <string name="proximity_wizard_speech_intro_binary">This sensor reports only near or clear, so its detection distance cannot be adjusted. I will check its direction and reliability for presence and wake gestures. Tap Start when ready.</string>
@@ -79,13 +79,13 @@
     <string name="proximity_wizard_speech_review_both">Presence and wake gestures were both verified. Select Save to use these measurements, or Cancel to keep your previous settings.</string>
     <string name="proximity_wizard_speech_review_presence">Presence was verified, but a separate wake gesture was not. Select Save to use presence detection, or Cancel to keep your previous settings.</string>
     <string name="proximity_wizard_speech_review_wave">The wake gesture was verified, but normal presence was not. Select Save to use wake on wave, or Cancel to keep your previous settings.</string>
-    <string name="proximity_wizard_speech_review_neither">I could not verify reliable presence or wake gestures. Your previous settings will be kept.</string>
-    <string name="proximity_wizard_speech_saved_both">Your proximity settings are saved. Presence and wake on wave can now use these measurements. Touch to wake remains available.</string>
-    <string name="proximity_wizard_speech_saved_presence">Your presence settings are saved. A separate wake gesture was not available. Touch to wake remains available.</string>
-    <string name="proximity_wizard_speech_saved_wave">Your wake gesture settings are saved. Normal presence detection was not available. Touch to wake remains available.</string>
-    <string name="proximity_wizard_speech_cancelled">Setup was cancelled. Your previous proximity settings are unchanged.</string>
-    <string name="proximity_wizard_speech_timed_out">Setup timed out before the sensor could be verified. Your previous proximity settings are unchanged.</string>
-    <string name="proximity_wizard_speech_failed">I could not verify the sensor reliably. Your previous proximity settings are unchanged.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">I could not tell when you stood here or waved, so there is nothing to save. Your previous settings stay as they are. To try again, select Cancel and start setup again.</string>
+    <string name="proximity_wizard_speech_saved_both">Your proximity settings are saved. Presence and wake on wave can now use these measurements.</string>
+    <string name="proximity_wizard_speech_saved_presence">Your presence settings are saved. A separate wake gesture was not available.</string>
+    <string name="proximity_wizard_speech_saved_wave">Your wake gesture settings are saved. Normal presence detection was not available.</string>
+    <string name="proximity_wizard_speech_stopped">Setup stopped. Your previous proximity settings are unchanged.</string>
+    <string name="proximity_wizard_speech_took_too_long">Setup took longer than five minutes, so it stopped. Your previous proximity settings are unchanged. Select Retry to start again.</string>
+    <string name="proximity_wizard_speech_not_finished">Setup could not finish. Your previous proximity settings are unchanged. Select Retry to try again.</string>
     <string name="proximity_wizard_raw_label">Live raw value</string>
     <string name="proximity_wizard_raw_waiting">waiting for a reading</string>
 </resources>

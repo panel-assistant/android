@@ -13,13 +13,15 @@ import io.panelassistant.android.platform.PanelPermissionRepair
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import io.panelassistant.android.platform.observeDeviceAdminActive
 import io.panelassistant.android.control.CompanionDb
 import io.panelassistant.android.control.HardwareSerial
+import io.panelassistant.android.control.MetaPortalSupport
 import io.panelassistant.android.control.NetworkMacs
 import io.panelassistant.android.control.PowerSafetyAdvisory
+import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.control.ZigbeeHealthSnapshot
-import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json.str as jsonStr
 import io.panelassistant.android.util.PanelAssistantDevice
@@ -32,12 +34,34 @@ import io.panelassistant.android.control.zigbeeHealthPresentation
 import io.panelassistant.android.storage.StorageUsageSample
 import org.json.JSONObject
 
-/** Live, read-only commissioning facts for the authenticated Panel Assistant session. */
-internal fun deviceSetupStatus(context: Context): JSONObject? {
+/**
+ * Whether Panel Assistant's Meta Portal setup is missing: both of Meta's dreams blank and Meta's package verifier off
+ * mean it is in place, and a value that is unset or cannot be read means it is not. Setup also denies the control
+ * centre its overlay, in the same step; Android tells no ordinary app another app's overlay mode, so that is not read.
+ */
+internal fun portalSetupRequired(secure: (String) -> String?, global: (String) -> String?): Boolean = runCatching {
+    secure("screensaver_components") != "" || secure("screensaver_default_component") != "" ||
+        global("package_verifier_enable") != "0"
+}.getOrDefault(true)
+
+/**
+ * Live, read-only commissioning facts for the authenticated Panel Assistant session. `package_verifier_enable` is the
+ * setting's own text, "unset" where the panel has none, and left out when it cannot be read: a Meta Portal whose
+ * verifier is on refuses every update of this app.
+ */
+internal fun deviceSetupStatus(
+    context: Context,
+    secure: (String) -> String? = { Settings.Secure.getString(context.contentResolver, it) },
+    global: (String) -> String? = { Settings.Global.getString(context.contentResolver, it) },
+    adminRequired: () -> Boolean,
+): JSONObject? {
     val adminActive = observeDeviceAdminActive(context) ?: return null
+    val required = runCatching(adminRequired).getOrNull() ?: return null
     val device = Build.DEVICE
     // Match the Meta Portal and Shelly recipes in PA_VENDOR and Panel Assistant's ADB fallback.
-    val vendorRequired = if (device == "omni" || device == "aloha") true else try {
+    val vendorRequired = if (device in MetaPortalSupport.PORTAL_FAMILY_DEVICES) {
+        portalSetupRequired(secure, global)
+    } else try {
         context.packageManager.getPackageInfo("cloud.shelly.stargate", 0)
         true
     } catch (_: PackageManager.NameNotFoundException) {
@@ -46,16 +70,19 @@ internal fun deviceSetupStatus(context: Context): JSONObject? {
     } catch (_: RuntimeException) {
         return null
     }
-    return JSONObject().put("admin_active", adminActive).put("vendor_setup_required", vendorRequired)
+    return JSONObject()
+        .put("admin_active", adminActive)
+        .put("admin_required", required)
+        .put("vendor_setup_required", vendorRequired)
+        .put("device", device)
+        .put("package_verifier_enable", runCatching { global("package_verifier_enable") ?: "unset" }.getOrNull())
 }
 
 /** Health inputs and live observations read at their original positions in the status response. */
 internal data class StatusHealth(
-    val updates: List<UpdateChecker.UpdateInfo>,
     val findings: List<HealthAudit.Finding>,
     val recovery: () -> PanelStatus.DashboardRecoveryState,
     val mdns: () -> Pair<String?, InstallPresentation?>,
-    val rollback: () -> Pair<Int, Int>?,
 )
 
 internal fun managementStatusJson(
@@ -86,6 +113,8 @@ internal fun managementStatusJson(
     webView: (() -> JSONObject)? = null,
     includeVendorPackages: Boolean = false,
     vendorSoftware: VendorSoftwareState? = null,
+    /** An installed package's version name, read now: the recorded one can be older ([VendorSoftwareLedger.observe]). */
+    installedVersion: (String) -> String? = { null },
     rootLostSinceBoot: () -> Boolean = io.panelassistant.android.control.Su::rootLostSinceBoot,
     screenLockSecure: () -> Boolean? = { null },
     deviceSetup: JSONObject? = null,
@@ -100,10 +129,7 @@ internal fun managementStatusJson(
         PublicVendorMetadata.from(vendorSoftware, config.profile?.vendorHomePackages.orEmpty())
     fun vendorText(value: String): String? = if (vendorMetadata == null) value else vendorMetadata.vendorText(value)
     // Engine-aware WebView age check (a Cromite swap reports the stale OEM package version). Same finding
-    // set as the dashboard banner + Install tab (HealthAudit); the audit lists ALL available updates
-    // (not the ignore-filtered view — Ignore only silences the dashboard banner). Plus two warnings not
-    // modelled by HealthAudit: renderer recovery suppression and a Companion with a blank internal_url.
-    val currentUpdates = health.updates
+    // set as the dashboard banner + Install tab (HealthAudit). Plus two warnings not modelled by HealthAudit: renderer recovery suppression and a Companion with a blank internal_url.
     val findings = health.findings
     val warns = mutableListOf<String>()
     val severities = mutableListOf<NoticeSeverity>()
@@ -120,7 +146,9 @@ internal fun managementStatusJson(
     val recoveryState = health.recovery()
     addNotice(recoveryNotice(recoveryState, english), dashboardRecoveryPresentation(recoveryState))
     val timeSnapshot = haTime()
-    addNotice(haTimeNotice(config.haTimeSyncEnabled, timeSnapshot, english), null)
+    addNotice(haTimeNotice(config.haTimeSyncEnabled, timeSnapshot, english), haTimePresentation(timeSnapshot))
+    val videoPercent = io.panelassistant.android.dashboard.VideoCost.warning()
+    addNotice(videoCostNotice(videoPercent, english), videoCostPresentation(videoPercent))
     // Same companion internal-URL decision as the dashboard/Install banner (CompanionDb.warning); this
     // surface presents it as bare JSON strings (no Ignore/repair buttons), so the copy stays distinct.
     when (val w = CompanionDb.warning(config.dashboardPackage, companion, management.privilege.directSuReady)) {
@@ -149,23 +177,21 @@ internal fun managementStatusJson(
     )
     val mdns = runCatching(health.mdns).getOrNull()
     addWarning(NoticeSeverity.WARNING, mdns?.first, mdns?.second)
-    val rollback = health.rollback()
+    val separateDashboardApp = config.dashboardPackage.let { it.isNotBlank() && it != SystemController.BUILTIN_DASHBOARD }
     findings.forEach { observed ->
         val finding = if (observed.kind == HealthAudit.Kind.WEBVIEW_OLD && vendorMetadata != null) {
             observed.copy(detail = publicWebViewDisplay(observed.detail, vendorMetadata) ?: "?")
         } else observed
         addWarning(
             statusWarningSeverity(finding),
-            statusWarning(finding, profileId, webViewPolicy),
+            statusWarning(finding, separateDashboardApp, profileId, webViewPolicy),
             HealthAudit.presentation(
                 finding,
                 targetChromium = PanelHealth.MIN_CHROMIUM,
-                fromSchema = rollback?.first,
-                toSchema = rollback?.second,
-                updateComponent = finding.update?.component,
                 guideUrl = if (finding.kind == HealthAudit.Kind.WEBVIEW_OLD) {
                     webViewUpdateSteps(profileId(), webViewPolicy())
                 } else null,
+                separateDashboardApp = separateDashboardApp,
             ),
         )
     }
@@ -225,7 +251,7 @@ internal fun managementStatusJson(
         }," +
         "\"panel_assistant_hardware\":${
             PanelAssistantDevice.hardwareJson(
-                Build.DISPLAY,
+                PanelInfo.firmware(config.profile?.vendorHomePackages.orEmpty(), installedVersion),
                 Build.VERSION.RELEASE,
                 HardwareSerial.shared.read(management.privilege.directSuReady),
                 config.androidId,
@@ -266,12 +292,11 @@ internal fun managementStatusJson(
 internal fun homeUiProofJson(state: String, reason: String, evidence: String): String =
     "{\"state\":${jsonStr(state)},\"reason\":${jsonStr(reason)},\"evidence\":${jsonStr(evidence)}}"
 
-/** A health finding as a one-line HTML warning for GET /api/v1/status (no Ignore button; updates keep
- *  a direct download link — this is the machine-readable audit, not the dashboard banner). */
+/** A health finding as a one-line HTML warning for GET /api/v1/status (the
+ *  machine-readable audit, not the dashboard banner). */
 private fun statusWarningSeverity(f: HealthAudit.Finding): NoticeSeverity = when (f.kind) {
-    HealthAudit.Kind.WEBVIEW_OLD, HealthAudit.Kind.SCHEMA_ROLLED_BACK -> NoticeSeverity.ACTION_NEEDED
+    HealthAudit.Kind.WEBVIEW_OLD -> NoticeSeverity.ACTION_NEEDED
     HealthAudit.Kind.NO_RENDERER -> NoticeSeverity.NOTE
-    HealthAudit.Kind.UPDATE -> NoticeSeverity.UPDATE
 }
 
 internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata): String? =
@@ -280,6 +305,7 @@ internal fun publicWebViewDisplay(value: String, metadata: PublicVendorMetadata)
 
 private fun statusWarning(
     f: HealthAudit.Finding,
+    separateDashboardApp: Boolean,
     profileId: () -> String,
     webViewPolicy: () -> io.panelassistant.android.device.WebViewPolicy = {
         io.panelassistant.android.device.WebViewPolicy.EMPTY
@@ -289,13 +315,11 @@ private fun statusWarning(
         "⚠ <b>System WebView is too old</b> (${esc(f.detail)}) — the Home Assistant dashboard may render blank. " +
             "<a href=\"${webViewUpdateSteps(profileId(), webViewPolicy())}\" target=\"_blank\" rel=\"noopener\">How &amp; why to update</a> (target Chromium ${PanelHealth.MIN_CHROMIUM}+)."
     HealthAudit.Kind.NO_RENDERER ->
-        "ℹ <b>Next: choose a dashboard renderer.</b> Select Panel Assistant's built-in renderer, install the Home Assistant Companion app, or configure another dashboard package."
-    HealthAudit.Kind.UPDATE -> f.update!!.let { u ->
-        "⬆ <b>${esc(u.label)}</b> ${esc(u.latestVersion)} is available (installed ${esc(u.currentVersion)}) — " +
-            "<a href=\"${esc(u.releaseUrl)}\" target=\"_blank\" rel=\"noopener\">download</a>"
-    }
-    HealthAudit.Kind.SCHEMA_ROLLED_BACK ->
-        "⚠ <b>Newer database preserved after a version downgrade</b> (${esc(f.detail)}) — this build opened a " +
-            "fresh state store because its schema is older; some settings may have reset. The previous database " +
-            "is preserved on the panel for recovery. Check Configure or restore a backup."
+        if (separateDashboardApp) {
+            "<b>The chosen dashboard app is not installed</b> — this panel has no dashboard to show. " +
+                "Install the app, or choose another Dashboard app in Configure → Dashboard."
+        } else {
+            "<b>This panel has no dashboard to show yet</b> — it does not have your Home Assistant address. " +
+                "Set it in Configure → Home Assistant connection."
+        }
 }

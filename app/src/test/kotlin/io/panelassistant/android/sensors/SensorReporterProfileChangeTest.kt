@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.content.res.Resources
 import android.hardware.ProximitySensorManager
 import android.hardware.Sensor
+import android.os.Handler
 import android.os.SystemClock
 import io.panelassistant.android.BuildConfig
 import io.panelassistant.android.Config
@@ -171,6 +172,119 @@ class SensorReporterProfileChangeTest {
         assertEquals(setOf(EARLIER_SOURCE.fingerprint, sensorRow), panel.models.rows.keys)
     }
 
+    /**
+     * 1.0.x read the NSPanel Pro through Android's proximity sensor. 1.1 can also read its chip over the I2C bus,
+     * where the same person gives other readings, and goes back to Android's sensor when the helper cannot.
+     */
+    @Test fun aSavedSetupIsStillUsedWhenTheUpdateTriesTheI2cBusAndFallsBackToTheSameSensor() =
+        verifySavedSetupSurvivesTheUpdate { "ERR" }
+
+    @Test fun aSavedSetupIsStillUsedWhenTheUpdateFindsNoI2cBus() =
+        verifySavedSetupSurvivesTheUpdate(i2cReply = null)
+
+    @Test fun aSavedSetupIsStillUsedWhenTheUpdateCanReadTheChipOverTheI2cBus() =
+        verifySavedSetupSurvivesTheUpdate(i2cReply = Chip()::answer)
+
+    /** Setup moves an Automatic panel to Hybrid, which uses the setup and goes on learning. */
+    @Test fun aSetupMadeOnAnAutomaticPanelIsStillUsedAfterTheUpdate() =
+        verifySavedSetupSurvivesTheUpdate("automatic", Chip()::answer)
+
+    private fun verifySavedSetupSurvivesTheUpdate(presenceMode: String = "manual", i2cReply: (() -> String?)?) {
+        val profile = BundledProfileFixtures.profile("nspanel-pro")
+        val panel = Panel(mapOf("presence_mode" to presenceMode))
+        val first = panel.reporter(profile)
+        first.deliver(CLEAR)
+        first.setUp()
+        assertEquals("user", first.json().getString("calibrationSource"))
+        first.hold(NEAR, 6_000)
+        assertEquals("before the update, someone at the panel is reported", true, panel.published)
+        first.stop()
+        panel.keepOnlyWhat10xWrites()
+        panel.published = null
+
+        val updated = panel.reporter(profile, i2cReply)
+        repeat(10) { advance(100) }
+        assertEquals("on Android's sensor", "android_binary", updated.json().getString("acquisition_tier"))
+        updated.hold(CLEAR, 6_000)
+        updated.hold(NEAR, 6_000)
+        val status = updated.json()
+        val seen = "published=${panel.published} rows=${panel.models.rows.size} $status"
+        assertEquals("the same sensor is being read: $seen", NEAR.toDouble(), status.getDouble("raw"), 0.01)
+        assertEquals("the saved setup is in use: $seen", "user", status.getString("calibrationSource"))
+        assertEquals(seen, "ready", status.getString("phase"))
+        assertEquals("after the update, someone at the panel is reported: $seen", true, panel.published)
+    }
+
+    /** A panel new to 1.1 reads the chip over the I2C bus, and goes on doing so with the setup made there. */
+    @Test fun aSetupRunOverTheI2cBusReportsSomeoneAndIsKeptAtTheNextStart() {
+        val panel = Panel(mapOf("presence_mode" to "manual"))
+        val chip = Chip()
+        val running = panel.reporter(BundledProfileFixtures.profile("nspanel-pro"), chip::answer).also { it.chip = chip }
+        running.hold(CLEAR, 1_000)
+        running.setUp()
+        running.hold(CLEAR, 6_000)
+        running.hold(NEAR, 6_000)
+        assertEquals(running.json().toString(), "i2c_stk_ro", running.json().getString("acquisition_tier"))
+        assertEquals(running.json().toString(), true, panel.published)
+        running.stop()
+
+        // One start without the helper, on Android's sensor, does not move the panel there for good.
+        panel.reporter(BundledProfileFixtures.profile("nspanel-pro")) { "ERR" }.also { it.hold(CLEAR, 6_000) }.stop()
+        panel.published = null
+        val again = panel.reporter(BundledProfileFixtures.profile("nspanel-pro"), chip::answer).also { it.chip = chip }
+        again.hold(CLEAR, 6_000)
+        again.hold(NEAR, 6_000)
+        assertEquals(again.json().toString(), "i2c_stk_ro", again.json().getString("acquisition_tier"))
+        assertEquals(again.json().toString(), "user", again.json().getString("calibrationSource"))
+        assertEquals(again.json().toString(), true, panel.published)
+    }
+
+    /** Touches that taught nothing yet are no reason to stay with the coarser reading. */
+    @Test fun unfinishedTouchLearningDoesNotKeepAPanelOnAndroidsSensor() {
+        val profile = BundledProfileFixtures.profile("nspanel-pro")
+        val panel = Panel(mapOf("presence_mode" to "automatic"))
+        val first = panel.reporter(profile)
+        first.hold(CLEAR, 6_000)
+        touchListeners.toList().forEach { it() }
+        first.hold(CLEAR, 6_000)
+        assertFalse(first.json().toString(), first.reporter.hasLearnedProximity())
+        first.stop()
+        panel.keepOnlyWhat10xWrites()
+        assertTrue("the touch was saved", panel.prefs.all.keys.any(TOUCH_KEY::matches))
+
+        val updated = panel.reporter(profile, Chip()::answer)
+        updated.hold(CLEAR, 1_000)
+        assertEquals(updated.json().toString(), "i2c_stk_ro", updated.json().getString("acquisition_tier"))
+    }
+
+    @Test fun touchLearningIsKeptWhenTheUpdateFallsBackFromTheI2cBus() = verifyTouchLearningSurvivesTheUpdate { "ERR" }
+
+    @Test fun touchLearningIsKeptWhenTheUpdateReadsTheChipOverTheI2cBus() = verifyTouchLearningSurvivesTheUpdate(Chip()::answer)
+
+    @Test fun touchLearningIsKeptWhenTheUpdateFindsNoI2cBus() = verifyTouchLearningSurvivesTheUpdate(null)
+
+    private fun verifyTouchLearningSurvivesTheUpdate(i2cReply: (() -> String?)?) {
+        val profile = BundledProfileFixtures.profile("nspanel-pro")
+        val panel = Panel(mapOf("presence_mode" to "automatic"))
+        val first = panel.reporter(profile)
+        first.replayTouches()
+        assertTrue("before the update, proximity is learned from touches", first.reporter.hasLearnedProximity())
+        first.stop()
+        panel.keepOnlyWhat10xWrites()
+
+        val updated = panel.reporter(profile, i2cReply)
+        updated.hold(CLEAR, 6_000)
+        assertTrue("after the update, proximity is still learned: ${updated.json()}", updated.reporter.hasLearnedProximity())
+    }
+
+    /** The proximity chip as the root helper reads it; its count moves by one between reads, as a real one does. */
+    private class Chip {
+        var count = CLEAR
+        var reads = 0
+        fun answer(): String = "ADDR=0x47 READY=1 RAW=${count + reads++ % 2}"
+        companion object { const val CLEAR = 120; const val NEAR = 2_000 }
+    }
+
     @Test fun touchLearningMadeUnderTheFirstGenerationProfileCarriesOn() {
         val panel = Panel(mapOf("presence_mode" to "automatic"))
         val first = panel.reporter(before)
@@ -236,15 +350,27 @@ class SensorReporterProfileChangeTest {
             ))
         }.apply { isAccessible = true }.newInstance(prefs, context.contentResolver, prefs, prefs, null) as Config
 
-        fun reporter(profile: DeviceProfile): Running {
+        /** The last near answer the reporter sent on for Home Assistant; null is no reading. */
+        var published: Boolean? = null
+
+        /** 1.0.x saved the setup and one touch state for the sensor; the other proximity values came with 1.1. */
+        fun keepOnlyWhat10xWrites() = prefs.edit().apply {
+            prefs.all.forEach { (key, value) -> if (key.startsWith("scalar:") || TOUCH_KEY.matches(key) && value == "true") remove(key) }
+        }.commit().let {}
+
+        /** [i2cReply] is the root helper's answer to an I2C proximity read; null is a panel with no I2C bus in sight. */
+        fun reporter(profile: DeviceProfile, i2cReply: (() -> String?)? = null): Running {
             config.attachProfile(profile)
             val reporter = SensorReporter(
                 context, config, profile,
                 subscribeToTouches = { listener -> touchListeners += listener; AutoCloseable { touchListeners.remove(listener) } },
                 proximityModels = { models },
                 profileIds = { BundledProfileFixtures.bundledById.keys },
+                stkI2cNodePresent = { i2cReply != null },
+                stkI2cReader = StkI2cProximityReader { i2cReply?.invoke() },
+                stkReadDispatcher = { delayMs, read -> Handler().postDelayed(read, delayMs) },
             ).also { reporters += it; it.prepare() }
-            reporter.start(onLux = {}, onProximity = { _, _, _ -> })
+            reporter.start(onLux = {}, onProximity = { near, _, _ -> published = near })
             advance(0)
             return Running(reporter, sensors)
         }
@@ -252,6 +378,8 @@ class SensorReporterProfileChangeTest {
 
     private inner class Running(val reporter: SensorReporter, val sensors: ProximitySensorManager) {
         private var session = ""
+        /** The chip behind the I2C route, moved together with Android's sensor. */
+        var chip: Chip? = null
         fun json() = JSONObject(reporter.proximityJson())
         fun stage() = json().getString("stage")
 
@@ -263,6 +391,7 @@ class SensorReporterProfileChangeTest {
         /** A quarter second of a dense source, 5 ms apart: the gate refuses a sample whose clocks moved apart by more. */
         private fun step(raw: Float) {
             if (session.isNotEmpty()) { reporter.proximityCalibrationHeartbeat(session); reporter.proximityCalibrationVisible() }
+            chip?.count = if (raw == NEAR) Chip.NEAR else Chip.CLEAR
             repeat(50) { sensors.emit(raw); advance(5) }
         }
 
@@ -324,6 +453,8 @@ class SensorReporterProfileChangeTest {
     private companion object {
         const val CLEAR = 100f
         const val NEAR = 50f
+        /** How the proximity store names a sensor. */
+        val TOUCH_KEY = Regex("[0-9a-f]{64}")
         val EARLIER_SOURCE = EntityCatalogStore.ProximityModelRow(
             ProximityCalibrationRuntime.calibrationKey("nspanel-pro", "android-hal|before-a-firmware-update"),
             ProximityCalibrationRuntime.STORAGE_VERSION, "explicit-calibration-v2",

@@ -245,6 +245,42 @@ internal class ManageDoorTest : PanelRuntimeRig() {
         assertEquals(JSONArray(listOf("three", "four")).toString(), updates.poll(5, TimeUnit.SECONDS))
     }
 
+    @Test fun aLogViewerThatStopsReadingKeepsOnlyTheNewestLines() {
+        val follower = AtomicReference<(String) -> Unit>()
+        val followed = CountDownLatch(1)
+        val table = ManageTable().apply {
+            logSources = ManageLogSources { _ ->
+                object : ManageLogSource {
+                    override fun backlog() = listOf("line start")
+                    override fun follow(onLine: (String) -> Unit): AutoCloseable {
+                        follower.set(onLine); followed.countDown()
+                        return AutoCloseable { }
+                    }
+                }
+            }
+        }
+        val rig = managedRig(table, families = mapOf("logs" to ManageFamily("logs", 50L, emptyList(), append = true)))
+        val updates = LinkedBlockingQueue<Pair<JSONArray, () -> Unit>>()
+        rig.commands.subscribe("logs", CommandOrigin.peer("192.0.2.7")) { update, _, delivered ->
+            updates.put(update as JSONArray to delivered)
+        }
+        val (_, startDelivered) = requireNotNull(updates.poll(5, TimeUnit.SECONDS))
+        assertTrue(followed.await(5, TimeUnit.SECONDS))
+
+        // Several ticks of lines pass while the viewer has not taken its first update.
+        repeat(5) { batch ->
+            repeat(400) { follower.get()("line ${batch * 400 + it}") }
+            Thread.sleep(200)
+        }
+        startDelivered()
+
+        do {
+            val (held, delivered) = requireNotNull(updates.poll(5, TimeUnit.SECONDS)) { "the newest line never arrived" }
+            assertTrue("held ${held.length()} lines", held.length() <= 512)
+            delivered()
+        } while (held.getString(held.length() - 1) != "line 1999")
+    }
+
     @Test fun aSecondLogViewerOfOneOwnerAtTheViewerLimitStillFollows() {
         // One viewer at a time, and a closing viewer takes a moment to let go of its place.
         val held = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -309,9 +345,9 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "config.export", "config.import", "ha.oauth.status", "ha.oauth.start",
             "install.component", "install.apk", "install.apk.from_url", "install.apk.fetch.cancel",
             "install.apk.discard", "install.apk.pending", "install.apk.commit", "install.apk.allow",
-            "install.versions", "install.status", "backup", "updates.ignore", "packages", "uninstall",
-            "webview.observe", "webview.install",
-            "dashboard.clear_storage", "companion.repair_url", "tame", "tame.record", "tame.suggest",
+            "install.versions", "install.status", "backup", "packages", "uninstall",
+            "webview.observe", "webview.install", "webview.ownership_ack",
+            "dashboard.card_costs", "dashboard.clear_storage", "companion.repair_url", "tame", "tame.record", "tame.suggest",
             "hand_back_home", "display", "display.density",
             "dashboard.entity_filter", "dashboard.entity_filter.set", "dashboard.entities",
             "dashboard.entities.evidence",
@@ -327,7 +363,7 @@ internal class ManageDoorTest : PanelRuntimeRig() {
             "auto_sleep.presence_sources", "auto_sleep.presence_sources.choose",
             "auto_sleep.light_sources", "auto_sleep.light_sources.choose", "auto_sleep.light_sources.include",
             "voice.pipelines", "voice.microphone", "voice.wake_words", "voice.wake_words.set", "voice.test",
-            "voice.diagnostics", "voice.diagnostics.set", "restore", "support_report",
+            "voice.diagnostics", "voice.diagnostics.audio", "voice.diagnostics.set", "restore", "support_report",
         )
         const val FLOOR_MS = 300L
         const val RELAY_PATH = "/sys/class/strelay"

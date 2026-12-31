@@ -1,13 +1,16 @@
 package io.panelassistant.android
 
-import android.content.res.Configuration
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -44,6 +47,27 @@ class ConfigActivity : AppCompatActivity() {
 
     private val maintenanceFence = GuardDbActivityMaintenanceFence()
     private lateinit var web: WebView
+    // The external picker stops this Activity, so it needs its own kiosk owner until the result.
+    private val pickerOwner = Any()
+    private var pendingFile: ValueCallback<Array<Uri>>? = null
+
+    private fun finishPicker(uri: Uri?) {
+        val callback = pendingFile
+        pendingFile = null
+        KioskAdminUi.setVisible(pickerOwner, false)
+        callback?.onReceiveValue(uri?.takeIf { it.scheme == "content" }?.let { arrayOf(it) })
+    }
+
+    @Deprecated("Activity result for the WebView file input")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PICK_FILE) finishPicker(if (resultCode == RESULT_OK) data?.data else null)
+        else super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private companion object {
+        const val PICK_FILE = 1
+    }
+
     private lateinit var readinessPanel: LinearLayout
     private lateinit var readinessMessage: TextView
     private lateinit var readinessProgress: ProgressBar
@@ -81,6 +105,14 @@ class ConfigActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(
+            this,
+            isTopResumedActivity && !maintenanceFence.stop(this),
+        )
+    }
+
     override fun onStart() {
         super.onStart()
         if (maintenanceFence.stop(this)) return
@@ -103,19 +135,42 @@ class ConfigActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.allowContentAccess = false
             settings.allowFileAccess = false
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String) {
-                    super.onPageFinished(view, url)
-                    NativeLocale.apply(Config(this@ConfigActivity).uiLanguage)
+            settings.userAgentString += " PanelAssistantSettings"
+            // WebChromeClient supplies Android's standard alert and confirmation dialogs.
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(view: WebView, file: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                    if (pendingFile != null) return false
+                    pendingFile = file
+                    KioskAdminUi.setVisible(pickerOwner, true)
+                    try {
+                        // Backups and APKs can have vendor-specific or missing MIME types.
+                        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                        startActivityForResult(pick, PICK_FILE)
+                    } catch (failure: RuntimeException) {
+                        finishPicker(null)
+                        if (failure !is ActivityNotFoundException && failure !is SecurityException) throw failure
+                        view.evaluateJavascript("alert(HaI18n.t('shell.file_picker_missing'))", null)
+                    }
+                    return true
                 }
-            } // keep links + the config-form POST inside this WebView
+            }
+            setDownloadListener { _, _, _, _, _ ->
+                evaluateJavascript("alert(HaI18n.t('shell.download.on_panel'))", null)
+            }
+            webViewClient = SettingsPageClient(
+                shown = { NativeLocale.apply(Config(this@ConfigActivity).uiLanguage) },
+                close = { finish() },
+            )
         }
         readinessMessage = TextView(this).apply {
             setText(R.string.config_service_starting)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             typeface = PanelFont.regular(this@ConfigActivity)
             gravity = Gravity.CENTER
         }
-        readinessProgress = ProgressBar(this)
+        readinessProgress = ProgressBar(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO // the message beneath it says what is under way
+        }
         retryButton = Button(this).apply {
             setText(R.string.retry)
             typeface = PanelFont.medium(this@ConfigActivity)
@@ -169,20 +224,19 @@ class ConfigActivity : AppCompatActivity() {
             addView(readinessPanel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
-        setContentView(root)
+        setSwipeContentView(root)
         // Optional path (e.g. the sidebar "App Configuration" tap opens /configure); default = the info page.
         val path = intent?.getStringExtra("path")?.takeIf { it.startsWith("/") } ?: "/"
         setupWizard = path == SETUP_WIZARD_PATH
         // Pin the web UI to the panel's own light/dark (the app applies DayNight at process start, so the
         // activity's uiMode reflects the panel's dark_mode/system setting). The :8888 UI honours ?theme=.
         val dark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val sep = if (path.contains('?')) "&" else "?"
         // ConfigActivity can be entered from the launcher or dashboard during process recovery. Ensure the
         // service is requested, then wait for its actual liveness endpoint instead of racing WebView load.
         activityScope.launch {
             val port = readActivityStateOffMain { Config(applicationContext).httpPort }
             if (!isActive) return@launch
-            pageUrl = LocalAdminEndpoint.loopbackUrl(port, "$path${sep}theme=${if (dark) "dark" else "light"}")
+            pageUrl = LocalAdminEndpoint.loopbackUrl(port, LocalAdminEndpoint.withQuery(path, "theme=${if (dark) "dark" else "light"}"))
             healthUrl = LocalAdminEndpoint.loopbackUrl(port, "/health")
             PaneldService.start(this@ConfigActivity, fromVisibleActivity = true)
             waitForAdminServer()
@@ -221,7 +275,9 @@ class ConfigActivity : AppCompatActivity() {
         web.visibility = View.GONE
         readinessPanel.visibility = View.VISIBLE
         readinessProgress.visibility = View.VISIBLE
-        readinessMessage.setText(R.string.config_service_starting)
+        // Setting the same text again would have a screen reader say it again.
+        val starting = getString(R.string.config_service_starting)
+        if (readinessMessage.text.toString() != starting) readinessMessage.text = starting
         retryButton.isEnabled = false
         retryButton.visibility = View.GONE
         if (restartService) {
@@ -242,7 +298,7 @@ class ConfigActivity : AppCompatActivity() {
                 web.loadUrl(pageUrl)
             } else {
                 readinessProgress.visibility = View.GONE
-                readinessMessage.setText(R.string.config_service_not_ready)
+                readinessMessage.setText(R.string.config_page_not_opened)
                 retryButton.visibility = View.VISIBLE
                 retryButton.isEnabled = true
             }
@@ -253,6 +309,7 @@ class ConfigActivity : AppCompatActivity() {
         KioskAdminUi.setVisible(this, false)
         readinessJob?.cancel()
         activityScope.cancel()
+        finishPicker(null)
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
     }

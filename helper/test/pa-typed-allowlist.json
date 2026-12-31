@@ -55,7 +55,9 @@
     "control_center": "com.facebook.alohaapps.controlcenter",
     "devices": [
       "omni",
-      "aloha"
+      "aloha",
+      "cipher",
+      "terry"
     ]
   },
   "notifications": {

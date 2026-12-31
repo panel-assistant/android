@@ -3,6 +3,7 @@
 // "This panel" pill, the All panels value and a Reset, which names the setting through the settings save
 // (system_own_clear) so the panel follows All panels again. Keep ADB off made this panel's own by Network ADB says so.
 // CPU profile, Network ADB and REST API stay per panel, and with no central values the card is exactly today's.
+// The household Bluetooth proxy switch (bluetooth_central) says the same on its own row, and its Reset names its own group.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -38,21 +39,28 @@ const SCHEMA = [
   field('rest_api', 'REST API'),
   field('network_adb', 'Network ADB'),
   field('adb_keep_off', 'Keep ADB off'),
+  field('bluetooth_proxy', 'Bluetooth proxy'),
+  field('voice_thinking_sound', 'Thinking sound', { group: 'Voice' }),
+  field('kiosk_lock', 'Lock Android to dashboard'),
 ];
 const FLEET = { ui_language: 'de', notifications_enabled: true, dashboard_network_warning: true, adb_keep_off: true };
 
 // A fake panel that keeps its own set as the app does: a save that changes a value to the All panels value follows
 // again, to any other value makes it this panel's own, and an unchanged value changes nothing; system_own_clear drops
 // the key from the own set and the panel takes the All panels value.
-async function harness({ fleet = FLEET, own = ['ui_language', 'adb_keep_off'], networkAdb = true } = {}) {
+async function harness({ fleet = FLEET, own = ['ui_language', 'adb_keep_off'], networkAdb = true, bluetooth = null } = {}) {
   const state = {
     settings: {
       ui_language: 'fr', notifications_enabled: true, dashboard_network_warning: true, cpu_governor: 'Auto',
-      rest_api: false, network_adb: networkAdb, adb_keep_off: false,
+      rest_api: false, network_adb: networkAdb, adb_keep_off: false, bluetooth_proxy: false,
+      voice_thinking_sound: true, kiosk_lock: false,
     },
     ha_expose: {}, ha_auth: { configured: false }, apply_pending: {}, apply_stalled: [], renderer_pending: [],
     renderer_central: null,
     system_central: fleet ? { fleet, own, unavailable: [] } : null,
+    bluetooth_central: bluetooth && { fleet: { bluetooth_proxy: true }, own: bluetooth, unavailable: [] },
+    assist_central: fleet ? { fleet: { voice_thinking_sound: false }, own: ['voice_thinking_sound'], unavailable: [] } : null,
+    behaviour_central: fleet ? { fleet: { kiosk_lock: true }, own: ['kiosk_lock'], unavailable: [] } : null,
   };
   const posts = [];
   const server = createServer(async (request, response) => {
@@ -69,10 +77,25 @@ async function harness({ fleet = FLEET, own = ['ui_language', 'adb_keep_off'], n
       posts.push(Object.fromEntries(form));
       const central = state.system_central;
       for (const [key, value] of form) {
+        if (key === 'assist_own_clear') {
+          state.assist_central.own = [];
+          state.settings[value] = state.assist_central.fleet[value];
+          continue;
+        }
+        if (key === 'behaviour_own_clear') {
+          state.behaviour_central.own = [];
+          state.settings[value] = state.behaviour_central.fleet[value];
+          continue;
+        }
         if (key === 'system_own_clear') {
           central.own = central.own.filter((k) => k !== value);
           state.settings[value] = central.fleet[value];
           if (value === 'adb_keep_off' && central.fleet[value] === true) state.settings.network_adb = false;
+          continue;
+        }
+        if (key === 'bluetooth_own_clear') {
+          state.bluetooth_central.own = [];
+          state.settings[value] = state.bluetooth_central.fleet[value];
           continue;
         }
         const current = state.settings[key];
@@ -114,10 +137,10 @@ async function open(engine, t, options = {}, width = 390) {
 
 const line = (p, key) => p.locator(`#cfg-${key}-central`);
 const until = async (what, predicate, ms = 3000) => {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     if (await predicate()) return;
-    if (Date.now() > end) assert.fail(`${what} within ${ms} ms`);
+    if (performance.now() > end) assert.fail(`${what} within ${ms} ms`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 };
@@ -175,6 +198,31 @@ for (const engine of engines) {
     assert.deepEqual(h.posts[1], { system_own_clear: 'adb_keep_off' });
     await until('the Keep ADB off follow line', async () => await line(h.p, 'adb_keep_off').textContent() === 'From All panels.');
     assert.deepEqual(h.state.system_central.own, []);
+  });
+
+  engineTest(`${engine.name}: a panel that keeps its own Bluetooth proxy choice says so until it is reset`, async (t) => {
+    const h = await open(engine, t, { bluetooth: ['bluetooth_proxy'] });
+    assert.match(await line(h.p, 'bluetooth_proxy').textContent(), /All panels: On\./);
+    await h.p.locator('#cfg-bluetooth_proxy-central-reset').click();
+    await until('the follow line', async () => await line(h.p, 'bluetooth_proxy').textContent() === 'From All panels.');
+    assert.deepEqual(h.posts, [{ bluetooth_own_clear: 'bluetooth_proxy' }]);
+    assert.deepEqual(h.state.system_central.own, ['ui_language', 'adb_keep_off'], 'the System choices stay');
+  });
+
+  engineTest(`${engine.name}: this panel's own thinking sound says so and resets to All panels`, async (t) => {
+    const h = await open(engine, t);
+    assert.match(await line(h.p, 'voice_thinking_sound').textContent(), /This panel\s*All panels: Off\./);
+    await h.p.locator('#cfg-voice_thinking_sound-central-reset').click();
+    await until('the follow line', async () => await line(h.p, 'voice_thinking_sound').textContent() === 'From All panels.');
+    assert.deepEqual(h.posts, [{ assist_own_clear: 'voice_thinking_sound' }]);
+  });
+
+  engineTest(`${engine.name}: a panel unlocked by its owner says so and resets to All panels`, async (t) => {
+    const h = await open(engine, t);
+    assert.match(await line(h.p, 'kiosk_lock').textContent(), /This panel\s*All panels: On\./);
+    await h.p.locator('#cfg-kiosk_lock-central-reset').click();
+    await until('the follow line', async () => await line(h.p, 'kiosk_lock').textContent() === 'From All panels.');
+    assert.deepEqual(h.posts, [{ behaviour_own_clear: 'kiosk_lock' }]);
   });
 
   engineTest(`${engine.name}: with no central values the card is today's`, async (t) => {

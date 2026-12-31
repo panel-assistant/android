@@ -112,8 +112,6 @@ internal fun bindAcceptedHello(
     whileCurrent: (() -> Unit) -> Unit = { it() },
     whileFilterSessionCurrent: ((() -> Unit) -> Unit)? = whileCurrent.takeIf { BuildConfig.ENTITY_FILTER_CENTRAL_ONLY },
     resolvedFilterHome: ResolvedFilterHome? = null,
-    /** Captures setter authority in the same transaction that learns the accepted binding. */
-    onBinding: (HaConnectionRoute) -> Unit = {},
     /** Runs here, on the owner's IO worker, never in the HTTP request path. */
     resolve: (String) -> List<java.net.InetAddress> = { host -> java.net.InetAddress.getAllByName(host).toList() },
 ): Boolean {
@@ -139,7 +137,6 @@ internal fun bindAcceptedHello(
             (previousEntry == null || previousEntry == accepted.entryId) && "entity_filter" in accepted.capabilities) {
             filterRoute = HaConnectionRoutes.current(config)
         }
-        if (recorded) onBinding(HaConnectionRoutes.current(config))
         recorded
     }
     // Peer lookup can outlive this session even when its successor uses the same route.
@@ -164,6 +161,8 @@ internal fun bindAcceptedHello(
             }
         }
     }
+    // Before the session captures which instance its filter requests may name.
+    accepted.connection?.let { io.panelassistant.android.dashboard.EntityLearningRuntime.adoptAcceptedInstance(it.instanceId, whileCurrent) }
     io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.replace(config, route, accepted.haFacts, accepted.token)
     io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.hello(
         config, accepted.token, accepted.presenceOffer, accepted.presence, accepted.presenceReplied,
@@ -295,10 +294,6 @@ internal fun releaseRemovedEntry(
 private fun sameBinding(config: Config, route: HaConnectionRoute): Boolean =
     HaConnectionRoutes.current(config).let { it.owner == route.owner && it.epoch == route.epoch }
 
-/** A durable account or route change retires clock authority before renderer/reconfigure callbacks run. */
-internal fun Config.isHaTimeBindingCurrent(binding: HaConnectionRoute?): Boolean =
-    binding != null && HaConnectionRoutes.current(this) == binding
-
 /**
  * The addresses Home Assistant may call the panel from: the session's connected peer, then every address the route
  * URL's host resolves to (a literal is itself). A failed lookup keeps the connected peer alone; with no connected
@@ -339,6 +334,7 @@ internal class ServiceHaLinks(
     retryPendingAdbReplacement: () -> Unit,
     panelAssistantLogs: PanelAssistantLogs? = null,
     panelAssistantBluetooth: io.panelassistant.android.panelassistant.PanelAssistantBluetooth? = null,
+    bluetoothConnections: io.panelassistant.android.bluetooth.PanelGattHub? = null,
     wakeClips: io.panelassistant.android.assist.WakeClips? = null,
     /** Disabled by default. An injected factory creates one fresh owner using the socket clock. */
     filterLoadFactory: ((() -> Long) -> PanelAssistantFilterLoadOwner)? = null,
@@ -410,8 +406,6 @@ internal class ServiceHaLinks(
         val managementBlobs = io.panelassistant.android.panelassistant.PanelAssistantBlobs(haSessionAuthority)
         val filterRuntime = filterRuntimeFactory?.invoke(haSocketClock, managementBlobs)
         val filterLoads = filterRuntime?.loads ?: filterLoadFactory?.invoke(haSocketClock)
-        // Guarded by Config's transaction lock; the accepted hello may itself advance the route epoch.
-        var timeBinding: HaConnectionRoute? = null
         panelAssistantTransport = PanelAssistantTransportOwner(
             scope = scope,
             auth = haSessionAuthority,
@@ -432,6 +426,7 @@ internal class ServiceHaLinks(
                 io.panelassistant.android.util.localPanelAddresses(primary)
             },
             screenAccess = { builtin -> server().screenAccess(builtin) },
+            restartTimes = { RestartHistory(context).usual() },
             reporter = panelAssistantReporter,
             observeForHello = {
                 val observed = runtime().observe() ?: return@PanelAssistantTransportOwner false
@@ -451,6 +446,7 @@ internal class ServiceHaLinks(
                     server().reclaimRequest(op, args, authenticated, managementBlobs, admit)
                 },
                 onRendererFleet = { scope.launch { server().reconcileRendererFleet() } },
+                bluetoothConnections = bluetoothConnections,
                 localAccount = PanelLocalAccountManagement(config, PanelLocalAccountCutover(config, onCommitted = {
                     scope.launch {
                         if (!teardownBoundary.isStopping) server().onPanelLocalAccountCommitted()
@@ -461,6 +457,7 @@ internal class ServiceHaLinks(
             withReclaimBinding = { demand, action -> config.withBackupReclaimOwner(teardownBoundary, demand, action) },
             onConnected = config::markPanelAssistantConnected,
             onLifecycleNotice = { notice -> haLifecycle.onNativeNotice(notice) },
+            onLifecycleSocketAuthenticated = { haLifecycle.onNativeSocketAuthenticated() },
             onLifecycleAuthenticated = { haLifecycle.onNativeAuthenticated() },
             onLifecycleDisconnected = { haLifecycle.onNativeDisconnected() },
             onLifecycleRetired = {
@@ -479,9 +476,6 @@ internal class ServiceHaLinks(
                 platform = io.panelassistant.android.platform.AndroidHaTime(context),
                 enabled = { config.haTimeSyncEnabled && !teardownBoundary.isStopping },
             ),
-            timeSyncCurrent = {
-                config.isHaTimeBindingCurrent(timeBinding) && !teardownBoundary.isStopping
-            },
             notifications = PanelNotificationRuntime,
             notificationAudio = PanelNotificationAudioSink { owner, url, critical, fresh, eligible ->
                 if (config.notificationsEnabled) {
@@ -542,7 +536,6 @@ internal class ServiceHaLinks(
                 bindAcceptedHello(
                     config, session.route, accepted,
                     resolvedFilterHome = resolved,
-                    onBinding = { timeBinding = it },
                     whileCurrent = whileCurrent,
                     onBound = {
                         scope.launch {
@@ -558,9 +551,10 @@ internal class ServiceHaLinks(
                 config.synchronizedTransaction { config.managedReaddSetupProof().takeIf { sameBinding(config, route) } }
             },
             onEntryRemoved = { session, proof -> releaseRemovedEntry(config, session.route, proof) },
+            operationRunning = { server().operationRunning() },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
-                if (route == null) false else {
+                if (route == null) null else {
                     val session = DashboardHaApiSessionProvider(config).resolve(false)
                     val token = session.accessToken
                     val authenticated = if (token != null && session.route == route) {
@@ -570,7 +564,7 @@ internal class ServiceHaLinks(
                             true
                         } catch (_: Exception) { false }
                     } else false
-                    HaConnectionRoutes.preferredResult(config, route, authenticated)
+                    ({ HaConnectionRoutes.preferredResult(config, route, authenticated) })
                 }
             },
         )

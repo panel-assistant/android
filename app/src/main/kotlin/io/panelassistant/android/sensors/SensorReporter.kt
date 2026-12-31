@@ -32,7 +32,6 @@ internal fun formatSensorValue(value: Float): String =
 internal data class ProximitySourcePolicy(
     val sparseLearning: Boolean,
     val onChangeHalLiveness: Boolean,
-    val legacySeedEligible: Boolean,
 )
 
 internal enum class ProximityAcquisition {
@@ -80,7 +79,7 @@ internal fun proximityAcquisitionTier(acquisition: ProximityAcquisition): Proxim
     ProximityAcquisition.ABSENT -> ProximityAcquisitionTier.ANDROID_BINARY
 }
 
-/** HAL delivery metadata selects liveness and legacy-seed safety, never sparse learning: vendor HALs
+/** HAL delivery metadata selects liveness, never sparse learning: vendor HALs
  * commonly claim on-change while emitting densely. Reporting sparsity is classified from live cadence. */
 internal fun proximitySourcePolicy(
     acquisition: ProximityAcquisition,
@@ -91,8 +90,6 @@ internal fun proximitySourcePolicy(
         acquisition == ProximityAcquisition.ANDROID_KEYS,
     onChangeHalLiveness = acquisition == ProximityAcquisition.ANDROID_HAL &&
         halReportingMode == Sensor.REPORTING_MODE_ON_CHANGE,
-    legacySeedEligible = acquisition == ProximityAcquisition.ANDROID_HAL &&
-        halReportingMode == Sensor.REPORTING_MODE_CONTINUOUS,
 )
 
 internal fun proximityReportingSparse(
@@ -207,7 +204,8 @@ class SensorReporter internal constructor(
     // Never probe sysfs or I2C on proximity-absent profiles; never run blocking helper I/O on startup.
     private val stkRawPresent = profile.proximityDeclared != false && proximitySensor != null && stkRawReader.isPresent()
     private val stkI2cEligible = profile.proximityDeclared != false && proximitySensor != null && !stkRawPresent && runCatching(stkI2cNodePresent).getOrDefault(false)
-    private val proximityAcquisition = if (profile.proximityDeclared == false) ProximityAcquisition.ABSENT else proximityAcquisition(
+    /** The route that is read. [prepare] settles it, because a panel may hold a setup made for Android's sensor. */
+    @Volatile private var proximityAcquisition = if (profile.proximityDeclared == false) ProximityAcquisition.ABSENT else proximityAcquisition(
         hasVi530x = profile.hasVi530x,
         proximityGpio = proximityGpio,
         hasHal = proximitySensor != null,
@@ -217,7 +215,7 @@ class SensorReporter internal constructor(
         hasExCtlHuman = profile.hasExCtlHuman && exCtlHumanReader.isPresent(),
         hasStkI2c = stkI2cEligible,
     )
-    private val proximityPolicy = proximitySourcePolicy(
+    @Volatile private var proximityPolicy = proximitySourcePolicy(
         proximityAcquisition,
         proximitySensor?.reportingMode,
     )
@@ -245,8 +243,6 @@ class SensorReporter internal constructor(
     private var roomClimateExecutor: ScheduledExecutorService? = null
     private var gpioClient: GpioProximityClient? = null
     private var exCtlHumanClient: ExCtlHumanPresenceClient? = null
-    private var exCtlHumanLease: ExCtlHumanPresenceLease? = null
-    private var exCtlHumanWatchdog: Runnable? = null
     private var keyProximitySubscription: AutoCloseable? = null
     private var vi530xClient: Vi530xProximityClient? = null
     private var proximitySampleCount = 0
@@ -271,6 +267,8 @@ class SensorReporter internal constructor(
             val now = SystemClock.elapsedRealtime()
             if (stkScalarPoller?.expire(now) == true) deliverUnavailable(run)
             proximityRuntime?.tick(now, reportingSparse(), heldEvidence = canRetainStableHalReading())?.let { deliverProximity(it, run) }
+            // The first tick after setup may take up a calibration or mode changed during it.
+            updateLearnedEligibility()
             scheduleCalibrationTick()
         }
     }
@@ -372,20 +370,41 @@ class SensorReporter internal constructor(
     fun prepare() {
         if (proximityPrepared) return
         proximityPrepared = true
-        val isStkScalar = proximityAcquisition == ProximityAcquisition.STK_RAW || proximityAcquisition == ProximityAcquisition.STK_I2C
-        val initialTier = proximityAcquisitionTier(proximityAcquisition)
-        activeScalarTier = initialTier
-        proximityRuntime = ProximityCalibrationRuntime(
-            appContext, proximitySourceIdentity(), profileId = profile.id, profileRevision = profile.revision,
+        val kept = if (proximityAcquisition == ProximityAcquisition.STK_I2C) savedForAndroidsSensor() else null
+        if (kept != null) {
+            proximityAcquisition = ProximityAcquisition.ANDROID_HAL
+            proximityPolicy = proximitySourcePolicy(proximityAcquisition, proximitySensor?.reportingMode)
+        }
+        activeScalarTier = proximityAcquisitionTier(proximityAcquisition)
+        proximityRuntime = kept ?: calibrationRuntime(proximityAcquisition)
+        updateLearnedEligibility()
+        resolveLegacyPresence()
+    }
+
+    /**
+     * 1.0.x read the chip on the I2C bus through Android's sensor. A setup or touch learning made there fits only
+     * those readings, so a panel that has one goes on reading that sensor. Null when nothing was saved for it.
+     */
+    private fun savedForAndroidsSensor(): ProximityCalibrationRuntime? {
+        val android = calibrationRuntime(ProximityAcquisition.ANDROID_HAL)
+        if (android.wizardMode() != null || android.touchLearning() != null) return android
+        android.close()
+        return null
+    }
+
+    private fun calibrationRuntime(route: ProximityAcquisition): ProximityCalibrationRuntime {
+        val isStkScalar = route == ProximityAcquisition.STK_RAW || route == ProximityAcquisition.STK_I2C
+        return ProximityCalibrationRuntime(
+            appContext, proximitySourceIdentity(route), profileId = profile.id, profileRevision = profile.revision,
             when {
                 isStkScalar -> null
-                proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
+                route == ProximityAcquisition.EX_CTL_HUMAN -> ExCtlHumanPresenceReader.CALIBRATION
                 else -> profile.proximityCalibration
             },
             observedSourceMode = if (isStkScalar) ProximityCalibrationEngine.Mode.RANGED else null,
-            driftMargin = proximityDriftMargin(proximityAcquisition),
-            driftDeclaredRange = proximityDriftDeclaredRange(proximityAcquisition, proximitySensor?.maximumRange),
-            keepStoredInsideDriftBand = proximityKeepsStoredInsideDriftBand(proximityAcquisition),
+            driftMargin = proximityDriftMargin(route),
+            driftDeclaredRange = proximityDriftDeclaredRange(route, proximitySensor?.maximumRange),
+            keepStoredInsideDriftBand = proximityKeepsStoredInsideDriftBand(route),
             presenceMode = { config.presenceMode },
             onExplicitSave = { config.adoptHybridAfterSetup() },
             store = proximityModels(appContext),
@@ -394,17 +413,20 @@ class SensorReporter internal constructor(
                 Log.w(TAG, "bundled profile ids could not be listed; proximity saved under another profile is not carried", it)
                 emptyList()
             },
-            acquisitionTier = initialTier,
-            sensorAddress = stkI2cReader.lastAddress?.let { "0x${it.toString(16)}" } ?: proximitySourceIdentity(),
+            acquisitionTier = proximityAcquisitionTier(route),
+            sensorAddress = stkI2cReader.lastAddress?.let { "0x${it.toString(16)}" } ?: proximitySourceIdentity(route),
             halMaximumRange = proximitySensor?.maximumRange ?: 0f,
             waveIsScreenWake = {
                 io.panelassistant.android.gesture.PanelGestureRuntime.waveAction(config, true) ==
                     io.panelassistant.android.gesture.PanelGestures.WAKE
             },
             halProfile = profile.proximityCalibration,
+            // The kernel file, the I2C bus and Android all read the one chip Android lists; a start uses the first that answers.
+            sensorIdentity = when (route) {
+                ProximityAcquisition.STK_RAW, ProximityAcquisition.STK_I2C -> proximitySourceIdentity(ProximityAcquisition.ANDROID_HAL)
+                else -> proximitySourceIdentity(route)
+            },
         )
-        updateLearnedEligibility()
-        resolveLegacyPresence()
     }
 
     fun hasLight() = lightSensor != null
@@ -453,7 +475,8 @@ class SensorReporter internal constructor(
             proximityAcquisition == ProximityAcquisition.ANDROID_HAL && proximityRuntime?.observedRanged() == true
 
     /**
-     * [hasLearnedProximity] once it is settled: null before [prepare] has loaded the calibration, when the stored
+     * Whether proximity is described to Home Assistant; it outlasts [hasLearnedProximity] when a learned
+     * calibration loses confidence. Null before [prepare] has loaded the calibration, when the stored
      * calibration could not be read, and after the runtime has closed, when a false would only mean "not known".
      */
     @Synchronized
@@ -488,8 +511,11 @@ class SensorReporter internal constructor(
 
     fun proximityPresenceNear(): Boolean = proximityRuntime?.isPresenceNear() == true
 
-    /** Notify the service only when empirical signal-shape eligibility changes. Notifications carry no
-     *  truth: every active consumer re-reads this service-owned reporter before acting. */
+    fun reportedPresence(): Boolean? = proximityRuntime?.reportedPresence()
+
+    /** Notify the service only when [hasLearnedProximity] changes. Notifications carry no truth: every
+     *  active consumer re-reads this service-owned reporter before acting. A reset made after confidence
+     *  was already lost sends none; the session sees the withdrawn channels on its next pass. */
     fun setLearnedProximityListener(listener: (() -> Unit)?) {
         val current = hasLearnedProximity()
         synchronized(this) {
@@ -572,8 +598,6 @@ class SensorReporter internal constructor(
                         activeRun?.let(::deliverUnavailable)
                     } else sensorHandler?.postDelayed(onChangeProbeTimeout, ON_CHANGE_ACQUIRE_TIMEOUT_MS)
                 }
-            } else if (proximityAcquisition == ProximityAcquisition.EX_CTL_HUMAN) {
-                exCtlHumanClient?.requestFreshRead()
             }
             scheduleCalibrationTick()
         }
@@ -617,8 +641,9 @@ class SensorReporter internal constructor(
         if (hasProximity() && touchSubscription == null) {
             touchSubscription = runCatching {
                 subscribeToTouches {
-                    stkScalarPoller?.onDeliberateInteraction()
-                    proximityRuntime?.touch(SystemClock.elapsedRealtime(), woke = screenDark())
+                    val now = SystemClock.elapsedRealtime()
+                    stkScalarPoller?.onDeliberateInteraction(now)
+                    proximityRuntime?.touch(now, woke = screenDark())
                 }
             }.getOrNull()
         }
@@ -660,7 +685,7 @@ class SensorReporter internal constructor(
                         liveLux = lux
                         liveLuxAt = now
                         lightAvailability.reading()
-                        run.light(lux, now)
+                        run.light(lux, now, sensorHandler, shared = config.haExposed("illuminance"))
                     }
                     Sensor.TYPE_PROXIMITY -> if (activeScalarTier == ProximityAcquisitionTier.ANDROID_SCALAR ||
                         activeScalarTier == ProximityAcquisitionTier.ANDROID_BINARY) {
@@ -765,37 +790,14 @@ class SensorReporter internal constructor(
     }
 
     private fun startExCtlHuman(run: SensorRunCallbacks, handler: Handler) {
-        val lease = ExCtlHumanPresenceLease()
-        exCtlHumanLease = lease
-        // A blocked sysfs read must not retain readiness. This handler watchdog is independent of
-        // both read completion and whether the calibration runtime currently needs gesture ticks.
-        val watchdog = object : Runnable {
-            override fun run() {
-                if (!run.isOpen() || activeRun !== run) return
-                if (lease.expire(SystemClock.elapsedRealtime())) deliverUnavailable(run)
-                handler.postDelayed(this, 100L)
-            }
-        }
-        exCtlHumanWatchdog = watchdog
-        handler.postDelayed(watchdog, 100L)
-        val onSample: (Float, Long) -> Unit = { raw, startedAt ->
+        val onSample: (Float) -> Unit = { raw ->
             handler.post {
-                if (!run.isOpen() || activeRun !== run) return@post
-                val now = SystemClock.elapsedRealtime()
-                val admitted = exCtlReadWithinDeadline(raw, startedAt, now)
-                if (admitted == null) {
-                    lease.markUnavailable()
-                    deliverUnavailable(run)
-                } else {
-                    lease.markFresh(now)
-                    handleProximity(admitted, run)
-                }
+                if (run.isOpen() && activeRun === run) handleProximity(raw, run)
             }
         }
         val onUnavailable: () -> Unit = {
             handler.post {
                 if (!run.isOpen() || activeRun !== run) return@post
-                lease.markUnavailable()
                 deliverUnavailable(run)
             }
         }
@@ -1111,8 +1113,8 @@ class SensorReporter internal constructor(
         listener?.invoke()
     }
 
-    private fun proximitySourceIdentity(): String {
-        val acquisition = when (proximityAcquisition) {
+    private fun proximitySourceIdentity(route: ProximityAcquisition = proximityAcquisition): String {
+        val acquisition = when (route) {
             ProximityAcquisition.STK_RAW -> StkRawProximityReader.SOURCE_IDENTITY
             ProximityAcquisition.STK_I2C -> StkI2cProximityReader.SOURCE_IDENTITY
             ProximityAcquisition.VI530X -> "helper-vi530x"
@@ -1165,10 +1167,6 @@ class SensorReporter internal constructor(
         humidityActivation = null
         gpioClient?.stop()
         gpioClient = null
-        exCtlHumanWatchdog?.let { sensorHandler?.removeCallbacks(it) }
-        exCtlHumanWatchdog = null
-        exCtlHumanLease?.close()
-        exCtlHumanLease = null
         exCtlHumanClient?.stop()
         exCtlHumanClient = null
         keyProximitySubscription?.close()

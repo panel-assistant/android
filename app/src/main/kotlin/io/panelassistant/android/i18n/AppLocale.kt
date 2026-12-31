@@ -15,9 +15,6 @@ object AppLocale {
         listOf(ENGLISH, "de", "fr", "it", "es", "zh-Hans", "nl", "pl", "uk", "cs", "pt-BR") +
             REVIEWED_EARLY_ACCESS_LOCALES
 
-    /** The original machine-preview locales can still show ordinary drafts. */
-    val EARLY_ACCESS_LOCALES: Set<String> = setOf("nl", "pl", "uk", "cs", "pt-BR")
-
     /**
      * Resolve every admitted signal in the configured precedence order. Query/browser choice wins,
      * followed by a non-automatic panel setting, the connected Home Assistant user's language, the

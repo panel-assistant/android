@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Senzorul nu poate detecta în mod fiabil că stai aici, așa că detectarea prezenței rămâne dezactivată. Ține mâinile coborâte.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Senzorul nu a putut detecta în mod fiabil că te afli în locul din care folosești de obicei panoul, așa că detectarea prezenței va rămâne dezactivată. Rămâi acolo și ține mâinile coborâte. În continuare voi testa gestul de apropiere a mâinii.</string>
     <string name="proximity_wizard_review_wave_only">Detectarea prezenței nu este disponibilă.\nGestul de trezire a fost verificat.</string>
-    <string name="proximity_wizard_review_neither">Nici detectarea prezenței, nici gestul de trezire nu au putut fi verificate. Setările anterioare vor fi păstrate.</string>
     <string name="proximity_wizard_saved_wave_only">Setările pentru gestul de trezire au fost salvate.\nDetectarea prezenței nu este disponibilă.</string>
     <string name="proximity_wizard_prepare">Pregătește-te</string>
     <string name="proximity_wizard_prepare_hint">Pasul următor începe automat.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Setările de proximitate au fost salvate</string>
     <string name="proximity_wizard_saving">Se salvează calibrarea…</string>
     <string name="proximity_wizard_saving_hint">Așteaptă până se salvează setările.</string>
-    <string name="proximity_wizard_saved_hint">Trezirea prin gest folosește aceste setări când este activată. Trezirea prin atingere rămâne disponibilă.</string>
-    <string name="proximity_wizard_cancelled">Configurare anulată</string>
+    <string name="proximity_wizard_saved_hint">Trezirea prin gest folosește aceste setări când este activată.</string>
     <string name="proximity_wizard_unchanged">Setările anterioare de proximitate au fost păstrate.</string>
     <string name="proximity_wizard_timed_out">Timpul alocat configurării a expirat</string>
-    <string name="proximity_wizard_failed">Senzorul nu a putut fi verificat</string>
     <string name="proximity_wizard_unavailable">Configurarea nu mai este activă</string>
-    <string name="proximity_wizard_unavailable_hint">Your previous settings have been kept. You can start setup again from the configuration page.</string>
     <string name="proximity_wizard_binary">Senzorul indică doar dacă există ceva aproape sau dacă spațiul este liber. Distanța de detecție nu poate fi reglată.</string>
     <string name="proximity_wizard_progress">Verificări trecute: %1$d din %2$d</string>
     <string name="proximity_wizard_time">Timp rămas: %1$d s</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Salvează</string>
     <string name="proximity_wizard_cancel">Anulează</string>
     <string name="proximity_wizard_done">Gata</string>
-    <string name="proximity_wizard_action_failed">That step could not be completed. Your previous settings are safe.</string>
     <string name="proximity_wizard_speech_waiting">Apropie o mână de panou și apoi îndepărteaz-o. Verific dacă senzorul răspunde.</string>
     <string name="proximity_wizard_speech_intro">Voi învăța unde stai de obicei, apoi voi testa apropierea rapidă a mâinii pentru a trezi panoul. Urmărește valoarea brută afișată cu cifre mari pentru a afla intervalul de detecție util al senzorului. Apasă pe Pornește când ești gata.</string>
     <string name="proximity_wizard_speech_intro_binary">Acest senzor raportează doar dacă există ceva aproape sau dacă spațiul este liber, așa că distanța de detecție nu poate fi reglată. Voi verifica ce semnal înseamnă „aproape” și dacă senzorul detectează fiabil prezența și gesturile de trezire. Apasă pe Pornește când ești gata.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Atât prezența, cât și gesturile de trezire au fost verificate. Alege Salvează pentru a folosi aceste măsurători sau Anulează pentru a păstra setările anterioare.</string>
     <string name="proximity_wizard_speech_review_presence">Prezența a fost verificată, dar gestul separat de trezire nu a putut fi verificat. Alege Salvează pentru a folosi detectarea prezenței sau Anulează pentru a păstra setările anterioare.</string>
     <string name="proximity_wizard_speech_review_wave">Gestul de trezire a fost verificat, dar prezența în poziția obișnuită nu a putut fi verificată. Alege Salvează pentru a folosi trezirea prin gest sau Anulează pentru a păstra setările anterioare.</string>
-    <string name="proximity_wizard_speech_review_neither">Nu am putut verifica dacă prezența și gesturile de trezire sunt detectate în mod fiabil. Setările anterioare vor fi păstrate.</string>
-    <string name="proximity_wizard_speech_saved_both">Setările de proximitate au fost salvate. Detectarea prezenței și trezirea prin gest pot folosi acum aceste măsurători. Trezirea prin atingere rămâne disponibilă.</string>
-    <string name="proximity_wizard_speech_saved_presence">Setările de detectare a prezenței au fost salvate. Un gest separat de trezire nu a fost disponibil. Trezirea prin atingere rămâne disponibilă.</string>
-    <string name="proximity_wizard_speech_saved_wave">Setările pentru gestul de trezire au fost salvate. Detectarea prezenței în poziția obișnuită nu a fost disponibilă. Trezirea prin atingere rămâne disponibilă.</string>
-    <string name="proximity_wizard_speech_cancelled">Configurarea a fost anulată. Setările anterioare de proximitate au rămas neschimbate.</string>
-    <string name="proximity_wizard_speech_timed_out">Timpul alocat configurării a expirat înainte să poată fi verificat senzorul. Setările anterioare de proximitate au rămas neschimbate.</string>
-    <string name="proximity_wizard_speech_failed">Nu am putut verifica senzorul în mod fiabil. Setările anterioare de proximitate au rămas neschimbate.</string>
+    <string name="proximity_wizard_speech_saved_both">Setările de proximitate au fost salvate. Detectarea prezenței și trezirea prin gest pot folosi acum aceste măsurători.</string>
+    <string name="proximity_wizard_speech_saved_presence">Setările de detectare a prezenței au fost salvate. Un gest separat de trezire nu a fost disponibil.</string>
+    <string name="proximity_wizard_speech_saved_wave">Setările pentru gestul de trezire au fost salvate. Detectarea prezenței în poziția obișnuită nu a fost disponibilă.</string>
     <string name="proximity_wizard_raw_label">Valoare brută în timp real</string>
     <string name="proximity_wizard_raw_waiting">se așteaptă o valoare de la senzor</string>
+    <string name="proximity_wizard_review_nothing_to_save">Senzorul nu a putut detecta când ai stat aici sau ai făcut un semn cu mâna, așa că nu e nimic de salvat. Setările anterioare rămân neschimbate. Pentru a reîncerca, apasă Anulează și reia configurarea din Configurează.</string>
+    <string name="proximity_wizard_stopped">Configurare oprită</string>
+    <string name="proximity_wizard_not_finished">Configurarea nu a putut fi finalizată</string>
+    <string name="proximity_wizard_run_again_hint">Pentru a relua configurarea, deschide Configurează, caută Prezență și activarea ecranului și selectează Configurează senzorul de proximitate pe panou.</string>
+    <string name="proximity_wizard_last_tap_pending">Panoul încă procesează ultima atingere. Așteaptă puțin, apoi apasă din nou dacă nu se schimbă nimic.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Nu am putut detecta când ai stat aici sau ai făcut un semn cu mâna, așa că nu e nimic de salvat. Setările anterioare rămân neschimbate. Pentru a reîncerca, selectează Anulează și reia configurarea.</string>
+    <string name="proximity_wizard_speech_stopped">Configurarea s-a oprit. Setările de proximitate anterioare au rămas neschimbate.</string>
+    <string name="proximity_wizard_speech_took_too_long">Configurarea a durat mai mult de cinci minute și s-a oprit. Setările de proximitate anterioare au rămas neschimbate. Selectează Reîncearcă pentru a începe din nou.</string>
+    <string name="proximity_wizard_speech_not_finished">Configurarea nu a putut fi finalizată. Setările de proximitate anterioare au rămas neschimbate. Selectează Reîncearcă pentru a încerca din nou.</string>
 </resources>

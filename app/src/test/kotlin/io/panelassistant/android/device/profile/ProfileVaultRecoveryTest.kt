@@ -6,8 +6,11 @@ import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -90,7 +93,7 @@ class ProfileVaultRecoveryTest {
     }
 
     /** A persistence whose write lands half the bytes and then fails, as a power cut or full disk would. */
-    private object TornWrites : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+    private object TornWrites : DurableFiles by DeviceFiles {
         override fun writeAndSync(file: java.io.File, bytes: ByteArray) {
             file.writeBytes(bytes.copyOf(bytes.size / 2))
             throw IOException("write interrupted")
@@ -247,13 +250,13 @@ class ProfileVaultRecoveryTest {
         val preview = importer.preview(current)
         var result: ProfileMutation? = null
         val thread = Thread { result = importer.importProfile(current, preview.previewToken!!) }
-        val racing = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        val racing = object : DurableFiles by DeviceFiles {
             override fun atomicRename(source: File, target: File): Boolean {
                 if (target == File(imported, name) && thread.state == Thread.State.NEW) {
                     thread.start()
                     thread.join(1_000)
                 }
-                return FileProfileRevisionPersistence.atomicRename(source, target)
+                return DeviceFiles.atomicRename(source, target)
             }
         }
         EntityCatalogStorePreOpen.retryPendingProfileRestore(directory, racing)
@@ -292,6 +295,18 @@ class ProfileVaultRecoveryTest {
         assertEquals("the opened panel starts on its pin: ${recovered.issues}", ref, recovered.summary.ref)
     }
 
+    @Test fun aProfileStaysOwedWhileItsCopyCannotBeReadJustNow() {
+        val name = "one/aa.yaml"
+        val copy = checkNotNull(ConfigVault.write(vaultDir, ConfigVault.Export(listOf(row), mapOf(name to "first")), 1000L))
+        val bytes = copy.readBytes()
+        assertTrue(EntityCatalogStorePreOpen.markProfileRestorePending(directory, listOf(name)))
+        RandomAccessFile(copy, "rw").use { it.setLength(3L shl 30) }
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        copy.writeBytes(bytes)
+        EntityCatalogStorePreOpen.retryPendingProfileRestore(directory)
+        assertEquals("first", File(imported, name).readText())
+    }
+
     @Test fun aProfilePutBackIsNoLongerOwedSoDeletingItLaterSticks() {
         val one = "one/aa.yaml"
         val two = "two/bb.yaml"
@@ -311,9 +326,9 @@ class ProfileVaultRecoveryTest {
     }
 
     /** Refuses to put the owed record in place, as a full or unwritable vault directory would. */
-    private object UnrecordableDebt : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+    private object UnrecordableDebt : DurableFiles by DeviceFiles {
         override fun atomicRename(source: File, target: File) =
-            target.name != "profile-restore-pending" && FileProfileRevisionPersistence.atomicRename(source, target)
+            target.name != "profile-restore-pending" && DeviceFiles.atomicRename(source, target)
     }
 
     /**
@@ -335,7 +350,7 @@ class ProfileVaultRecoveryTest {
                 "directory at its name" -> File(imported, profile).apply { assertTrue(mkdirs()) }
                 else -> null
             }
-            val persistence = if (recordFails) UnrecordableDebt else FileProfileRevisionPersistence
+            val persistence = if (recordFails) UnrecordableDebt else DeviceFiles
             var committed = false
             val outcome = runCatching {
                 EntityCatalogStorePreOpen.restoreProfilesAroundRows(directory, vaulted, persistence) { committed = true }
@@ -381,11 +396,11 @@ class ProfileVaultRecoveryTest {
         assertEquals("nothing was created outside", emptyList<String>(), outside.list().orEmpty().toList())
     }
 
-    private class Recording : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+    private class Recording : DurableFiles by DeviceFiles {
         val created = mutableListOf<File>()
         val synced = mutableListOf<File>()
-        override fun createDirectory(directory: File) = FileProfileRevisionPersistence.createDirectory(directory).also { created += directory }
-        override fun syncDirectory(directory: File) { FileProfileRevisionPersistence.syncDirectory(directory); synced += directory }
+        override fun createDirectory(directory: File) = DeviceFiles.createDirectory(directory).also { created += directory }
+        override fun syncDirectory(directory: File) { DeviceFiles.syncDirectory(directory); synced += directory }
     }
 
     @Test fun eachDirectoryARestoreCreatesIsSyncedIntoItsParent() {

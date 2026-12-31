@@ -3,9 +3,12 @@ package io.panelassistant.android
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -14,6 +17,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import io.panelassistant.android.dashboard.SettingsBeforeVersion1
 import io.panelassistant.android.security.LocalApprovalBroker
 import io.panelassistant.android.security.PendingApproval
 import io.panelassistant.android.util.GuardDbMaintenance
@@ -21,14 +25,11 @@ import io.panelassistant.android.util.GuardDbMaintenanceClient
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import java.util.concurrent.Executors
 
-internal fun redirectToGuardDbMaintenanceIfRequired(activity: Activity): Boolean {
-    if (!GuardDbProcessAdmission.maintenanceRequired() || activity is GuardDbMaintenanceActivity) return false
-    activity.startActivity(
-        Intent(activity, GuardDbMaintenanceActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-    )
-    activity.finish()
-    return true
+/** The screen to show instead of any other while the database may not be opened, or null when it may. */
+private fun screenInsteadOfDatabase(activity: Activity): Class<out Activity>? = when {
+    GuardDbProcessAdmission.maintenanceRequired() -> GuardDbMaintenanceActivity::class.java
+    SettingsBeforeVersion1.present(activity) -> SettingsBeforeVersion1Activity::class.java
+    else -> null
 }
 
 /**
@@ -50,11 +51,47 @@ internal class GuardDbActivityMaintenanceFence {
         return true
     }
 
-    fun stop(activity: Activity): Boolean = stop(
-        maintenanceRequired = GuardDbProcessAdmission.maintenanceRequired() &&
-            activity !is GuardDbMaintenanceActivity,
-        redirect = { redirectToGuardDbMaintenanceIfRequired(activity) },
-    )
+    fun stop(activity: Activity): Boolean {
+        val screen = if (redirected) null else screenInsteadOfDatabase(activity)
+        return stop(maintenanceRequired = screen != null) {
+            activity.startActivity(
+                Intent(activity, screen).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            )
+            activity.finish()
+        }
+    }
+}
+
+/** Says why the app has not started on settings from before 1.0. Reads no setting and opens no database. */
+class SettingsBeforeVersion1Activity : AppCompatActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        supportActionBar?.hide()
+        val margin = PanelTokens.dp(20, resources.displayMetrics.density)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(margin, margin, margin, margin)
+        }
+        content.addView(TextView(this).apply {
+            setText(R.string.settings_before_version_1)
+            textSize = 18f
+        })
+        // The way out where this app is the home screen and the panel shows no other.
+        content.addView(Button(this).apply {
+            isAllCaps = false
+            setText(R.string.open_app_settings)
+            setOnClickListener {
+                val page = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                runCatching { startActivity(page) }.onFailure { Log.w("ha-paneld", "could not open Android's app settings", it) }
+            }
+        })
+        setSwipeContentView(ScrollView(this).apply { addView(content) })
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(this, isTopResumedActivity)
+    }
 }
 
 /** Native approval surface which never constructs Config, WebView, or a SQLite owner. */
@@ -63,6 +100,7 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var status: TextView
     private lateinit var approvals: LinearLayout
+    private var drawnApprovals: List<PendingApproval>? = null
     private val refresh = object : Runnable {
         override fun run() {
             refreshState()
@@ -82,7 +120,7 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
                 textSize = 22f
             })
             addView(TextView(this@GuardDbMaintenanceActivity).apply {
-                setText(R.string.guard_db_intro)
+                setText(R.string.guard_db_do_not_restart)
                 textSize = 15f
                 setPadding(0, dp(12), 0, dp(12))
             })
@@ -94,7 +132,7 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
             }
             addView(approvals)
         }
-        setContentView(ScrollView(this).apply { addView(content) })
+        setSwipeContentView(ScrollView(this).apply { addView(content) })
     }
 
     override fun onResume() {
@@ -105,6 +143,11 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
     override fun onPause() {
         main.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        io.panelassistant.android.control.OwnScreenForeground.setActivityInFront(this, isTopResumedActivity)
     }
 
     override fun onDestroy() {
@@ -136,6 +179,9 @@ class GuardDbMaintenanceActivity : AppCompatActivity() {
     }
 
     private fun renderApprovals(pending: List<PendingApproval>) {
+        // Read every second: only a changed list is drawn, so a button in it keeps its focus and its press.
+        if (pending == drawnApprovals) return
+        drawnApprovals = pending
         approvals.removeAllViews()
         approvals.addView(TextView(this).apply {
             setText(if (pending.isEmpty()) R.string.no_pending_physical_approval else R.string.pending_physical_approval)

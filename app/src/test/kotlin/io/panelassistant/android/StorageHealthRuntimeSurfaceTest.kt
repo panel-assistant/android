@@ -57,27 +57,25 @@ class StorageHealthRuntimeSurfaceTest {
             )
         }
 
-        val critical = storageHealthNotificationDecision(
-            snapshot(StorageHealthSeverity.CRITICAL, usableBytes = 42L * 1024L * 1024L),
-        ) as StorageHealthNotificationDecision.Show
-        assertEquals("Panel storage/database pressure critical", critical.title)
-        assertTrue(critical.body.contains("42 MiB filesystem free"))
-        assertTrue(critical.body.contains("WAL growth"))
-        val unknownCapacity = storageHealthNotificationDecision(
-            snapshot(StorageHealthSeverity.CRITICAL).copy(usableBytes = 0L, totalBytes = 0L, usedPercent = null),
-        ) as StorageHealthNotificationDecision.Show
-        assertFalse(unknownCapacity.body.contains("MiB filesystem free"))
-        assertTrue(unknownCapacity.body.contains("WAL growth"))
+        val mib = 1024L * 1024L
+        fun critical(usableBytes: Long, totalBytes: Long, usedPercent: Double?, walBytes: Long) =
+            storageHealthNotificationDecision(
+                snapshot(StorageHealthSeverity.CRITICAL).copy(
+                    usableBytes = usableBytes, totalBytes = totalBytes, usedPercent = usedPercent, walBytes = walBytes,
+                ),
+            )
+        val storage = StorageHealthNotificationDecision.Show(databaseFileOnly = false)
+        val databaseFile = StorageHealthNotificationDecision.Show(databaseFileOnly = true)
+        assertEquals("a full panel", storage, critical(42L * mib, 8_000L * mib, 99.0, 0L))
+        assertEquals("a full panel with a large file is still full", storage, critical(42L * mib, 8_000L * mib, 99.0, 200L * mib))
+        assertEquals("a large file with room to spare", databaseFile, critical(4_000L * mib, 8_000L * mib, 50.0, 200L * mib))
+        assertEquals("a large file with free space unknown", databaseFile, critical(0L, 0L, null, 200L * mib))
+        assertEquals("a lost reading blames neither", StorageHealthNotificationDecision.KeepExisting, critical(0L, 0L, null, 0L))
 
         for (kind in StorageDatabaseFailureKind.entries) {
-            val decision = storageHealthNotificationDecision(
-                snapshot(StorageHealthSeverity.DATABASE_FAILURE, failureKind = kind)
-                    .copy(databaseFailureOperation = "/data/user/0/private.db write"),
-            ) as StorageHealthNotificationDecision.Show
-            assertEquals("Panel database needs attention", decision.title)
-            assertTrue(decision.body.contains("Panel Assistant"))
-            assertFalse(decision.body.contains("/data/"))
-            assertFalse(decision.body.contains("private.db"))
+            assertEquals(storage, storageHealthNotificationDecision(
+                snapshot(StorageHealthSeverity.DATABASE_FAILURE, failureKind = kind).copy(walBytes = 200L * mib),
+            ))
         }
     }
 
@@ -180,26 +178,15 @@ class StorageHealthRuntimeSurfaceTest {
         assertEquals("unknown", json.getString("auto_vacuum"))
     }
 
-    @Test fun theNotificationNamesTheFailingOperation() {
-        val decision = storageHealthNotificationDecision(
-            snapshot(
-                severity = StorageHealthSeverity.DATABASE_FAILURE,
-                failureKind = StorageDatabaseFailureKind.UNKNOWN,
-            ).copy(databaseFailureOperation = "catalog-maintenance"),
-        ) as StorageHealthNotificationDecision.Show
+    @Test fun theNotificationDetailNamesTheOperationWithoutPathsOrData() {
+        fun label(operation: String?) =
+            snapshot(StorageHealthSeverity.DATABASE_FAILURE, failureKind = StorageDatabaseFailureKind.UNKNOWN)
+                .copy(databaseFailureOperation = operation).databaseFailureOperationLabel
 
-        assertTrue(decision.body.contains("during catalog-maintenance"))
-    }
-
-    @Test fun theNotificationOmitsTheClauseWhenNoOperationWasRecorded() {
-        val decision = storageHealthNotificationDecision(
-            snapshot(
-                severity = StorageHealthSeverity.DATABASE_FAILURE,
-                failureKind = StorageDatabaseFailureKind.UNKNOWN,
-            ),
-        ) as StorageHealthNotificationDecision.Show
-
-        assertFalse("an absent operation must not leave a dangling clause", decision.body.contains("during"))
+        assertEquals("catalog-maintenance", label("catalog-maintenance"))
+        assertEquals("no operation, no detail", null, label(null))
+        val unknown = label("/data/user/0/private.db write").orEmpty()
+        assertFalse(unknown, unknown.contains("/data/") || unknown.contains("private.db"))
     }
 
     private fun snapshot(

@@ -98,6 +98,30 @@ class HaExactEntityStreamOwnerTest {
         owner.close()
     }
 
+    @Test fun `a connection opened as its request is withdrawn is closed`() = runTest {
+        val connection = FakeConnection()
+        lateinit var owner: HaExactEntityStreamOwner
+        owner = HaExactEntityStreamOwner(
+            scope = this,
+            auth = HaApiSessionProvider { HaApiSession("https://ha.example", "token", owner = OWNER) },
+            transport = object : HaExactEntityStreamTransport {
+                override suspend fun subscribe(baseUrl: String, accessToken: String, entityIds: Set<String>): HaExactEntityConnection {
+                    owner.replaceAmbientSource(null)
+                    return connection
+                }
+                override suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject? = null
+            },
+            // A dispatcher of its own, as in the app: the result is handed back, and a cancel can drop it there.
+            workerDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        owner.replaceAmbientSource(ENTITY_A)
+        runCurrent()
+
+        assertEquals(1, connection.closeCount)
+        owner.close()
+    }
+
     @Test fun `presence snapshot retains an ON marker after final state returns OFF`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val connection = FakeConnection()

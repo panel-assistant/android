@@ -30,7 +30,9 @@
   // "METHOD path" or ["METHOD path", options]. Options: b = POST body ("form" default, "json", "raw":
   // args.blob or args.body is the body and the other args go to the query), q = args sent in the query of
   // a POST, h = {arg: request header}, H = fixed request headers, f = fixed args, t = raw body type,
-  // c = let the browser cache the answer as the route's headers allow.
+  // c = let the browser cache the answer as the route's headers allow,
+  // d = always plain HTTP to the panel serving the page: a route that answers only on the panel itself and is
+  // no registered operation, so neither the socket nor the sidebar relay can carry it.
   // A route that answers an HTML form page unless asked for JSON; the socket door always asks for JSON.
   var JSON_ANSWER = { Accept: "application/json" };
   var ROUTES = {
@@ -67,6 +69,7 @@
     "config.export": "GET config/export",
     "config.import": ["POST config/import", { b: "raw" }],
     "config.revisions": "GET config/revisions", "config.revisions.restore": "POST config/revisions/{id}/restore",
+    "dashboard.card_costs": "POST dashboard/card-costs",
     "dashboard.clear_storage": "POST dashboard/clear-storage",
     "dashboard.entities": "GET dashboard/entities", "dashboard.entities.sync": "GET dashboard/entities/sync",
     "dashboard.entities.issues": "GET dashboard/entities/issues",
@@ -120,15 +123,18 @@
     "setup.home_dashboard": "POST setup/home-dashboard", "setup.identity": "POST setup/identity",
     "status": "GET status",
     "tame": ["POST tame", { H: JSON_ANSWER }], "tame.record": "POST tame/record", "tame.suggest": "GET tame/suggest",
-    "uninstall": "POST uninstall", "updates.ignore": "POST updates/ignore",
+    "uninstall": "POST uninstall",
     "voice.microphone": "GET voice/microphone", "voice.pipelines": "GET voice/pipelines",
     "voice.wake_words": "GET voice/wake-words", "voice.wake_words.set": ["POST voice/wake-words", { b: "json" }],
     "voice.test": "POST voice/test",
     "voice.diagnostics": "GET voice/diagnostics",
+    "voice.diagnostics.audio": ["GET voice/diagnostics/audio", { H: { "X-Voice-UI": "1" } }],
     "voice.diagnostics.set": ["POST voice/diagnostics", { H: { "X-Voice-UI": "1" } }],
+    "wifi.status": ["GET wifi/status", { d: 1 }], "wifi.scan": ["POST wifi/scan", { b: "json", d: 1 }],
+    "wifi.join": ["POST wifi/join", { b: "json", d: 1 }], "wifi.forget": ["POST wifi/forget", { b: "json", d: 1 }],
   };
-  // Channel commands the HTTP implementation can carry: action channels post to /action; every other
-  // channel is a setting key and posts to /config.
+  // Channel commands the HTTP implementation can carry: action channels post to /action,
+  // setting keys to /config. Live volume is only available over the socket or relay.
   var ACTION_CHANNELS = { reload: 1, reboot: 1 };
 
   // ---- Subscription families (20.4), exactly as the panel defines them (ManageFamilies in
@@ -156,10 +162,13 @@
   // panel sends crosses its own uplink first (a screenshot is about 1 MB on a large screen), which on a slow or
   // remote link takes longer than ten seconds, and Panel Assistant stops waiting at the deadline.
   var LONG_DEADLINE_MS = {
-    backup: 120000, restore: 120000, "config.import": 120000, "install.apk": 120000,
+    backup: 120000, restore: 120000, "config.import": 120000, "install.apk": 120000, "install.apk.from_url": 120000,
+    hand_back_home: 120000, // waits for taming in progress, then runs slow commands
     screenshot: 120000, "config.export": 120000, "dashboard.entities.export": 120000,
     // Building the report and the upload's own connect and read timeouts (SupportReport.kt), with headroom.
     support_report: 40000,
+    // A wake-word download, which the panel fetches from the internet before it answers.
+    "voice.wake_words.set": 120000,
   };
   var BLOB_LIMIT = 256 * 1024;
 
@@ -286,6 +295,7 @@
         });
       });
     }
+    if (channel === "volume") return Promise.resolve({ outcome: "refused", code: "not_commandable" });
     var settings = {}; settings[channel] = value;
     return this.request("settings", settings);
   };
@@ -407,10 +417,11 @@
       self.ready = false;
       self.subs = {};
       var pending = self.pending; self.pending = {};
+      var unsent = self.queue.map(function (entry) { return entry.id; });
       self.queue = []; // every queued request belongs to a waiter rejected below; subscriptions reopen on reconnect
       Object.keys(pending).forEach(function (id) {
         if (pending[id].timer) clearTimeout(pending[id].timer);
-        pending[id].reject(new Error("panel socket closed"));
+        pending[id].reject(new Error(unsent.indexOf(id) >= 0 ? unreachableText() : failureText("shell.connection.lost", "The connection to the panel was lost before it answered. Reload this page, then check the result before you try again.")));
       });
       self.live.forEach(function (sub) {
         sub.id = null; sub.opening = false;
@@ -466,7 +477,7 @@
       waiter.timer = setTimeout(function () {
         delete self.pending[message.command_id];
         self.queue = self.queue.filter(function (entry) { return entry.id !== message.command_id; });
-        reject(new Error("no answer from the panel"));
+        reject(new Error(unreachableText()));
       }, deadline + 5000);
       self.send(message);
     });
@@ -486,8 +497,10 @@
       var attachment = /^attachment/i.test((reply.headers && reply.headers["content-disposition"]) || "");
       var type = String(blob.type || "").toLowerCase();
       return fetch(blob.url, { cache: "no-store" }).then(function (response) {
-        if (!response.ok) throw new Error("blob download failed");
+        if (!response.ok) throw new Error(response.status);
         return attachment || !type ? response.blob() : readBody(response, type);
+      }).catch(function () {
+        throw new Error(failureText("shell.connection.download_failed", "The panel answered, but the result could not be downloaded. Try again."));
       }).then(function (body) { reply.result = body; return reply; });
     });
   };
@@ -593,6 +606,10 @@
     };
   }
 
+  // These reach the page as the reason a request failed, alone or after the page's own line.
+  function failureText(key, english) { return window.HaI18n && window.HaI18n.t ? window.HaI18n.t(key, english) : english; }
+  function unreachableText() { return failureText("shell.connection.unreachable", "This did not reach the panel, so nothing was changed. Check that the panel is on and connected to your network, then try again."); }
+
   // 20.5 reader-to-panel: a Blob in args.blob is uploaded through blob.upload first and replaced by its
   // reference. Text bodies (args.body) under the frame limit ride the request itself.
   function uploadBlobArgs(transport, args) {
@@ -608,9 +625,11 @@
       var ref = { size: bytes.length, sha256: sha256Hex(bytes), type: bytesBlob.type || "application/octet-stream" };
       return transport.request("blob.upload", ref).then(function (reply) {
         var target = reply.result && (reply.result.url || (reply.result.blob && reply.result.blob.url));
-        if (reply.outcome !== "applied" || !target) throw new Error("blob upload refused");
-        return fetch(target, { method: "PUT", body: bytes, headers: { "Content-Type": ref.type } }).then(function (response) {
-          if (!response.ok) throw new Error("blob upload failed");
+        if (reply.outcome !== "applied" || !target) {
+          throw Object.assign(new Error((reply.result && reply.result.message) || failureText("shell.connection.upload_failed", "The file could not be sent to the panel, so nothing was changed. Try again.")), { reply: reply });
+        }
+        return fetch(target, { method: "PUT", body: bytes, headers: { "Content-Type": ref.type } }).catch(function () { return { ok: false }; }).then(function (response) {
+          if (!response.ok) throw new Error(failureText("shell.connection.upload_failed", "The file could not be sent to the panel, so nothing was changed. Try again."));
           ref.url = target;
           copy.blob = ref;
           return copy;
@@ -750,7 +769,7 @@
       api.request(name, args).then(function (reply) {
         if (reply.outcome === "applied") { location.reload(); return; }
         var body = reply.result || {};
-        var text = body.message || body.error || reply.code || reply.outcome;
+        var text = body.message || failureText("shell.form.refused", "The panel did not confirm this change. Reload this page and check it before you try again.");
         if (status) status.textContent = text; else window.alert(text);
       }, function (error) {
         if (status) status.textContent = String(error && error.message || error); else window.alert(String(error && error.message || error));
@@ -759,7 +778,10 @@
   }
 
   var api = {
-    request: function (op, args, options) { return transport().request(op, args || {}, options); },
+    request: function (op, args, options) {
+      var r = route(op);
+      return (r && r.options.d ? new HttpTransport() : transport()).request(op, args || {}, options);
+    },
     command: function (channel, value) { return transport().command(channel, value); },
     subscribe: subscribe,
     close: function () {

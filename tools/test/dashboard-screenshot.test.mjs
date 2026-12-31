@@ -1,10 +1,11 @@
 // The Dashboard's screenshot card: the overlay, taps through it, capture failures, and in the sidebar the last
 // capture shown through the transport while a live one is taken.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { browserTest, chrome, json, startHarness as startHarnessWith } from './fixtures/browser-harness.mjs';
 import { initialScreenshot } from './fixtures/screenshot-images.mjs';
 import { screenshotFixture, screenshotRoutes } from './fixtures/dashboard-screenshot.mjs';
+import { tabTo } from './fixtures/keyboard.mjs';
 
 const startHarness = (routes, pageFixture) => startHarnessWith(routes, pageFixture);
 
@@ -182,7 +183,7 @@ browserTest('Tap admission failure retains the image and does not capture or ret
   const original = await page.locator('#shotcard img').getAttribute('src');
   await page.locator('#shotcard .shot').click();
   await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
-  await page.getByText('Tap was not accepted.').waitFor({ timeout: 2000 });
+  await page.getByText('This page can only view the panel').waitFor({ timeout: 2000 });
   assert.equal(await page.locator('#shotcard img').getAttribute('src'), original);
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 1);
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 0);
@@ -212,14 +213,49 @@ browserTest('The local socket reports admission refusals without retrying a tap 
   const original = await page.locator('#shotcard img').getAttribute('src');
   await page.locator('#shotcard .shot').click();
   await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
-  await page.getByText('Tap was not accepted.').waitFor({ timeout: 2000 });
+  await page.getByText('This page can only view the panel').waitFor({ timeout: 2000 });
   assert.equal(await page.locator('#shotcard img').getAttribute('src'), original);
   assert.equal(ops.filter((op) => op === 'input').length, 1);
   assert.equal(ops.filter((op) => op === 'screenshot').length, 0);
   assert.deepEqual(calls, []);
   await page.getByRole('button', { name: 'Close' }).click();
   await page.getByRole('button', { name: 'Show dashboard' }).click();
-  await page.getByText('Action failed (HTTP 403).').waitFor({ timeout: 2000 });
+  await page.locator('#ctlmsg', { hasText: 'This page can only view the panel' }).waitFor({ timeout: 2000 });
+});
+
+browserTest('Controls and remote debugging say what is known when the panel refuses, fails or does not answer', async (t) => {
+  const harness = await startHarness(screenshotRoutes({}), () => screenshotFixture()
+    .replace('<body>', '<body data-ui-socket="ui">'));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(3_000);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  let answer = { outcome: 'applied', result: {} };
+  await page.routeWebSocket('**/ui', (socket) => {
+    socket.onMessage((raw) => {
+      const { op, kind, command_id } = JSON.parse(raw);
+      const asked = kind === 'command' || op === 'inspect.start' || op === 'inspect.stop';
+      socket.send(JSON.stringify({ command_id, ...(asked ? answer : { outcome: 'applied', result: {} }) }));
+    });
+  });
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
+  // The sidebar answers a request it lost this way: the panel may have acted on it.
+  const lost = { outcome: 'failed', code: 'failed', result: null };
+  for (const [reply, call, target, text] of [
+    [{ outcome: 'refused', code: 'not_commandable', status: 409, result: { error: 'device-credential' } }, "act('reboot')", '#ctlmsg', 'has a screen lock'],
+    [lost, "act('reboot')", '#ctlmsg', 'normal while it reboots'],
+    [lost, "act('reload')", '#ctlmsg', 'may or may not have run'],
+    [{ outcome: 'failed', code: 'hardware_unavailable' }, "act('reload')", '#ctlmsg', '(hardware_unavailable)'],
+    [lost, 'inspStart()', '#insthint', 'may or may not be on'],
+    [lost, 'inspStop()', '#insthint', 'may still be open'],
+    [{ outcome: 'applied', result: { status: 'failed', running: true, port: 9222 } }, 'inspStart()', '#insthint', 'may still be open'],
+    [{ outcome: 'applied', result: { status: 'failed', running: false, port: 9222 } }, 'inspStart()', '#insthint', 'could not be started'],
+  ]) {
+    answer = reply;
+    await page.evaluate(call);
+    await page.locator(target, { hasText: text }).waitFor();
+  }
 });
 
 browserTest('Confirmed capture failure performs one delayed safe GET and never retries the tap', async (t) => {
@@ -258,10 +294,55 @@ browserTest('Ambiguous network failure performs one safe screenshot GET without 
   });
   await page.locator('#shotcard .shot').click();
   await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
-  await page.getByText('Tap outcome unknown; current screenshot refreshed.').waitFor();
+  await page.getByText('The panel did not confirm the tap. This screenshot is new, so check it before you tap again.').waitFor();
   assert.equal(await page.evaluate(() => window.inputAttempts), 1);
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 0);
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 1);
+});
+
+for (const [engine, type, options] of [['chromium', chromium, { executablePath: chrome }], ['webkit', webkit, {}]]) browserTest(`${engine}: Refresh in the dialog says when no new picture came, until one does`, async (t) => {
+  let fails = true;
+  const harness = await startHarness(screenshotRoutes({
+    screenshot: async (path, request, fresh) => (fails ? { status: 503, headers: { 'content-type': 'text/plain' }, body: 'screenshot-unavailable\n' }
+      : { status: 200, headers: { 'content-type': 'image/png' }, body: await fresh }),
+  }), () => screenshotFixture());
+  const browser = await type.launch(options);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10_000);  // WebKit on a busy CI machine can take seconds to answer
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
+  await page.locator('#shotcard .shot').click();
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.locator('#screenshot-dialog-status.error', { hasText: 'could not be refreshed' }).waitFor();
+  // Reaching the old picture with the keyboard does not take that away, nor does closing it and opening it again.
+  const image = page.locator('#screenshot-dialog-image'), warning = page.locator('#screenshot-dialog-status.error', { hasText: 'could not be refreshed' });
+  for (let opened = 0; opened < 2; opened++) {
+    await tabTo(page, image);
+    await page.locator('.screenshot-dialog-cross').waitFor();
+    assert.equal(await warning.count(), 1, `opened ${opened} times again`);
+    await page.keyboard.press('Escape');
+    await image.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Enter');
+    await image.waitFor();
+  }
+  fails = false;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await page.locator('#screenshot-dialog-status:not(.error)', { hasText: 'Screenshot updated.' }).waitFor();
+});
+
+browserTest('A tap the panel could not confirm does not invite a second tap', async (t) => {
+  const calls = [];
+  const harness = await startHarness(screenshotRoutes({
+    calls, input: async () => json({ ok: false, error: 'tap-failed' }, 502),
+  }), () => screenshotFixture());
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(2_500);
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
+  await page.locator('#shotcard .shot').click();
+  await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
+  await page.getByText('check the picture before you tap again').waitFor();
 });
 
 browserTest('An expired queued tap is reported as not accepted without a fallback capture', async (t) => {
@@ -277,7 +358,7 @@ browserTest('An expired queued tap is reported as not accepted without a fallbac
   await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
   await page.locator('#shotcard .shot').click();
   await page.locator('#screenshot-dialog-image').click({ position: { x: 8, y: 8 } });
-  await page.getByText('Tap was not accepted.').waitFor({ timeout: 2000 });
+  await page.getByText('The tap was not carried out. Wait a moment, then tap again.').waitFor({ timeout: 2000 });
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 1);
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 0);
 });
@@ -321,3 +402,37 @@ browserTest('An older background capture cannot overwrite the post-tap screensho
   assert.equal(calls.filter((call) => call.path === '/api/v1/input').length, 1);
   assert.equal(calls.filter((call) => call.path === '/api/v1/screenshot.png').length, 1);
 });
+
+for (const [engine, type, options] of [['chromium', chromium, { executablePath: chrome }], ['webkit', webkit, {}]]) {
+  browserTest(`${engine}: the keyboard taps a chosen point on the screenshot`, async (t) => {
+    const calls = [];
+    const harness = await startHarness(screenshotRoutes({ calls }), () => screenshotFixture());
+    const browser = await type.launch(options);
+    const page = await browser.newPage({ viewport: { width: 480, height: 420 } });
+    page.setDefaultTimeout(3_000);
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    await page.goto(harness.url, { waitUntil: 'load', timeout: 5_000 });
+    const link = page.locator('#shotcard .shot'), image = page.locator('#screenshot-dialog-image'), cross = page.locator('.screenshot-dialog-cross');
+    await tabTo(page, link);
+    await page.keyboard.press('Enter');
+    assert.equal(await cross.isVisible(), false, 'the cross shows only while the picture has keyboard focus');
+    await tabTo(page, image);
+    await cross.waitFor();
+    await page.locator('#screenshot-dialog-status').getByText('Move the cross with the arrow keys').waitFor();
+    for (const key of ['ArrowRight', 'ArrowRight', 'ArrowUp', 'Shift+ArrowUp']) await page.keyboard.press(key);
+    const natural = await image.evaluate((element) => ({ width: element.naturalWidth, height: element.naturalHeight }));
+    const aimed = () => calls.filter((call) => call.path === '/api/v1/input').map((call) => new URLSearchParams(call.body));
+    await page.keyboard.press('Enter');
+    await page.locator('#screenshot-dialog-status').getByText('Screenshot updated.').waitFor();
+    assert.equal(aimed().length, 1);
+    assert.ok(Math.abs(Number(aimed()[0].get('x')) - natural.width * 0.6) <= 1, `x ${aimed()[0]}`);
+    assert.ok(Math.abs(Number(aimed()[0].get('y')) - natural.height * 0.44) <= 1, `y ${aimed()[0]}`);
+    // The picture was replaced by the tap's own; the next Enter taps again from the same place.
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 30 && aimed().length < 2; i++) await page.waitForTimeout(100);
+    assert.equal(aimed().length, 2);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    await image.waitFor();
+  });
+}

@@ -1,9 +1,9 @@
 package io.panelassistant.android.http
 
 import io.panelassistant.android.RendererAdmissionPresentation
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings
-import java.io.File
+import io.panelassistant.android.sensors.ProximityCalibrationRuntime
+import io.panelassistant.android.testsupport.packagedCatalogues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -11,8 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DashboardRuntimeValueLocalizationTest {
-    // Source-text reason: loads the shipped i18n catalogues as input data.
-    private val loader = CatalogueLoader { path -> File("src/main/assets", path).readText() }
+    private val loader = packagedCatalogues()
     private val zh = loader.strings("zh-Hans")
     private val en = loader.strings("en")
     @Test fun usbDebuggingFactsRenderObservedStatesWithoutASettingsControl() {
@@ -21,6 +20,17 @@ class DashboardRuntimeValueLocalizationTest {
             assertTrue(row, row.contains("<th>${zh.get("dashboard.fact.usb_debugging")}</th>"))
             assertTrue(row, row.contains("<td>${zh.get(key)}</td>"))
             assertFalse(row, row.contains("href="))
+        }
+    }
+    @Test fun everyProximitySummaryUsesTheSelectedCatalogue() {
+        listOf(
+            "Proximity source unavailable" to "unavailable",
+            "Follow proximity setup on the panel" to "calibrating",
+            ProximityCalibrationRuntime.STORAGE_UNREADABLE_MESSAGE to "unreadable",
+            "Proximity is not set up. It is optional; touch always wakes the panel." to "required",
+            "Calibrated proximity · binary" to "ready",
+        ).forEach { (raw, key) ->
+            assertEquals(raw, zh.get("configure.proximity.setup.$key"), localizedProximitySummary(raw, zh))
         }
     }
     @Test fun everyOrdinaryBuiltInRendererStateUsesTheSelectedCatalogue() {
@@ -39,7 +49,7 @@ class DashboardRuntimeValueLocalizationTest {
                 "5m12s",
             ),
             Case("admitted; the dashboard has not connected yet", "dashboard.runtime.renderer.admitted_waiting", "9s"),
-            Case("checking Home Assistant compatibility", "dashboard.runtime.renderer.checking", "3s"),
+            Case("checking Home Assistant compatibility", "dashboard.runtime.renderer.checking"),
             Case("no admission observed for the current renderer", "dashboard.runtime.renderer.unobserved"),
             Case("dashboard rendered", "dashboard.runtime.renderer.rendered", theme = true),
             Case("dashboard rendered", "dashboard.runtime.renderer.rendered", "1h2m", theme = true),
@@ -150,6 +160,13 @@ class DashboardRuntimeValueLocalizationTest {
             assertNotEquals(case.raw, actual)
             assertEvidence(actual, *case.evidence.toTypedArray())
         }
+    }
+
+    @Test fun aCameraADashboardPageIsUsingIsSaidThroughTheCatalogue() {
+        val raw = "camera in use by this panel's dashboard; stream listening on port 8554"
+        assertEquals(raw, translated("Camera", raw, en))
+        val stream = format(zh, "dashboard.runtime.camera.stream_port", "port" to "8554")
+        assertEquals(format(zh, "dashboard.runtime.camera.page", "stream" to stream), translated("Camera", raw, zh))
     }
 
     @Test fun unknownEvidenceStaysVerbatimWhileRecognizedHaEvidenceLocalizesOnlyItsPrefix() {

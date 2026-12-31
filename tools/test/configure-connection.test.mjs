@@ -44,16 +44,16 @@ const SCHEMA = [
 
 // A fake panel. `state` is what Home Assistant (or anyone) last left on it; the test changes it directly to
 // stand for a change made elsewhere. `onPost` decides each settings write; by default it applies.
-async function harness({ onPost, discovery = {}, dashboardReply } = {}) {
+async function harness({ onPost, discovery = {}, dashboardReply, area = {} } = {}) {
+  area = { queried: true, editable: true, areas: [{ name: 'Office' }, { name: 'Kitchen' }], ...area };
   const state = {
     settings: { home_dashboard: '', ha_area: 'Office', dashboard_fullscreen: false, dashboard_theme: 'auto', panel_id: 'office_panel', ha_url: '', ha_token: '', camera_fps: 15, camera_kbps: 2000 },
-    ha_area_user_override: false, ha_expose: {}, ha_auth: { configured: false }, apply_pending: {}, apply_stalled: [], renderer_pending: [],
+    ha_expose: {}, ha_auth: { configured: false }, apply_pending: {}, apply_stalled: [], renderer_pending: [],
   };
   const posts = [];
   let documents = 0; let dashboardReads = 0;
   const apply = async (form) => {
     if (form.has('ha_token')) state.ha_auth={configured:true,oauth:false};
-    if (form.has('ha_area')) state.ha_area_user_override = true;
     for (const [key, value] of form) {
       const current = state.settings[key];
       state.settings[key] = typeof current === 'boolean' ? value === 'true' : typeof current === 'number' ? Number(value) : value;
@@ -79,14 +79,14 @@ async function harness({ onPost, discovery = {}, dashboardReply } = {}) {
     if (path === '/api/v1/config' || path === '/api/v1/config/values') return send(state);
     if (path === '/api/v1/apps') return send({ apps: [] });
     if (path === '/api/v1/ha/oauth/status') return send({phase:'connected',display_name:'Panel user',language:'en'});
-    if (path === '/api/v1/config/ha-area') return send({queried:true,admin:false,device:{found:true,area_name:'Office'},areas:[{name:'Office'},{name:'Kitchen'}]});
+    if (path === '/api/v1/config/ha-area') return send({ ...area, requested: state.settings.ha_area, device: { found: true, area_name: state.settings.ha_area } });
     if (path === '/api/v1/config/home-dashboards') {dashboardReads++; if (dashboardReply) return send(await dashboardReply(dashboardReads)); return send({ queried: true, items: [{path:'/one',title:'First account'}], default: { explicit: false, path: '' } });}
     if (path === '/api/v1/radio') return send({ present: false });
     if (path === '/api/v1/config/discovery') return send(discovery);
     response.statusCode = 404; response.end('not found');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { server, state, posts, documents: () => documents, dashboardReads: () => dashboardReads, url: `http://127.0.0.1:${server.address().port}`, apply };
+  return { server, state, area, posts, documents: () => documents, dashboardReads: () => dashboardReads, url: `http://127.0.0.1:${server.address().port}`, apply };
 }
 
 const engines = [
@@ -109,29 +109,49 @@ const checked = (p, key) => toggle(p, key).getAttribute('aria-checked');
 // Waits pin what happens, not how fast: on a loaded CI runner a browser's timers slip. The latency promise
 // (a change shows within a second) is measured on a real panel; see the lane checkpoint.
 const until = async (what, predicate, ms = 2000) => {
-  const end = Date.now() + ms;
+  const end = performance.now() + ms;
   for (;;) {
     if (await predicate()) return;
-    if (Date.now() > end) assert.fail(`${what} within ${ms} ms`);
+    if (performance.now() > end) assert.fail(`${what} within ${ms} ms`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 };
 
 
 for (const engine of engines) {
-  test(`${engine.name}: saved Area override stays visible`, async t => {
+  test(`${engine.name}: the Area is Home Assistant's, shown without an override`, async t => {
     const h = await open(engine, t);
-    const picker = h.p.locator('#cfg-ha_area select');
+    const row = h.p.locator('#cfg-ha_area');
+    const picker = row.locator('select');
+    await picker.locator('option[value=Kitchen]').waitFor({ state: 'attached' });
     await picker.selectOption('Kitchen');
-    await until('Kitchen persisted', () => h.state.settings.ha_area === 'Kitchen');
-    await until('override displayed', async () => await picker.inputValue() === 'Kitchen' && await h.p.locator('#cfg-ha_area').textContent().then(text => text.includes('Home Assistant has')));
-    await h.p.waitForTimeout(600);
-    h.state.settings.ha_area = 'Office'; h.state.ha_area_user_override = false;
-    await h.p.locator('#cfg-camera_kbps input').focus();
-    await until('canonical Area adopted', async () => await picker.inputValue() === 'Office');
-    h.state.settings.ha_area = 'Kitchen'; h.state.ha_area_user_override = true;
-    await until('other page override adopted', async () => await picker.inputValue() === 'Kitchen');
-    assert.equal(h.posts.filter(post => 'ha_area' in post).length, 1);
+    await until('Kitchen sent', () => h.posts.some((post) => post.ha_area === 'Kitchen'));
+    assert.equal(await picker.inputValue(), 'Kitchen');
+    assert.doesNotMatch(await row.textContent(), /override|Home Assistant has/i);
+    await h.p.waitForTimeout(700);   // the panel's own update has arrived
+    h.state.settings.ha_area = 'Office';   // moved back in Home Assistant
+    await until('the Area Home Assistant states', async () => await picker.inputValue() === 'Office');
+    assert.equal(h.posts.filter((post) => 'ha_area' in post).length, 1);
+  });
+  test(`${engine.name}: a refused Area goes back, says why and reads the list again`, async t => {
+    const h = await open(engine, t, { onPost: async (form, { apply }) => form.get('ha_area') !== 'Kitchen' ? apply(form)
+      : { status: 409, body: { ok: false, error: 'ha-area-refused', message: 'Home Assistant did not change the area.' } } });
+    const row = h.p.locator('#cfg-ha_area');
+    const picker = row.locator('select');
+    await picker.locator('option[value=Kitchen]').waitFor({ state: 'attached' });
+    h.area.areas = [{ name: 'Office' }];   // Kitchen is deleted in Home Assistant while this page is open
+    await picker.selectOption('Kitchen');
+    await until('the reason', async () => (await row.textContent()).includes('Home Assistant did not change the area.'));
+    await picker.blur();
+    await until('the Area it still has', async () => await picker.inputValue() === 'Office');
+    await until('a list without the deleted Area', async () => await picker.locator('option[value=Kitchen]').count() === 0);
+  });
+  test(`${engine.name}: the Area cannot be changed while Panel Assistant is away, and the row says so`, async t => {
+    const h = await open(engine, t, { area: { editable: false } });
+    const row = h.p.locator('#cfg-ha_area');
+    await until('the disabled picker', () => row.locator('select').isDisabled());
+    assert.equal(await row.locator('select').inputValue(), 'Office');
+    assert.match(await row.textContent(), /only while this panel is connected to an up-to-date Panel Assistant/);
   });
   test(`${engine.name}: first token populates dashboards without reload`, async t => {
     const h = await open(engine, t);

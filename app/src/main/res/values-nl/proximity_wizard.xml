@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">De sensor ziet niet betrouwbaar dat je hier staat, dus aanwezigheid blijft uit. Houd je handen omlaag.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">De sensor kon niet betrouwbaar zien dat je staat waar je het paneel normaal gebruikt, dus aanwezigheidsdetectie blijft uit. Blijf staan waar je bent en houd je handen omlaag. Hierna test ik in plaats daarvan een handzwaai.</string>
     <string name="proximity_wizard_review_wave_only">Aanwezigheid niet beschikbaar.\nZwaai geverifieerd.</string>
-    <string name="proximity_wizard_review_neither">Noch aanwezigheid, noch zwaai kon worden geverifieerd. Je vorige instellingen blijven behouden.</string>
     <string name="proximity_wizard_saved_wave_only">Zwaai-instellingen opgeslagen.\nAanwezigheidsdetectie is niet beschikbaar.</string>
     <string name="proximity_wizard_prepare">Maak je klaar</string>
     <string name="proximity_wizard_prepare_hint">De volgende stap start automatisch.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Nabijheidsinstellingen opgeslagen</string>
     <string name="proximity_wizard_saving">Kalibratie opslaan…</string>
     <string name="proximity_wizard_saving_hint">Even geduld terwijl je instellingen worden opgeslagen.</string>
-    <string name="proximity_wizard_saved_hint">Wekken door zwaaien gebruikt deze instellingen als het is ingeschakeld. Aanraken om te wekken blijft beschikbaar.</string>
-    <string name="proximity_wizard_cancelled">Instellen geannuleerd</string>
+    <string name="proximity_wizard_saved_hint">Wekken door zwaaien gebruikt deze instellingen als het is ingeschakeld.</string>
     <string name="proximity_wizard_unchanged">Je vorige nabijheidsinstellingen zijn behouden.</string>
     <string name="proximity_wizard_timed_out">Time-out bij instellen</string>
-    <string name="proximity_wizard_failed">De sensor kon niet worden geverifieerd</string>
     <string name="proximity_wizard_unavailable">Instellen is niet meer actief</string>
-    <string name="proximity_wizard_unavailable_hint">Je vorige instellingen zijn behouden. Je kunt opnieuw instellen vanaf de configuratiepagina.</string>
     <string name="proximity_wizard_binary">Deze sensor meldt alleen nabij of vrij. De detectieafstand kan niet worden aangepast.</string>
     <string name="proximity_wizard_progress">Controles geslaagd: %1$d van %2$d</string>
     <string name="proximity_wizard_time">Nog %1$d seconden</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Opslaan</string>
     <string name="proximity_wizard_cancel">Annuleren</string>
     <string name="proximity_wizard_done">Klaar</string>
-    <string name="proximity_wizard_action_failed">Die stap kon niet worden voltooid. Je vorige instellingen zijn veilig.</string>
     <string name="proximity_wizard_speech_waiting">Beweeg een hand naar het paneel en weer weg. Ik controleer of de sensor reageert.</string>
     <string name="proximity_wizard_speech_intro">Ik leer waar je normaal staat en test daarna een snelle handnadering om te wekken. Bekijk de grote ruwe waarde om het bruikbare bereik van de sensor te vinden. Tik op Start als je klaar bent.</string>
     <string name="proximity_wizard_speech_intro_binary">Deze sensor meldt alleen of er iets dichtbij is of dat de ruimte vrij is. De detectieafstand kan daarom niet worden aangepast. Ik controleer of de sensor deze twee standen goed onderscheidt en betrouwbaar werkt voor aanwezigheidsdetectie en wekken met een handgebaar. Tik op Start als je klaar bent.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Aanwezigheid en wek-gebaar zijn beide geverifieerd. Kies Opslaan om deze metingen te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
     <string name="proximity_wizard_speech_review_presence">Aanwezigheid is geverifieerd, maar een apart wek-gebaar niet. Kies Opslaan om aanwezigheidsdetectie te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
     <string name="proximity_wizard_speech_review_wave">Het wek-gebaar is geverifieerd, maar normale aanwezigheid niet. Kies Opslaan om wekken door zwaaien te gebruiken, of Annuleren om je vorige instellingen te behouden.</string>
-    <string name="proximity_wizard_speech_review_neither">Ik kon geen betrouwbare aanwezigheid of wek-gebaren verifiëren. Je vorige instellingen blijven behouden.</string>
-    <string name="proximity_wizard_speech_saved_both">Je nabijheidsinstellingen zijn opgeslagen. Aanwezigheid en wekken door zwaaien kunnen nu deze metingen gebruiken. Aanraken om te wekken blijft beschikbaar.</string>
-    <string name="proximity_wizard_speech_saved_presence">Je aanwezigheidsinstellingen zijn opgeslagen. Een apart wek-gebaar was niet beschikbaar. Aanraken om te wekken blijft beschikbaar.</string>
-    <string name="proximity_wizard_speech_saved_wave">Je wek-gebaarinstellingen zijn opgeslagen. Normale aanwezigheidsdetectie was niet beschikbaar. Aanraken om te wekken blijft beschikbaar.</string>
-    <string name="proximity_wizard_speech_cancelled">Instellen is geannuleerd. Je vorige nabijheidsinstellingen zijn ongewijzigd.</string>
-    <string name="proximity_wizard_speech_timed_out">Er trad een time-out op bij het instellen voordat de sensor kon worden geverifieerd. Je vorige nabijheidsinstellingen zijn ongewijzigd.</string>
-    <string name="proximity_wizard_speech_failed">Ik kon de sensor niet betrouwbaar verifiëren. Je vorige nabijheidsinstellingen zijn ongewijzigd.</string>
+    <string name="proximity_wizard_speech_saved_both">Je nabijheidsinstellingen zijn opgeslagen. Aanwezigheid en wekken door zwaaien kunnen nu deze metingen gebruiken.</string>
+    <string name="proximity_wizard_speech_saved_presence">Je aanwezigheidsinstellingen zijn opgeslagen. Een apart wek-gebaar was niet beschikbaar.</string>
+    <string name="proximity_wizard_speech_saved_wave">Je wek-gebaarinstellingen zijn opgeslagen. Normale aanwezigheidsdetectie was niet beschikbaar.</string>
     <string name="proximity_wizard_raw_label">Live ruwe waarde</string>
     <string name="proximity_wizard_raw_waiting">wachten op een meting</string>
+    <string name="proximity_wizard_review_nothing_to_save">De sensor kon niet vaststellen wanneer je hier stond of zwaaide. Er valt dus niets op te slaan. Je vorige instellingen blijven behouden. Tik op ‘Annuleren’ en begin opnieuw met instellen via ‘Configureren’.</string>
+    <string name="proximity_wizard_stopped">Instellen gestopt</string>
+    <string name="proximity_wizard_not_finished">Instellen kon niet worden voltooid</string>
+    <string name="proximity_wizard_run_again_hint">Open ‘Configureren’ en kies onder ‘Aanwezigheid &amp; wekken’ de optie ‘Nabijheid instellen op paneel’ om opnieuw te beginnen.</string>
+    <string name="proximity_wizard_last_tap_pending">Het paneel verwerkt je laatste tik nog. Wacht even en tik opnieuw als er niets verandert.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Ik kon niet vaststellen wanneer je hier stond of zwaaide. Er valt dus niets op te slaan. Je vorige instellingen blijven behouden. Kies ‘Annuleren’ en begin opnieuw met instellen.</string>
+    <string name="proximity_wizard_speech_stopped">Het instellen is gestopt. Je vorige instellingen voor de nabijheidssensor zijn ongewijzigd.</string>
+    <string name="proximity_wizard_speech_took_too_long">Het instellen duurde langer dan vijf minuten en is daarom gestopt. Je vorige instellingen voor de nabijheidssensor zijn ongewijzigd. Kies ‘Opnieuw proberen’ om opnieuw te beginnen.</string>
+    <string name="proximity_wizard_speech_not_finished">Het instellen kon niet worden voltooid. Je vorige instellingen voor de nabijheidssensor zijn ongewijzigd. Kies ‘Opnieuw proberen’ om het nog eens te proberen.</string>
 </resources>

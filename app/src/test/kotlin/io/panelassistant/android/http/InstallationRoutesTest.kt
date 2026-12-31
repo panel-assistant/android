@@ -75,18 +75,7 @@ class InstallationRoutesTest {
                 val versions = client.get("/api/v1/install/versions?name=unknown&channel=")
                 assertEquals(HttpStatusCode.BadRequest, versions.status)
                 assertEquals("""{"status":"bad-component"}""", versions.bodyAsText())
-                val invalidIgnore = client.post("/api/v1/updates/ignore") {
-                    header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
-                    setBody("label=app")
-                }
-                assertEquals(HttpStatusCode.BadRequest, invalidIgnore.status)
-                assertEquals("""{"ok":false}""", invalidIgnore.bodyAsText())
-                val ignored = client.post("/api/v1/updates/ignore") {
-                    header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
-                    setBody("label=app&version=1.2")
-                }
-                assertEquals(HttpStatusCode.OK, ignored.status)
-                assertEquals(mapOf("app" to "1.2"), fixture.config.ignoredUpdates)
+                assertEquals(HttpStatusCode.NotFound, client.post("/api/v1/updates/ignore").status)
                 val disabled = client.post("/api/v1/install/apk/allow") {
                     header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
                     setBody("on=false")
@@ -184,5 +173,106 @@ class InstallationRoutesTest {
         val probes = IntArray(1)
         assertTrue(packages(null, emptyList(), root = true, activeProbes = probes).getBoolean("uninstall_available"))
         assertEquals(0, probes[0])
+    }
+
+    /** The route's own commands in a real shell, against a package manager that answers as Android's does. */
+    @Test fun `an app that is gone is reported removed when the uninstall's own answer was lost`() {
+        val offered = "com.example.notes"
+        val directory = java.nio.file.Files.createTempDirectory("uninstall-shell").toFile()
+        try {
+            fun packageManager(uninstall: String, path: String) = File(directory, "pm").run {
+                writeText("#!/bin/sh\ncase \"$1\" in uninstall) $uninstall;; path) $path;; esac\n")
+                setExecutable(true)
+            }
+            PaneldServerHttpFixture().use { fixture ->
+                testApplication {
+                    application { routing {
+                        installationRoutes(fixture.context, fixture.config,
+                            io.panelassistant.android.control.fakeProfile(), fixture.pending,
+                            packageInventory = { PackageInventory(null, listOf(InstalledApp(offered, offered, user))) },
+                            rootAvailable = { true },
+                            // As the root shell answers: standard output, or null after any non-zero exit.
+                            runRoot = { command ->
+                                val process = ProcessBuilder("sh", "-c", command)
+                                    .apply { environment()["PATH"] = "${directory.path}:${System.getenv("PATH")}" }
+                                    .redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
+                                val output = process.inputStream.bufferedReader().readText()
+                                output.takeIf { process.waitFor() == 0 }
+                            })
+                    } }
+                    suspend fun outcome(uninstall: String, path: String): Pair<Boolean, String> {
+                        packageManager(uninstall, path)
+                        val response = client.post("/uninstall") {
+                            header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
+                            setBody("pkg=$offered")
+                        }
+                        return JSONObject(response.bodyAsText()).let { it.getBoolean("ok") to it.getString("result") }
+                    }
+                    val alreadyGone = "echo 'Failure [not installed for 0]'; exit 1"
+                    val removed = true to "removed"
+                    val failed = false to "uninstall failed"
+                    assertEquals("asked twice, gone", removed, outcome(alreadyGone, "exit 1"))
+                    assertEquals("no words, gone", removed, outcome("exit 0", "exit 1"))
+                    assertEquals("still installed", failed, outcome(alreadyGone, "echo package:/data/app/base.apk"))
+                    assertEquals("the check itself failed", failed, outcome(alreadyGone, "echo 'Error: service' >&2; exit 1"))
+                    assertEquals("the check was killed", failed, outcome(alreadyGone, "exit 137"))
+                }
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun uninstallChecksCurrentOfferAndUsesThePackageManagerResult() {
+        val offered = "com.example.notes"
+        val commands = mutableListOf<String>()
+        var uninstallOutput: String? = null
+        var pathOutput: String? = null
+        PaneldServerHttpFixture().use { fixture ->
+            val self = fixture.context.packageName
+            val webView = io.panelassistant.android.util.AppInstaller.WEBVIEW_PKG
+            testApplication {
+                application { routing {
+                    installationRoutes(fixture.context, fixture.config,
+                        io.panelassistant.android.control.fakeProfile(), fixture.pending,
+                        // Every protected app is installed as an ordinary app, so only its protection can refuse it.
+                        packageInventory = { PackageInventory("l.l", listOf("l.l", self, webView, offered).map { InstalledApp(it, it, user) }) },
+                        rootAvailable = { true },
+                        runRoot = { command ->
+                            commands += command
+                            if (command.startsWith("pm uninstall ")) uninstallOutput else pathOutput
+                        })
+                } }
+                suspend fun uninstall(pkg: String) = client.post("/uninstall") {
+                    header(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
+                    setBody("pkg=$pkg")
+                }
+                for ((reason, pkg) in listOf(
+                    "the current HOME app" to "l.l",
+                    "this app itself" to self,
+                    "the WebView" to webView,
+                    "an app the panel does not list" to "com.example.absent",
+                )) {
+                    val refused = uninstall(pkg)
+                    assertEquals(reason, HttpStatusCode.BadRequest, refused.status)
+                    assertEquals(reason, """{"ok":false,"error":"bad-package"}""", refused.bodyAsText())
+                    assertEquals(reason, emptyList<String>(), commands)
+                }
+
+                suspend fun outcome(output: String?, path: String?): JSONObject {
+                    uninstallOutput = output
+                    pathOutput = path
+                    val response = uninstall(offered)
+                    assertEquals(HttpStatusCode.OK, response.status)
+                    return JSONObject(response.bodyAsText())
+                }
+                val installed = "package:/data/app/$offered/base.apk\n"
+                val success = outcome("Success\n", installed)
+                assertTrue("explicit success", success.getBoolean("ok"))
+                assertEquals("Success", success.getString("result"))
+                assertFalse("no answer, app still installed", outcome(null, installed).getBoolean("ok"))
+                assertFalse("no answer to either question", outcome(null, null).getBoolean("ok"))
+                assertTrue("$commands", commands.contains("pm uninstall $offered"))
+                assertTrue("$commands", commands.all { offered in it })
+            }
+        }
     }
 }

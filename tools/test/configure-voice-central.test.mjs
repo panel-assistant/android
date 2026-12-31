@@ -31,6 +31,7 @@ const SCHEMA = [
   { key: 'voice_capture_channels', label: 'Capture channels', group: 'Voice', type: 'ENUM', tier: 'ADVANCED', options: ['auto', '1', '2'], available: true },
   { key: 'voice_capture_downmix', label: 'Channel mix', group: 'Voice', type: 'ENUM', tier: 'ADVANCED', options: ['auto', 'average'], available: true },
   { key: 'voice_sensitivity', label: 'Wake sensitivity', group: 'Voice', type: 'ENUM', tier: 'ADVANCED', options: ['low', 'normal', 'high'], available: true },
+  { key: 'voice_require_speech', label: 'Require speech to wake', group: 'Voice', type: 'STRING', tier: 'ADVANCED', picker: 'voice_require_speech', available: true },
   { key: 'voice_mic_gain_db', label: 'Microphone gain (dB)', group: 'Voice', type: 'INT', tier: 'ADVANCED', min: -24, max: 24, available: true },
   { key: 'voice_stop_word', label: 'Stop word', group: 'Voice', type: 'BOOL', tier: 'ADVANCED', available: true },
 ];
@@ -46,7 +47,7 @@ function routes(central, hold) {
   return async (path) => {
     if (path === '/api/v1/config/schema') return json(SCHEMA);
     if (path === '/api/v1/config') {
-      return json({ settings: { voice_enabled: 'true', voice_wake_words: '["alexa"]', voice_pipelines: '{}', voice_stop_word: 'false', voice_sensitivity: 'normal', voice_mic_gain_db: '0', voice_audio_source: 'voice_recognition', voice_capture_rate: 'auto', voice_capture_channels: 'auto', voice_capture_downmix: 'auto' }, ha_expose: {}, ha_auth: {} });
+      return json({ settings: { voice_enabled: 'true', voice_wake_words: '["alexa"]', voice_pipelines: '{}', voice_stop_word: 'false', voice_sensitivity: 'normal', voice_require_speech: '[]', voice_mic_gain_db: '0', voice_audio_source: 'voice_recognition', voice_capture_rate: 'auto', voice_capture_channels: 'auto', voice_capture_downmix: 'auto' }, ha_expose: {}, ha_auth: {} });
     }
     if (path === '/api/v1/voice/wake-words') {
       const snapshot = typeof central === 'function' ? central() : central;
@@ -54,7 +55,7 @@ function routes(central, hold) {
       return json({
         wake_words: [
           { id: 'okay_nabu', wake_word: 'Okay Nabu', imported: false },
-          { id: 'hey_jarvis', wake_word: 'Hey Jarvis', imported: false },
+          { id: 'hey_jarvis', wake_word: 'Hey Jarvis', imported: false, speech_check: true },
           { id: 'alexa', wake_word: 'Alexa', imported: false },
         ],
         downloads: [{ id: 'nocturna', wake_word: 'Nocturna', author: 'MorningstarOwl', license: 'Apache-2.0', license_url: 'https://example.test/LICENSE', source: 'x', bytes: 1, installed: false }],
@@ -97,8 +98,8 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(await card(page).locator('.voice-central-pipeline, .voice-central-stop-word, #voice-diagnostics').count(), 0);
     assert.equal(await card(page).locator('.voice-tuning-row .flabel > span').textContent(), 'Microphone');
     assert.equal(await card(page).locator('.voice-tuning-row .fctl button').textContent(), 'Tune the microphone');
-    // The six microphone settings wait behind the reveal; the pipelines and the stop word are not settings here.
-    assert.equal(await card(page).locator('.cfg-more, [data-advanced-reveal]').first().textContent(), 'Show 6 advanced settings');
+    // The seven microphone settings wait behind the reveal; the pipelines and the stop word are not settings here.
+    assert.equal(await card(page).locator('.cfg-more, [data-advanced-reveal]').first().textContent(), 'Show 7 advanced settings');
     // Each row keeps its label and its control on one line, inside the card.
     for (const row of ['.voice-tuning-row']) {
       const [label, control] = await Promise.all([card(page).locator(`${row} .flabel > span`).boundingBox(), card(page).locator(`${row} .fctl`).boundingBox()]);
@@ -133,7 +134,9 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     // Panel Assistant installs the words; the panel's own import and download are not offered, nor its own settings.
     assert.equal(await card(page).locator('.voice-wake-word-import, .voice-wake-word-download, .voice-pipelines-picker').count(), 0);
     assert.equal(await card(page).locator('[data-key="voice_stop_word"], #cfg-voice_stop_word').count(), 0);
-    for (const label of ['Wake sensitivity', 'Microphone gain (dB)', 'Audio source', 'Capture rate', 'Capture channels', 'Channel mix']) {
+    // The panel's own choice still applies to the central words, so its row stays.
+    assert.deepEqual(await card(page).locator('#cfg-voice_require_speech .voice-wake-word-row').allTextContents(), ['Hey Jarvis']);
+    for (const label of ['Require speech to wake', 'Wake sensitivity', 'Microphone gain (dB)', 'Audio source', 'Capture rate', 'Capture channels', 'Channel mix']) {
       assert.equal((await card(page).locator('.frow .flabel > span:first-child').allTextContents()).filter((text) => text.trim().startsWith(label)).length, 1, label);
     }
     assert.equal(await card(page).evaluate((node) => node.scrollWidth <= node.clientWidth + 1), true);
@@ -141,7 +144,7 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
 
   // The page mounted as Panel Assistant's sidebar mounts it: a frame with the sidebar's own sandbox, whose parent
   // answers only its own frame. [opens] is what the parent's ready word says it opens on request.
-  async function openInSidebar(t, opens, central = CENTRAL, hold = undefined) {
+  async function openInSidebar(t, opens, central = CENTRAL, hold = undefined, radioHeld = undefined) {
     const parentPage = `<!doctype html><html><body><iframe id="frame" sandbox="${FRAME_SANDBOX}" style="width:1280px;height:1500px" src="/"></iframe>
       <script>
         const frame = document.getElementById('frame');
@@ -156,7 +159,11 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
       </script></body></html>`;
     // The sandboxed page's origin is opaque, so its API reads are cross-origin; Panel Assistant's embed view admits them.
     const withCors = (result) => result && { ...result, headers: { ...result.headers, 'access-control-allow-origin': '*' } };
-    const base = routes(central, hold);
+    const answers = routes(central, hold);
+    const base = async (path, request) => {
+      if (path === '/api/v1/radio' && radioHeld) { await radioHeld; return json({ present: true, status: 'joined' }); }
+      return answers(path, request);
+    };
     const harness = await startHarnessWith(async (path, request) => (path === '/sidebar'
       ? { headers: { 'content-type': 'text/html' }, body: parentPage } : withCors(await base(path, request))), () => fixture({ advanced: false, embedded: true }));
     const browser = await launcher.launch({ executablePath: engine === 'Chromium' ? chrome : undefined, headless: true });
@@ -187,6 +194,25 @@ for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
     assert.equal(new URL((await popup).url()).pathname, '/panel-assistant/all/settings');
     assert.deepEqual(await page.evaluate(() => window.__moved), []);
     assert.equal(new URL(page.url()).pathname, '/sidebar');
+  });
+
+  browserTest(`${engine}: a press on the link still opens it when a late reply redraws the page meanwhile`, async (t) => {
+    const radio = deferred();
+    t.after(radio.resolve);
+    const { page, link } = await openInSidebar(t, [], CENTRAL, undefined, radio.promise);
+    const frame = page.frames()[1];
+    const popup = page.context().waitForEvent('page', { timeout: 3_000 });
+    popup.catch(() => {});
+    await link.evaluate((node) => { window.__pressed = node; });
+    await link.hover();
+    await page.mouse.down();
+    radio.resolve();
+    // The page has read the reply that redraws every card.
+    await frame.waitForFunction(() => window.ConfigurePage.radio?.present);
+    await page.mouse.up();
+    assert.equal(new URL((await popup).url()).pathname, '/panel-assistant/all/settings');
+    // The redraw waited for the release, and is not lost.
+    await frame.waitForFunction(() => !window.__pressed.isConnected);
   });
 
   browserTest(`${engine}: an open page shows Panel Assistant's latest wake words when Advanced is revealed`, async (t) => {

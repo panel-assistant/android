@@ -26,8 +26,10 @@ class DashboardNetworkBlipTest {
         }),
     )
     private val page = RecordingWebView("$HA/lovelace/0")
+    private var sent = emptyList<String>()
+    private val restarts get() = sent.count { "\"command\":\"restart\"" in it }
     private lateinit var session: ExternalBusController.Session
-    private val generation get() = rig.get("rendererGeneration") as Long
+    private val generation get() = rig.generation
     private val network = NetworkRecoveryGate(initiallyAvailable = true)
     private val navigation get() = page.calls.filter { it == "reload" || it == "loadData" || it == "destroy" || it.startsWith("loadUrl ") }
 
@@ -57,10 +59,15 @@ class DashboardNetworkBlipTest {
         rig.close()
     }
 
-    private fun event(event: ExternalBusProtocol.ConnectionEvent) = rig.call("onConnectionStatus", event, generation, session)
+    private fun event(event: ExternalBusProtocol.ConnectionEvent) = rig.loader.onConnectionStatus(event, generation, session)
     private fun drop() {
         network.onLost()
         event(ExternalBusProtocol.ConnectionEvent.DISCONNECTED)
+    }
+    /** The page connects over a bus whose commands are kept. */
+    private fun connectedOverBus() {
+        sent = rig.liveBus()
+        rig.connected()
     }
     private fun regain() = rig.call("onNetworkAvailable")
 
@@ -74,6 +81,47 @@ class DashboardNetworkBlipTest {
         assertEquals("the reconnect cancelled recovery", emptyList<String>(), navigation)
         assertEquals(RendererPhase.CONNECTED, rig.phase)
         assertEquals("no fallback notice for an in-place reconnect", emptyList<String>(), rig.reloadNotices)
+    }
+
+    @Test fun aNetworkThatReturnsBeforeTheFrontendNoticesHasItReconnectInTheSameDocument() {
+        connectedOverBus()
+        network.onLost()
+        SystemClock.advanceSensorTest(2_000)
+        regain()
+        assertEquals(1, restarts)
+        regain()
+        assertEquals("a network that never went is not a reason to reconnect", 1, restarts)
+        rig.pageSays(ExternalBusProtocol.ConnectionEvent.DISCONNECTED)
+        SystemClock.advanceSensorTest(1_000)
+        rig.connected()
+        SystemClock.advanceSensorTest(120_000)
+        assertEquals("the page is kept", emptyList<String>(), navigation)
+        assertEquals(RendererPhase.CONNECTED, rig.phase)
+    }
+
+    @Test fun aPageThatNeverAnswersTheReconnectIsReloadedOnceAfterTheGrace() {
+        network.onLost()
+        regain()
+        SystemClock.advanceSensorTest(89_000)
+        assertEquals(emptyList<String>(), navigation)
+        SystemClock.advanceSensorTest(1_100)
+        assertEquals(listOf("reload"), navigation)
+    }
+
+    @Test fun aFrontendThatKnowsItIsDisconnectedIsLeftToItsOwnRetries() {
+        connectedOverBus()
+        network.onLost()
+        rig.pageSays(ExternalBusProtocol.ConnectionEvent.DISCONNECTED)
+        regain()
+        assertEquals(0, restarts)
+    }
+
+    @Test fun aPageFrozenInTheDarkIsNotAskedToReconnect() {
+        connectedOverBus()
+        rig.setPaced("screenAwake", false)
+        network.onLost()
+        regain()
+        assertEquals(0, restarts)
     }
 
     @Test fun aReturningNetworkWithoutAFrontendReconnectRecoversOnceAfterTheGrace() {
@@ -127,7 +175,7 @@ class DashboardNetworkBlipTest {
     @Test fun anAlreadyBrokenPageRecoversImmediatelyWhenTheNetworkReturns() {
         drop()
         rig.phase = RendererPhase.RECONNECTING
-        (rig.get("shownPage") as ShownPageTracker).forget()
+        rig.shownPage.forget()
         regain()
         assertEquals(listOf("loadUrl $HA/lovelace?external_auth=1"), navigation)
         assertEquals(listOf(RECONNECT_RELOAD_REASON), rig.reloadNotices)
@@ -141,6 +189,18 @@ class DashboardNetworkBlipTest {
         SystemClock.advanceSensorTest(120_000)
         assertEquals(emptyList<String>(), navigation)
         assertEquals(emptyList<String>(), rig.reloadNotices)
+    }
+
+    @Test fun aRetryUnderTheOutageCardPutsNoSecondCardOverIt() {
+        val card = DashboardRendererRig.allocate(HaLifecycleBar::class.java)
+        HaLifecycleBar::class.java.getDeclaredField("visible").apply { isAccessible = true }.set(card, true)
+        rig.set("lifecycleBar", card)
+        rig.loader.recoveryStarting()
+        assertEquals("the outage card already says it", emptyList<String>(), rig.reloadNotices)
+
+        rig.set("lifecycleBar", null)
+        rig.loader.recoveryStarting()
+        assertEquals("with no outage card the reload is announced", listOf(RECONNECT_RELOAD_REASON), rig.reloadNotices)
     }
 
     @Test fun aChangedEndpointRecoversOnceWithTheNotice() {

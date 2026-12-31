@@ -20,6 +20,14 @@ function(flac_configure_esp_idf COMPONENT_LIB COMPONENT_DIR)
         -Wsign-conversion
         -Wdouble-promotion
         -Wimplicit-fallthrough
+        # Any function not declared in a header must be static; keeps
+        # -Wunused-function able to see dead internal functions. Clang and GCC
+        # spell the C++ variant of this check differently.
+        $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wmissing-prototypes>
+        $<$<CXX_COMPILER_ID:GNU>:-Wmissing-declarations>
+        # C++-only (guards against ever mixing in a C source): require
+        # static_cast/reinterpret_cast over C-style casts
+        $<$<COMPILE_LANGUAGE:CXX>:-Wold-style-cast>
     )
 
     # Configure memory allocation preference based on Kconfig
@@ -41,6 +49,16 @@ function(flac_configure_esp_idf COMPONENT_LIB COMPONENT_DIR)
     # Disable Ogg FLAC support if the Kconfig option is off
     if(NOT CONFIG_MICRO_FLAC_ENABLE_OGG)
         target_compile_definitions(${COMPONENT_LIB} PUBLIC MICRO_FLAC_DISABLE_OGG)
+    endif()
+
+    # Compile encoder features out if their Kconfig options are off. PUBLIC:
+    # flac_encoder.h reads them (FLACEncoder::LPC_AVAILABLE,
+    # MAX_LPC_BITS_PER_SAMPLE and RICE_PARTITIONS_AVAILABLE).
+    if(NOT CONFIG_MICRO_FLAC_ENCODER_ENABLE_LPC)
+        target_compile_definitions(${COMPONENT_LIB} PUBLIC MICRO_FLAC_ENCODER_DISABLE_LPC)
+    endif()
+    if(NOT CONFIG_MICRO_FLAC_ENCODER_ENABLE_RICE_PARTITIONS)
+        target_compile_definitions(${COMPONENT_LIB} PUBLIC MICRO_FLAC_ENCODER_DISABLE_RICE_PARTITIONS)
     endif()
 
     # C++ standard

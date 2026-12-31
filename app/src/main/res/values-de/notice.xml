@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Deine Entitäten werden gelesen</string>
     <string name="notice_line_reading_entities_total">Deine Entitäten werden gelesen — %1$s von etwa %2$s</string>
     <string name="notice_line_building_filter">Gefilterte Entitätsliste wird erstellt</string>
-    <string name="notice_line_entities_need_decision">Entitäten brauchen eine Entscheidung, bevor sich das Dashboard öffnet</string>
     <string name="notice_line_sign_in_needed">Nichts kann laden, bis das Panel eine Home Assistant-Anmeldung hat.</string>
     <string name="notice_line_sign_in_stopped">Die gespeicherte Anmeldung funktioniert nicht mehr.</string>
     <string name="notice_line_setup_question">Auf diesem Panel ist noch eine Einrichtungsfrage offen</string>
-    <string name="notice_attention_explanation">Mit Home Assistant ist alles in Ordnung. Das Panel braucht eine Antwort zu Sicherheitsprüfungen, die beim Lesen deiner Entitäten gefunden wurden, bevor es das Dashboard öffnen kann.</string>
     <string name="notice_qr_sign_in">Mit dem Handy scannen, um dich anzumelden</string>
     <string name="notice_qr_sign_in_again">Mit dem Handy scannen, um dich erneut anzumelden</string>
     <string name="notice_qr_set_up">Mit dem Handy scannen, um dieses Panel einzurichten</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">„%1$s“</string>
     <string name="network_chip_echoes_lost">%1$d von %2$d Netzwerkprüfungen an Home Assistant über %3$d Messreihen verloren</string>
     <string name="network_chip_echo_time">Netzwerkprüfungen an Home Assistant dauern %1$s bei p95</string>
+    <string name="notice_line_checks_need_decision">Vor dem Filtern musst du über die Ergebnisse der Entitätsprüfung entscheiden</string>
+    <string name="notice_checks_explanation">Mit Home Assistant ist alles in Ordnung. Beim Lesen deiner Entitäten hat das Panel Sicherheitsprüfungen erkannt, die vor dem Filtern eine Antwort von dir erfordern. Wähle hier eine Option. Sonst öffnet sich das Dashboard innerhalb von zwei Minuten ohne Filter.</string>
+    <string name="voice_failed_hint">Das Panel hat dich gehört, aber keine Antwort erhalten. Prüfe vor einer erneuten Anfrage, ob dein Auftrag schon ausgeführt wurde.</string>
+    <string name="broadcast_from">Durchsage von %1$s</string>
+    <string name="microphone_on">Mikrofon an</string>
 </resources>

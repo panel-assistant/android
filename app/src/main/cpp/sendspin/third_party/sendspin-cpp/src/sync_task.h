@@ -22,6 +22,7 @@
 #include "audio_types.h"
 #include "decoder.h"
 #include "inbound_ring.h"
+#include "inline_vector.h"
 #include "platform/event_flags.h"
 #include "platform/shadow_slot.h"
 #include "sendspin/player_role.h"
@@ -37,6 +38,47 @@ namespace sendspin {
 struct PlaybackProgress {
     uint32_t frames_played;    // Number of audio frames played since last progress update
     int64_t finish_timestamp;  // The timestamp when the audio frames should finish playing
+};
+
+/// @brief The audio the sink accepted and has not yet reported played, kept as runs of one sample
+/// rate in write order
+///
+/// Played frames are taken from the oldest run first, so after a stream/start that changes the
+/// rate in place (roles/player/v1.md "stream/start"), the frames still queued at the old rate keep
+/// their old duration.
+class QueuedAudio {
+public:
+    /// @brief Appends `frames` written at `sample_rate`
+    void add(uint32_t sample_rate, uint32_t frames);
+
+    /// @brief Takes `frames` played from the oldest runs
+    /// @return false when more were played than were queued; the queue is then empty.
+    bool remove(uint32_t frames);
+
+    /// @brief The frames queued, across every run
+    uint32_t frames() const;
+
+    /// @brief How long the queued frames play for, each run at its own rate
+    int64_t duration_us() const;
+
+    /// @brief Empties the queue
+    void clear() {
+        this->runs_.clear();
+    }
+
+protected:
+    struct Run {
+        uint32_t sample_rate{0};
+        uint32_t frames{0};
+    };
+
+    /// A sink plays out one format before opening the next (integration guide, PlayerRoleListener),
+    /// so it holds two runs while its reports for the older lag; two more cover updates in that
+    /// lag. Past them add() folds the second oldest run into the next.
+    static constexpr size_t MAX_RUNS = 4;
+    static_assert(MAX_RUNS >= 3, "add() folds the second oldest run into the third");
+
+    InlineVector<Run, MAX_RUNS> runs_;
 };
 
 /// @brief States of the sync task's inner decode/playback loop
@@ -59,11 +101,12 @@ enum class DecodeResult : uint8_t {
 struct SyncContext {
     // Struct fields
     AudioStreamInfo current_stream_info;  // Contains uint32_t and smaller members
+    TransferBuffer decode_buffer;  // Reusable decode + output buffer, allocated at the first codec
+                                   // header; reserves one spare frame past the decoded data for
+                                   // soft-sync frame insertion
+    QueuedAudio queued_audio;      // Written to the sink, not yet reported played
 
     // Pointer fields
-    std::unique_ptr<TransferBuffer> decode_buffer;  // Reusable decode + output buffer; reserves one
-                                                    // spare frame past the decoded data for
-                                                    // soft-sync frame insertion
     std::unique_ptr<SendspinDecoder> decoder;
     /// The inbound ring item being decoded: an audio chunk, decoded straight from the ring
     /// storage it was received and decrypted into, or a codec header or stream/clear marker the
@@ -75,15 +118,21 @@ struct SyncContext {
 
     // 64-bit fields
     int64_t decoded_timestamp{0};  // Timestamp for decoded audio
+    /// Server timestamp of the chunk the decoded audio came from, judged against a
+    /// stream/clear's from_timestamp (apply_stream_cut())
+    int64_t decoded_server_timestamp{0};
+    /// The latest stream/clear's from_timestamp until the first chunk at or after it decodes,
+    /// INT64_MAX otherwise (apply_stream_cut(), decode_chunk())
+    int64_t pending_cut_us{INT64_MAX};
     int64_t new_audio_client_playtime{0};
+    /// How much audio the previous chunk of this stream decoded to, the predicted length of the
+    /// next one; 0 until one has decoded.
+    int64_t last_chunk_duration_us{0};
 
     // size_t fields
     size_t bytes_per_frame{0};
     size_t silence_remaining{0};  // Bytes of silence still to emit before the next/held chunk
                                   // (initial-sync priming or hard-sync gap fill)
-
-    // 32-bit fields
-    uint32_t buffered_frames{0};
 
     // 16-bit fields
     uint16_t active_ordinal{0};  // Ordinal of the codec header the active stream started on
@@ -105,10 +154,11 @@ enum EventGroupBits : uint16_t {
     COMMAND_STOP = (1 << 0),          // Signal task to stop
     COMMAND_STREAM_END = (1 << 1),    // Signal end of current stream
     COMMAND_STREAM_CLEAR = (1 << 2),  // Seek: discard buffered audio up to the clear marker
-    COMMAND_START = (1 << 3),  // Wake: a stream start was acknowledged (see started_ordinal_)
-    TASK_RUNNING = (1 << 8),   // Task is actively processing a stream
-    TASK_STOPPED = (1 << 10),  // Task thread has exited
-    TASK_IDLE = (1 << 12),     // Task is idle, waiting for a new stream
+    COMMAND_START = (1 << 3),       // Wake: a stream start was acknowledged (see started_ordinal_)
+    COMMAND_STREAM_CUT = (1 << 4),  // A stream/clear with from_timestamp (signal_stream_cut())
+    TASK_RUNNING = (1 << 8),        // Task is actively processing a stream
+    TASK_STOPPED = (1 << 10),       // Task thread has exited
+    TASK_IDLE = (1 << 12),          // Task is idle, waiting for a new stream
 };
 
 /// @brief Self-contained sync task for Sendspin synchronized audio playback
@@ -181,6 +231,12 @@ public:
     /// Thread-safe: may be called from any context.
     void signal_stream_clear();
 
+    /// @brief Signals the sync task that a stream/clear with from_timestamp discarded the listed
+    /// audio from a cut on (InboundItemList::discard_from()). Non-blocking. The task drops the
+    /// decoded chunk it holds if that chunk starts at or after the cut and keeps playing
+    /// otherwise. Protocol task.
+    void signal_stream_cut();
+
     /// @brief Acknowledges the start of stream `ordinal` once the main loop has fired its
     /// on_stream_start() (docs/internals.md, "Stream End and Start"). Main loop.
     /// @param ordinal The ordinal the STREAM_START event carried (InboxEvent::serial).
@@ -229,9 +285,25 @@ protected:
     /// @brief Handles the TRANSFER_AUDIO state: sends buffered audio to the sink
     SyncTaskState handle_transfer_audio(SyncContext& sync_context);
 
-    /// @brief Updates buffered_frames and new_audio_client_playtime after sending audio to the
+    /// @brief Updates queued_audio and new_audio_client_playtime after sending audio to the
     /// speaker. These two must always be updated together to keep the playtime estimate consistent.
     void track_sent_audio(SyncContext& sync_context, size_t bytes_sent);
+
+    /// @brief Hands `length` bytes of PCM at `data` to the listener's on_audio_output() with their
+    /// format, the stream info in `sync_context`
+    /// @return The bytes the listener took.
+    size_t write_to_sink(const SyncContext& sync_context, const uint8_t* data, size_t length);
+
+    /// @brief The playtime estimate floored at `now_us` once it trails it by more than
+    /// HARD_SYNC_THRESHOLD_US: every frame sent has played, so the sink starved, and the silence
+    /// it played on its own went unreported. New audio starts no earlier than now.
+    static int64_t starved_playtime_floor(int64_t playtime_us, int64_t now_us);
+
+    /// @brief Whether a chunk is later than its own length, so every frame it decoded to would be
+    /// dropped and the decode is wasted. Takes the length the chunk is expected to decode to,
+    /// falling back to MAX_AUDIO_CHUNK_MS when the stream has none yet.
+    static bool chunk_is_unplayably_late(int64_t client_timestamp, int64_t expected_duration_us,
+                                         int64_t playtime_us);
 
     /// @brief Sends one chunk of pending silence (initial-sync priming or hard-sync gap fill) to
     /// the sink and updates the playtime estimate. No-op when no silence is pending.
@@ -256,7 +328,7 @@ protected:
     /// (InboundConsumer::take()). Sync thread.
     void* take_item(uint32_t timeout_ms);
 
-    /// @brief Removes last decoded frame, blending into the second-to-last to minimize glitches
+    /// @brief Removes the first decoded frame, blending it into the second to minimize glitches
     /// Returns -1 if a frame was removed, 0 if preconditions not met.
     int32_t soft_sync_drop_frame(SyncContext& sync_context);
 
@@ -304,8 +376,17 @@ protected:
     /// priming resumes.
     void apply_stream_clear(SyncContext& sync_context);
 
+    /// @brief Handles COMMAND_STREAM_CUT: clears it, then drops the decoded audio and the gap
+    /// silence ahead of it when the chunk it came from starts at or after
+    /// InboundItemList::cut_since_take(), moving `sync_state` to LOAD_CHUNK, and notes the cut
+    /// in `pending_cut_us` for decode_chunk(), or sets hard_syncing itself when the decoded chunk,
+    /// not yet synced, is already the replacement. The codec, the decoder, the playtime accounting
+    /// and aligning stay as they are.
+    void apply_stream_cut(SyncContext& sync_context, SyncTaskState& sync_state);
+
     /// @brief Gives up the active stream after a decode buffer allocation failure: frees the
-    /// decode buffer and the codec state so nothing stays allocated, and marks the stream
+    /// decode buffer and resets the codec state (the FLAC decoder object is kept for the next FLAC
+    /// stream), and marks the stream
     /// abandoned so the inner loop leaves for IDLE. IDLE returns the stream's remaining chunks as
     /// it takes them, so none stays charged to the player, and starts again on a later stream's
     /// codec header.
@@ -318,7 +399,7 @@ protected:
     /// @brief Resets SyncContext between streams without deallocating buffers
     void reset_context(SyncContext& sync_context);
 
-    /// @brief Processes playback progress messages from the speaker to update buffered_frames and
+    /// @brief Processes playback progress messages from the speaker to update queued_audio and
     /// playtime.
     void process_playback_progress(SyncContext& sync_context);
 

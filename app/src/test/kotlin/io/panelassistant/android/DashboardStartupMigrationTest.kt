@@ -9,15 +9,14 @@ import org.junit.Test
 
 /**
  * The dashboard can open before the service after an app update (Android 8.1 starts the HOME activity
- * first, and an install may start it explicitly). Its first page must still read migrated settings: a
- * schema-16 store that hid Home Assistant's navigation must not hide it on that page.
+ * first, and an install may start it explicitly). Its first page must still read migrated settings.
  */
 internal class DashboardStartupMigrationTest {
-    @Test fun theFirstPageAfterAnUpdateShowsNavigationAnOldStoreHid() {
-        DashboardRendererRig(stored(schema = 16, kiosk = true)).use { rig ->
-            val kiosk = firstPageKiosk(rig)
+    @Test fun theFirstPageAfterAnUpdateReadsMigratedSettings() {
+        DashboardRendererRig(stored(schema = 17, kiosk = false) + ("auto_sleep_source" to "touch")).use { rig ->
+            assertNull(firstPageKiosk(rig))
             assertEquals("store schema after dashboard startup", SettingsRegistry.SCHEMA, rig.store.values["config_schema"])
-            assertNull("the first page must not hide navigation", kiosk)
+            assertEquals("off", rig.store.values["presence_mode"])
         }
     }
 
@@ -27,26 +26,18 @@ internal class DashboardStartupMigrationTest {
         }
     }
 
-    @Test fun theDashboardsCreationReadsItsStartupSettingsThroughTheMigration() {
-        // Source-text reason: a lifecycle wiring. onCreate cannot run on the plain JVM (androidx's
-        // ComponentActivity.onCreate needs the saved-state controller a constructor-less activity lacks, and
-        // the unit tests have no Robolectric), so this pins that creation reads the settings the first page
-        // opens with through prepareStartupConfig, before the renderer starts; the tests above pin what it does.
-        val activity = TestSources.kotlin("DashboardActivity.kt").readText()
-        val onCreate = slice(activity, "override fun onCreate(savedInstanceState: Bundle?) {", "\n    }\n")
-        val read = "val config = readActivityStateOffMain { prepareStartupConfig(Config(this@DashboardActivity)) }"
-        assertTrue("onCreate must read its startup settings through prepareStartupConfig", onCreate.contains(read))
-        assertTrue("before the renderer starts", onCreate.indexOf(read) < onCreate.indexOf("initializeRenderer(config)"))
-        val prepare = slice(activity, "private fun prepareStartupConfig(config: Config): Config {", "\n    }\n")
-        assertTrue("prepareStartupConfig must migrate the store", prepare.contains("config.migrateLiveStore()"))
-    }
-
-    /** The text between [start] and [end]; fails rather than answering with the whole file when either is missing. */
-    private fun slice(text: String, start: String, end: String): String {
-        assertTrue("missing: $start", text.contains(start))
-        val after = text.substringAfter(start)
-        assertTrue("missing the end of: $start", after.contains(end))
-        return after.substringBefore(end)
+    @Test fun theRendererStartsOnlyWithSettingsReadThroughTheMigration() {
+        // Source-text reason: onCreate cannot run on the plain JVM (androidx's ComponentActivity.onCreate needs
+        // the saved-state controller a constructor-less activity lacks, and the unit tests have no Robolectric).
+        // This reads only what the renderer is started with, wherever that call sits; the tests above run it.
+        val starts = TestSources.productionCode().values.flatMap { code ->
+            Regex("""(?<!fun )\binitializeRenderer\((\w+)\)""").findAll(code).map { call ->
+                val before = code.substring(0, call.range.first)
+                before.substring(before.lastIndexOf("fun ")).substringAfter("val ${call.groupValues[1]} = ", "").substringBefore("\n")
+            }.toList()
+        }
+        assertEquals("the renderer is started in one place", 1, starts.size)
+        assertTrue("startup settings: ${starts.single()}", Regex("""\bprepareStartupConfig\(""").containsMatchIn(starts.single()))
     }
 
     private fun stored(schema: Int, kiosk: Boolean) =
@@ -59,7 +50,7 @@ internal class DashboardStartupMigrationTest {
             .apply { isAccessible = true }
         val config = prepare.invoke(rig.activity, Config(rig.store.instance)) as Config
         val page = RecordingWebView("${DashboardRendererRig.HA}/lovelace").also(rig::show)
-        val session = rig.bridge.beginDocument(page, config, rig.get("rendererGeneration") as Long)
+        val session = rig.bridge.beginDocument(page, config, rig.generation)
         val bus = DashboardFrontendBridge::class.java.getDeclaredField("externalBus").apply { isAccessible = true }
             .get(rig.bridge) as ExternalBusController
         bus.onConnection(session, true)

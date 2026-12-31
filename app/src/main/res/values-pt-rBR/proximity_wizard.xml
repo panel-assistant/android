@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">O sensor não detecta com confiabilidade quando você está aqui, então a presença fica desativada. Mantenha as mãos abaixadas.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">O sensor não conseguiu detectar com confiabilidade quando você está onde normalmente usa o painel, então a detecção de presença ficará desativada. Fique onde está e mantenha as mãos abaixadas. Em seguida, vou testar um aceno com a mão.</string>
     <string name="proximity_wizard_review_wave_only">Presença indisponível.\nAceno verificado.</string>
-    <string name="proximity_wizard_review_neither">Nem a presença nem o aceno foram verificados. Suas configurações anteriores serão mantidas.</string>
     <string name="proximity_wizard_saved_wave_only">Configurações de aceno salvas.\nA detecção de presença está indisponível.</string>
     <string name="proximity_wizard_prepare">Prepare-se</string>
     <string name="proximity_wizard_prepare_hint">A próxima etapa começa automaticamente.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Configurações de proximidade salvas</string>
     <string name="proximity_wizard_saving">Salvando calibração…</string>
     <string name="proximity_wizard_saving_hint">Aguarde enquanto suas configurações são salvas.</string>
-    <string name="proximity_wizard_saved_hint">A ativação por aceno usa estas configurações quando habilitada. A ativação por toque continua disponível.</string>
-    <string name="proximity_wizard_cancelled">Configuração cancelada</string>
+    <string name="proximity_wizard_saved_hint">A ativação por aceno usa estas configurações quando habilitada.</string>
     <string name="proximity_wizard_unchanged">Suas configurações de proximidade anteriores foram mantidas.</string>
     <string name="proximity_wizard_timed_out">O tempo limite da configuração foi excedido</string>
-    <string name="proximity_wizard_failed">Não foi possível verificar o sensor</string>
     <string name="proximity_wizard_unavailable">A configuração não está mais ativa</string>
-    <string name="proximity_wizard_unavailable_hint">Suas configurações anteriores foram mantidas. Você pode iniciar a configuração novamente na página de configuração.</string>
     <string name="proximity_wizard_binary">Este sensor detecta apenas proximidade ou espaço livre. A distância de detecção não pode ser ajustada.</string>
     <string name="proximity_wizard_progress">Verificações aprovadas: %1$d de %2$d</string>
     <string name="proximity_wizard_time">%1$d segundos restantes</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Salvar</string>
     <string name="proximity_wizard_cancel">Cancelar</string>
     <string name="proximity_wizard_done">Concluir</string>
-    <string name="proximity_wizard_action_failed">Não foi possível concluir essa etapa. Suas configurações anteriores estão seguras.</string>
     <string name="proximity_wizard_speech_waiting">Aproxime uma mão do painel e afaste-a novamente. Estou verificando se o sensor responde.</string>
     <string name="proximity_wizard_speech_intro">Vou aprender onde você costuma ficar e depois testar uma aproximação rápida da mão para ativar a tela. Observe o valor bruto em destaque para encontrar a faixa útil do sensor. Toque em Iniciar quando estiver pronto.</string>
     <string name="proximity_wizard_speech_intro_binary">Este sensor informa apenas proximidade ou espaço livre, então a distância de detecção não pode ser ajustada. Vou verificar sua direção e confiabilidade para presença e gestos de ativação. Toque em Iniciar quando estiver pronto.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">A presença e os gestos de ativação foram verificados. Selecione Salvar para usar estas medições ou Cancelar para manter suas configurações anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">A presença foi verificada, mas um gesto de ativação separado não foi. Selecione Salvar para usar a detecção de presença ou Cancelar para manter suas configurações anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">O gesto de ativação foi verificado, mas a presença normal não foi. Selecione Salvar para usar a ativação por aceno ou Cancelar para manter suas configurações anteriores.</string>
-    <string name="proximity_wizard_speech_review_neither">Não consegui verificar presença ou gestos de ativação confiáveis. Suas configurações anteriores serão mantidas.</string>
-    <string name="proximity_wizard_speech_saved_both">Suas configurações de proximidade foram salvas. A presença e a ativação por aceno agora podem usar estas medições. A ativação por toque continua disponível.</string>
-    <string name="proximity_wizard_speech_saved_presence">Suas configurações de presença foram salvas. Um gesto de ativação separado não estava disponível. A ativação por toque continua disponível.</string>
-    <string name="proximity_wizard_speech_saved_wave">Suas configurações do gesto de ativação foram salvas. A detecção de presença normal não estava disponível. A ativação por toque continua disponível.</string>
-    <string name="proximity_wizard_speech_cancelled">A configuração foi cancelada. Suas configurações de proximidade anteriores não foram alteradas.</string>
-    <string name="proximity_wizard_speech_timed_out">O tempo limite da configuração foi excedido antes de verificar o sensor. Suas configurações de proximidade anteriores não foram alteradas.</string>
-    <string name="proximity_wizard_speech_failed">Não consegui verificar o sensor com confiabilidade. Suas configurações de proximidade anteriores não foram alteradas.</string>
+    <string name="proximity_wizard_speech_saved_both">Suas configurações de proximidade foram salvas. A presença e a ativação por aceno agora podem usar estas medições.</string>
+    <string name="proximity_wizard_speech_saved_presence">Suas configurações de presença foram salvas. Um gesto de ativação separado não estava disponível.</string>
+    <string name="proximity_wizard_speech_saved_wave">Suas configurações do gesto de ativação foram salvas. A detecção de presença normal não estava disponível.</string>
     <string name="proximity_wizard_raw_label">Valor bruto em tempo real</string>
     <string name="proximity_wizard_raw_waiting">aguardando uma leitura</string>
+    <string name="proximity_wizard_review_nothing_to_save">O sensor não detectou quando você ficou aqui ou acenou, então não há nada para salvar. Suas configurações anteriores continuam iguais. Para tentar novamente, toque em Cancelar e reinicie a configuração em Configurar.</string>
+    <string name="proximity_wizard_stopped">Configuração interrompida</string>
+    <string name="proximity_wizard_not_finished">Não foi possível concluir a configuração</string>
+    <string name="proximity_wizard_run_again_hint">Para repetir a configuração, abra Configurar, procure Presença e despertar e selecione Configurar proximidade no painel.</string>
+    <string name="proximity_wizard_last_tap_pending">O painel ainda está processando seu último toque. Aguarde um momento e, se nada mudar, toque novamente.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Não consegui detectar quando você ficou aqui ou acenou, então não há nada para salvar. Suas configurações anteriores continuam iguais. Para tentar novamente, selecione Cancelar e reinicie a configuração.</string>
+    <string name="proximity_wizard_speech_stopped">A configuração foi interrompida. Suas configurações de proximidade anteriores continuam iguais.</string>
+    <string name="proximity_wizard_speech_took_too_long">A configuração foi interrompida porque levou mais de cinco minutos. Suas configurações de proximidade anteriores continuam iguais. Selecione Tentar novamente para recomeçar.</string>
+    <string name="proximity_wizard_speech_not_finished">Não foi possível concluir a configuração. Suas configurações de proximidade anteriores continuam iguais. Selecione Tentar novamente para repetir a configuração.</string>
 </resources>

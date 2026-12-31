@@ -6,24 +6,13 @@ import io.panelassistant.android.config.ChannelOption
 import io.panelassistant.android.config.SettingValue
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.Validation
-import io.panelassistant.android.control.AdbController
-import io.panelassistant.android.control.AutoBrightnessController
-import io.panelassistant.android.control.BootChimeController
-import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.ControlApplyOutcome
-import io.panelassistant.android.control.CpuController
 import io.panelassistant.android.control.DeviceCredentialRebootRefusalException
+import io.panelassistant.android.control.KioskRefused
 import io.panelassistant.android.control.LedCommandPolicy
-import io.panelassistant.android.control.NavbarController
-import io.panelassistant.android.control.NavigateController
 import io.panelassistant.android.control.openForNetworkAdbOn
-import io.panelassistant.android.control.RelayController
-import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
-import io.panelassistant.android.control.TouchSoundController
-import io.panelassistant.android.control.VolumeController
-import io.panelassistant.android.control.WatchdogController
 import io.panelassistant.android.control.ZigbeeController
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
@@ -54,79 +43,71 @@ import java.util.concurrent.atomic.AtomicReference
 internal class PanelCommandDispatcher(
     private val config: Config,
     private val core: PanelStateCore,
-    private val brightness: BrightnessController,
-    private val screen: ScreenController,
-    private val navigate: NavigateController,
-    private val volume: VolumeController,
-    private val system: SystemController,
-    // Soft on-screen navbar overlay (select: Off / Always on / Swipe reveal).
-    private val navbar: NavbarController,
-    // App watchdog (switch): self-heals a dead/abandoned dashboard. Toggling restarts its poll loop.
-    private val watchdog: WatchdogController,
-    private val touchSound: TouchSoundController,
-    private val bootChime: BootChimeController,
-    private val zigbee: ZigbeeController,
-    private val relay: RelayController,
-    private val cpu: CpuController,
-    private val adb: AdbController,
+    display: CommandDisplayInputs,
+    controls: CommandControlInputs,
     private val hasProximity: Boolean,
     private val hasButtonBacklight: Boolean,
     /** The profile's key-backlight curve; the reported state stays the Home Assistant level. */
     private val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve =
         io.panelassistant.android.hardware.TransferCurve.Identity,
-    // The profile-authoritative microphone capability, captured per runtime generation: a profile switch
-    // already forces a fresh one. Gates the voice_enabled live-setting handler, which refuses ON without it,
-    // and the microphone_mute handler, which refuses both ways without it.
-    private val hasMicrophone: Boolean = false,
-    // The panel's media player, or null when the profile declares no speaker.
-    private val media: io.panelassistant.android.media.PanelMediaPlayer? = null,
+    audio: CommandAudioInputs,
     // Live profile/probe capability; null while enumeration is unsettled.
     private val hasCamera: () -> Boolean? = { false },
-    // Optional service-owned adaptive-brightness engine.
-    private val autoBright: AutoBrightnessController,
-    private val onAutoBrightnessConfigChanged: () -> Unit = {},
     // A camera switch commanded remotely performs the same actuation the HTTP reconfigure path performs,
     // so both routes converge on one owner rather than two.
     private val onCameraEnabledChanged: () -> Unit = {},
     // Home-dashboard commands change the automatic entity-learning ownership target. Notify only after
     // the normalized path is durably visible so the manager can hide/rebuild the correct subscription.
     private val onDashboardTargetChanged: () -> Unit = {},
-    // The service-owned kiosk controller. Every kiosk change and its start-up recovery runs on this
-    // dispatcher's worker, whichever door it came through, so they apply in the order they were asked for.
-    private val kioskApply: (Boolean) -> Boolean,
     // Android's Back through the panel's live input route (InteractiveController.back); false when none acted.
     private val goBack: () -> Boolean = { false },
+    private val restartApp: () -> Boolean,
     // Android's Recents through the same routes; false when none acted.
     private val goRecents: () -> Boolean = { false },
     /** Show the panel's identify overlay with this name; false when it could not be shown. */
     private val identify: (String) -> Boolean = { false },
-    private val kioskRecover: (legacyMayBeActive: Boolean) -> Boolean,
     // A successfully executed remote setting is newer truth than any HTTP generation which timed out
     // ahead of it, even though their dispatcher conflation keys intentionally differ.
     private val onExternalSettingApplied: (String) -> Boolean = { true },
-    private val onZigbeeExplicitRetry: () -> Unit = {},
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
-    private val onAutoSleepConfigChanged: (Boolean) -> Unit = {},
-    // Re-reads an auto-sleep input (presence mode, touch delay) into the running controller, leaving any
-    // pending Auto-sleep switch write alone.
-    private val onAutoSleepInputsChanged: () -> Unit = {},
-    // Re-reads the room noise and adaptive-volume settings into the running monitor.
-    private val onRoomNoiseConfigChanged: () -> Unit = {},
-    // Whether this panel has a Home Assistant Area, the check Configure makes before auto-sleep starts
-    // following Home Assistant presence. Blocks on Home Assistant; called only for that transition.
-    private val haAreaAssigned: () -> Boolean = { false },
     // The Bluetooth proxy follows its persisted switch; told after each committed change.
     private val onBluetoothProxyChanged: (offerPermissions: Boolean) -> Unit = {},
-    private val applyUsbAdbPersist: (Boolean) -> io.panelassistant.android.control.ControlApplyOutcome = {
-        io.panelassistant.android.control.ControlApplyOutcome.UNAVAILABLE
-    },
     // The named operations the HTTP routes register (protocol section 20.3), served by [manage].
     manageTable: ManageTable = ManageTable(),
     manageFamilies: Map<String, ManageFamily> = ManageFamilies.DEFAULT,
     // Where a command's outcome lines go; a test passes its own to read them.
     private val commandLog: CommandLog = CommandLog.Android,
 ) : LiveSettingHandlers, ManageDoor {
+    private val brightness = display.brightness
+    private val screen = display.screen
+    private val autoBright = display.autoBright
+    private val onAutoBrightnessConfigChanged = display.onAutoBrightnessConfigChanged
+    private val onAutoSleepConfigChanged = display.onAutoSleepConfigChanged
+    private val onAutoSleepInputsChanged = display.onAutoSleepInputsChanged
+    private val haAreaAssigned = display.haAreaAssigned
+    private val navigate = controls.navigate
+    private val volume = controls.volume
+    private val system = controls.system
+    private val navbar = controls.navbar
+    private val watchdog = controls.watchdog
+    private val touchSound = controls.touchSound
+    private val bootChime = controls.bootChime
+    private val firmwareLogRecorder = controls.firmwareLogRecorder
+    private val zigbee = controls.zigbee
+    private val relay = controls.relay
+    private val cpu = controls.cpu
+    private val adb = controls.adb
+    private val kioskApply = controls.kioskApply
+    private val kioskEscapeOver = controls.kioskEscapeOver
+    private val kioskRecover = controls.kioskRecover
+    private val onZigbeeExplicitRetry = controls.onZigbeeExplicitRetry
+    private val onZigbeeSupervisionChanged = controls.onZigbeeSupervisionChanged
+    private val applyUsbAdbPersist = controls.applyUsbAdbPersist
+    private val hasMicrophone = audio.hasMicrophone
+    private val media = audio.media
+    private val onRoomNoiseConfigChanged = audio.onRoomNoiseConfigChanged
+
     enum class Kind { LATEST, ACTION }
 
     private val lifecycle = RetirableMutationGate()
@@ -361,6 +342,12 @@ internal class PanelCommandDispatcher(
         if (indexedChannel(channel, "output")) {
             handleOutput(channel, value.expect<CommandValue.Switch>(channel).on); return
         }
+        if (channel == "dashboard_zoom" || channel == "auto_brightness_maximum_percent") {
+            val number = value.expect<CommandValue.Quantity>(channel).value
+            require(number == number.toInt().toDouble()) { "$channel requires a whole percentage" }
+            if (channel == "dashboard_zoom") return handleDashboardZoom(number.toInt())
+            if (core.automaticLightSource() != true) throw LiveSettingUnavailableException(channel)
+        }
         // Every registry-declared live setting, whether it arrived remotely or over HTTP, reaches the same
         // exhaustive owner mapping. Action commands and non-live camera control remain below.
         externalLiveSettingKey(channel)?.let { key ->
@@ -375,6 +362,11 @@ internal class PanelCommandDispatcher(
             "reload" -> {
                 system.endDream()
                 if (!system.reloadDashboard(config.dashboardPackage)) throw LiveSettingUnavailableException("reload")
+            }
+            "restart_app" -> {
+                if (currentOrigin.get()?.isPanelAssistant != true || !core.canRestartApp(fresh = true) || !restartApp()) {
+                    throw LiveSettingUnavailableException(channel)
+                }
             }
             // Applied once the overlay is showing; the episode then ends on its own countdown or a touch.
             "identify" -> if (!identify(config.friendlyName)) throw LiveSettingUnavailableException(channel)
@@ -433,7 +425,14 @@ internal class PanelCommandDispatcher(
     private fun handleLed(light: CommandValue.Light) {
         val desired = LedCommandPolicy.command(
             light,
-            LedCommandPolicy.stored(config.lastLed, config.lastLedEffect),
+            LedCommandPolicy.stored(
+                config.lastLed,
+                config.lastLedEffect,
+                colorCapable = core.ledColorCapable,
+                brightnessCapable = core.ledBrightnessCapable,
+            ),
+            colorCapable = core.ledColorCapable,
+            brightnessCapable = core.ledBrightnessCapable,
         )
         // Persist user intent even when hardware is temporarily unreachable so reconnect can retry it,
         // but clear observation authority before exposing the new desired state.
@@ -450,7 +449,8 @@ internal class PanelCommandDispatcher(
             Log.w(TAG, "ignoring wake_on_wave command without a proximity source")
             throw LiveSettingUnavailableException("wake_on_wave")
         }
-        config.setWakeOnWave(on)
+        // The switch only shows whether the wave does something: a command it already matches keeps the wave's action.
+        if (on != config.wakeOnWave) config.setWakeOnWave(on)
         core.reconcile("wake_on_wave")
     }
 
@@ -508,11 +508,16 @@ internal class PanelCommandDispatcher(
         // value straight back and flip the switch in Home Assistant. The HTTP path has already committed
         // the same value through applyLiveSettingObserved, which makes this idempotent rather than
         // redundant: a command from Home Assistant reaches this handler without it.
-        check(config.commitTouchSound(on)) { "touch sound intent could not be persisted" }
-        // Durable from here, so a failed actuation below must not leave an older queued HTTP value alive
-        // to be replayed over this one. The actuation throws past consumeCommand's ordinary supersession.
-        externalIntentCommitted.set("touch_sound")
+        // The All panels value is stored after it took effect instead, so one that failed stays due (applyCentral).
+        val central = config.isWritingCentral
+        if (!central) {
+            check(config.commitTouchSound(on)) { "touch sound intent could not be persisted" }
+            // Durable from here, so a failed actuation below must not leave an older queued HTTP value alive
+            // to be replayed over this one. The actuation throws past consumeCommand's ordinary supersession.
+            externalIntentCommitted.set("touch_sound")
+        }
         requireControlApplied("touch_sound", touchSound.apply(on)) { "touch sound transition failed" }
+        if (central) check(config.commitTouchSound(on)) { "touch sound could not be persisted" }
         core.reconcile("touch_sound")
     }
 
@@ -593,7 +598,7 @@ internal class PanelCommandDispatcher(
     }
 
     override fun handleSilenceBootChime(on: Boolean) {
-        val outcome = bootChime.apply(on)
+        val outcome = bootChime.apply(on, storeOnceApplied = config.isWritingCentral)
         // ON is persisted before the hardware write, so once durable it is newer truth than any queued HTTP
         // value, even when the write fails (as touch_sound).
         if (bootChime.isEnabled() == on) externalIntentCommitted.set("silence_boot_chime")
@@ -614,7 +619,22 @@ internal class PanelCommandDispatcher(
     }
 
     override fun handleAutoBrightnessMaximum(percent: Int) {
-        config.setAutoBrightnessMaximumPercent(percent)
+        val key = "auto_brightness_maximum_percent"
+        val changed = config.synchronizedTransaction {
+            // Configure and restore commit both bounds together before dispatching their live effects.
+            if (config.autoBrightnessMaximumPercent == percent) return@synchronizedTransaction false
+            val error = SettingsRegistry.automaticBrightnessBoundsError(
+                mapOf(key to percent.toString()), config.autoBrightnessMinimumPercent, config.autoBrightnessMaximumPercent,
+            )
+            require(error == null) { error.orEmpty() }
+            check(config.commitRaw(requireNotNull(SettingsRegistry.spec(key)), percent.toString()))
+            true
+        }
+        if (currentOrigin.get() != null) {
+            if (!changed) return
+            externalIntentCommitted.set(key)
+        }
+        core.reconcile(key)
         autoBright.reapplyLatest()
     }
 
@@ -626,6 +646,7 @@ internal class PanelCommandDispatcher(
     override fun handleAutoBrightnessHaEntity(entityId: String) {
         config.setAutoBrightnessHaEntity(entityId.trim().trim('"'))
         onAutoBrightnessConfigChanged()
+        core.reconcile("auto_brightness_maximum_percent")
         autoBright.reapplyLatest()
     }
 
@@ -656,6 +677,13 @@ internal class PanelCommandDispatcher(
         }
     }
 
+    override fun handleZigbeeSupervision(on: Boolean) {
+        check(config.commitRaw(config.specOf(SettingsRegistry.ZIGBEE_SUPERVISION_KEY), on.toString())) {
+            "zigbee_supervision intent could not be persisted"
+        }
+        onZigbeeSupervisionChanged()
+    }
+
     /** User-initiated join retry from the local HTML UI. The persisted switch must already be ON;
      *  this reasserts Repeater mode through the same serialized actuator without spawning another guard. */
     fun requestZigbeeJoin(): Boolean {
@@ -681,12 +709,19 @@ internal class PanelCommandDispatcher(
     // been CONFIGURED — we never disable a stock vendor gateway by our default. Slow lifecycle off-thread.
     fun reconcileZigbeeBoot() {
         if (!core.capabilityShape.current().live.zigbee || !config.zigbeeRouterConfigured) return
-        val state = zigbee.state() ?: return // An unreadable gateway is never proof of OFF.
-        // Read the intent after the slow read, beside its writers, so a stale snapshot never queues.
+        var state = zigbee.state() ?: return // An unreadable gateway is never proof of OFF.
+        val status = zigbee.supervisionBootStatus(state)
+        // If native SHUT_DOWN finished between ZIGBEESTATE and STATUS, guard_process.sh may now be gone.
+        if (state.running && state.guardRunning &&
+            (status == io.panelassistant.android.platform.HelperZigbeeSupervisionState.UNSUPPORTED ||
+                status == io.panelassistant.android.platform.HelperZigbeeSupervisionState.IDLE)
+        ) {
+            state = zigbee.state() ?: return
+        }
+        // Read the intent after the slow reads, beside its writers, so a stale snapshot never queues.
         synchronized(zigbeeIntentLock) {
             val want = config.zigbeeRouterEnabled
-            if (want && state.running) return
-            if (!want && !state.running && !state.guardRunning) return
+            if (!zigbee.bootNeedsReconcile(want, state, status)) return
             admitZigbee(ZigbeeWant(want))
         }
     }
@@ -719,6 +754,9 @@ internal class PanelCommandDispatcher(
                     joinStillWanted = {
                         lifecycle.isOpen() && zigbeeActuation.isCurrent(zigbeeLease) && config.zigbeeRouterEnabled
                     },
+                    current = {
+                        lifecycle.isOpen() && zigbeeActuation.isCurrent(zigbeeLease) && config.zigbeeRouterEnabled == desired
+                    },
                 )
                 if (desired && reconciled) for (i in 0 until 18) {
                     // A newer runtime generation or command is already authoritative. Stop waiting and
@@ -736,7 +774,10 @@ internal class PanelCommandDispatcher(
             }
             val (reconciled, running) = requireNotNull(execution.value)
             if (!reconciled) cost.outcome(FeatureCostOutcome.FAILURE)
-            if (lifecycle.isOpen()) core.reconcile("zigbee_router")
+            if (lifecycle.isOpen()) {
+                core.reconcile("zigbee_router")
+                if (desired && reconciled) onZigbeeSupervisionChanged()
+            }
             Log.i(TAG, "zigbee reconcile -> ${if (desired) "on" else "off"}; running=$running join=${want.join}")
         } catch (e: InterruptedException) {
             cost.outcome(FeatureCostOutcome.CANCELLED)
@@ -944,8 +985,26 @@ internal class PanelCommandDispatcher(
         }
     }
 
-    /** Nothing to actuate: the server owns HA registry write-back. */
-    override fun handleHaAreaPublishOnly() = Unit
+    override fun handleStopFirmwareLogRecorder(on: Boolean) {
+        val key = SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY
+        check(config.commitRaw(config.specOf(key), on.toString())) { "$key could not be persisted" }
+        requireControlApplied(key, firmwareLogRecorder.apply(stop = on)) { "firmware log recorder could not be switched" }
+    }
+
+    private fun handleDashboardZoom(percent: Int) {
+        val spec = requireNotNull(SettingsRegistry.spec("dashboard_zoom"))
+        val validated = SettingValue.validate(spec, percent.toString())
+        require(validated is Validation.Ok) { (validated as Validation.Bad).reason }
+        val changed = config.synchronizedTransaction {
+            if (config.dashboardZoom == percent) return@synchronizedTransaction false
+            check(config.commitRaw(spec, validated.normalized))
+            true
+        }
+        core.reconcile(spec.key)
+        if (changed && system.isBuiltinDashboardTarget(config.dashboardPackage)) {
+            check(system.reloadDashboard(SystemController.BUILTIN_DASHBOARD, reason = "applying your settings"))
+        }
+    }
 
     // Both take effect from the stored value alone: the renderer rebuilds for a new theme from its own
     // preference listener, and the idle check reads the minutes on every tick.
@@ -1074,6 +1133,7 @@ internal class PanelCommandDispatcher(
         if (key !in APPLY_SETTING_KEYS) return LiveSettingApplication.immediate(LiveSettingApplyResult.FAILED)
         if (!lifecycle.isOpen()) return LiveSettingApplication.immediate(LiveSettingApplyResult.DEFERRED)
         var started = false
+        var refusal: LiveSettingRequestOutcome? = null
         // Written on the dispatcher thread by the handler below, read by this caller and by the late
         // completion observer, so it must be published across both.
         val unavailable = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1098,6 +1158,7 @@ internal class PanelCommandDispatcher(
                 cost.outcome(FeatureCostOutcome.FAILURE)
                 throw e
             } catch (e: Exception) {
+                if (e is KioskRefused) refusal = e.outcome
                 cost.outcome(FeatureCostOutcome.FAILURE)
                 throw e
             } finally {
@@ -1117,7 +1178,38 @@ internal class PanelCommandDispatcher(
             FeatureCostOperation.COMMAND_DISPATCH,
             queue.pendingCount(),
         )
+        if (result.execution == CommandQueue.Execution.FAILED && refusal != null) {
+            return LiveSettingApplication(LiveSettingApplyResult.FAILED, refusal)
+        }
         return liveSettingApplication(result, unavailable::get)
+    }
+
+    /**
+     * Runs the setting's own handler on the command worker, so it orders with every command and stores only what took
+     * effect. It conflates only with other converges, never displacing a queued choice made here or in Home Assistant.
+     * A lock waits, as a failure the caller tries again, until the unlocked window after a start is over: whoever is
+     * at the panel then keeps the time to recover it that the panel's own lock leaves.
+     */
+    override fun applyCentral(key: String, value: String, due: () -> Boolean): PanelAssistantCommandResult {
+        val failed = PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_FAILED)
+        if (!lifecycle.isOpen()) return failed
+        val outcome = java.util.concurrent.CompletableFuture<PanelAssistantCommandResult>()
+        val result = queue.runLatestResult(key = "$key:converge", onAdmission = ::recordCommandAdmission) {
+            if (!due()) {
+                outcome.complete(PanelAssistantCommandResult.Superseded)
+                return@runLatestResult
+            }
+            // A choice made here is stored, and so this panel's own, before it waits for a replay: one still waiting
+            // while the All panels value is due is older, and replaying it would make it this panel's own again.
+            check(onExternalSettingApplied(key)) { "failed to supersede pending HTTP setting $key" }
+            check(key != "kiosk_lock" || value != "true" || kioskEscapeOver()) { "the unlocked window after a start is not over" }
+            config.writingCentral {
+                dispatchLiveSetting(key, liveSettingValue(config.specOf(key), value), previousValue = null, handlers = this)
+            }
+            outcome.complete(PanelAssistantCommandResult.Applied)
+        }
+        if (!result.observeLateCompletion { outcome.complete(failed) }) outcome.complete(failed)
+        return outcome.get()
     }
 
     /** Publish the already-durable auto-sleep value without running its mutating command handler.
@@ -1143,7 +1235,7 @@ internal class PanelCommandDispatcher(
 
     /**
      * Kiosk platform recovery after start-up, on the command worker so it orders with every kiosk change:
-     * [enable] false completes or clears a platform transition a prior process left for the stored setting;
+     * [enable] false clears what a prior process left on the platform;
      * true re-locks if the setting is still ON when it runs, so a queued OFF ahead of it wins. Waits for the
      * worker. Null when this dispatcher did not run it (draining or stopped): the caller asks the current one.
      */
@@ -1153,7 +1245,7 @@ internal class PanelCommandDispatcher(
         // A recovery that ended without completing its own outcome failed, or did not run.
         val notRun = { execution: CommandQueue.Execution -> if (execution == CommandQueue.Execution.FAILED) false else null }
         val result = queue.runLatestResult(key = "kiosk_lock:recover", onAdmission = ::recordCommandAdmission) {
-            outcome.complete(if (enable) config.kioskLock && kioskApply(true) else kioskRecover(config.kioskLock))
+            outcome.complete(if (enable) config.kioskLock && kioskApply(true) else kioskRecover())
         }
         if (!result.observeLateCompletion { terminal -> outcome.complete(notRun(terminal)) }) {
             outcome.complete(notRun(result.execution))
@@ -1200,11 +1292,11 @@ internal class PanelCommandDispatcher(
             "cpu_governor", "network_adb", "screen", "led", "navigate", "volume", "home_dashboard",
             "buttons", "navbar", "wake_on_wave", "auto_sleep", "touch_sound", "watchdog", "kiosk_lock",
             "silence_boot_chime", "prevent_idle_dim", "zigbee_router", "auto_brightness",
-            "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout",
+            "camera_enabled", "dashboard_theme", "dashboard_idle_return", "screen_off_timeout", "dashboard_zoom",
             "bluetooth_proxy",
         ) + externalLiveSettingOwners.keys
         /** Channels whose commands never conflate. */
-        private val ACTION_CHANNELS = setOf("reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
+        private val ACTION_CHANNELS = setOf("restart_app", "reload", "identify", "reboot", "android_settings", "launcher", "dashboard", "back", "recents")
 
         /** Keys accepted by [applySetting], declared once by [SettingsRegistry]. */
         internal val APPLY_SETTING_KEYS = SettingsRegistry.liveApplyKeys().toSet()

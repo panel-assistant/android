@@ -70,11 +70,13 @@ class ZigbeeJoinAttemptTest {
             return when {
                 "zigbee/system/availability" in cmd -> availability.also { onAvailability() }
                 cmd.startsWith("{ wc -c") -> logSize
-                cmd.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") -> output
+                readsOutput(cmd) -> output
                 "tail -c" in cmd -> log(logReads++)
                 else -> null
             }
         }
+        /** The one command that reads the gateway's output from a byte on; the log's read starts with `f=<log>`. */
+        fun readsOutput(cmd: String) = ZigbeeController.GATEWAY_OUTPUT in cmd && "tail -c" in cmd
         fun searches() = commands.filter { "-t zigbee/system/pair -m" in it }
     }
 
@@ -239,7 +241,7 @@ class ZigbeeJoinAttemptTest {
         val controller = controller(root, clock)
         assertTrue(controller.join { wanted })
         assertEquals(2, root.logReads, "no log read after the router was turned off")
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
     }
 
     @Test fun anOffDuringALogReadDropsWhatThatReadSaw() {
@@ -247,7 +249,7 @@ class ZigbeeJoinAttemptTest {
         val root = ScriptedRoot(log = { if (it == 1) { wanted = false; "$received\n$answered\n$network" } else "$received\n$answered" })
         val controller = controller(root)
         assertTrue(controller.join { wanted })
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
         assertNull(controller.lastJoin!!.network)
     }
 
@@ -258,7 +260,7 @@ class ZigbeeJoinAttemptTest {
         })
         controller = controller(root)
         assertTrue(controller.join()) // the setting reads ON again by the time the read returns
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
         assertNull(controller.lastJoin!!.network)
         assertEquals(2, root.logReads, "no log read after the gateway was stopped")
     }
@@ -274,7 +276,7 @@ class ZigbeeJoinAttemptTest {
         })
         controller = controller(root)
         assertTrue(controller.join())
-        assertEquals(ZigbeeJoinOutcome.SEARCH_ENDED, controller.lastJoin!!.outcome)
+        assertEquals(ZigbeeJoinOutcome.CANCELLED, controller.lastJoin!!.outcome)
         assertNull(controller.lastJoin!!.network)
     }
 
@@ -409,7 +411,7 @@ class ZigbeeJoinAttemptTest {
         assertTrue(controller.lastJoin!!.diagnosticFields().endsWith(" join_radio=on_a_network"))
         assertEquals("on_a_network", controller.lastJoin!!.json().getString("radio"))
         // The output is read from where it stood when the search was sent, while the same gateway writes it.
-        val outputRead = root.commands.single { it.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") }
+        val outputRead = root.commands.single(root::readsOutput)
         assertTrue("tail -c +1001" in outputRead, outputRead)
         assertTrue("[ \"\$ids\" = '4242,' ]" in outputRead, outputRead)
     }
@@ -428,7 +430,7 @@ class ZigbeeJoinAttemptTest {
         val controller = controller(root)
         assertTrue(controller.join())
         assertEquals(ZigbeeJoinRadio.NOT_CAPTURED, controller.lastJoin!!.radio)
-        assertTrue(root.commands.none { it.startsWith("f=${ZigbeeController.GATEWAY_OUTPUT}") })
+        assertTrue(root.commands.none(root::readsOutput))
     }
 
     /** Runs [cmd] in sh: its exit status and its output. */
@@ -575,21 +577,112 @@ class ZigbeeJoinAttemptTest {
         }
     }
 
-    @Test fun theGatewayStartsWhenItsOutputFileCannotBeMade() {
+    @Test fun aGatewayAnEarlierBuildStartedIsStillReadAndCut() {
         val controller = controller(ScriptedRoot())
-        val dir = kotlin.io.path.createTempDirectory("gw").toFile()
+        val old = kotlin.io.path.createTempFile("old", ".out").toFile().canonicalFile
+        val other = kotlin.io.path.createTempFile("other", ".out").toFile().canonicalFile
         try {
-            java.io.File(dir, "run.sh").writeText("echo started > ${dir.path}/ran; echo 'Reset info: 11'\n")
-            sh(controller.startCommand(dir.path, "${dir.path}/missing/out"))
+            old.writeText("Reset info: 11\n$deadStart\n")
+            withGateway(old) { gateway ->
+                fun offsets(maxBytes: Long) = ZigbeeController.Capture.parse(
+                    sh(ZigbeeController.offsetsCommand(process = gateway, maxBytes = maxBytes, oldOutput = old.path)).second.lines()[1],
+                )!!
+                val now = offsets(1_000L)
+                old.appendText("$deadSteering\n")
+                assertEquals(0 to "$deadSteering\n", sh(controller.outputSince(now, process = gateway, oldOutput = old.path)))
+                assertTrue(offsets(10L).silentAtStart)
+                assertEquals("${ZigbeeGatewayOutput.DEAD}\n", old.readText())
+            }
+            // Gateways that write to different files share no window, even when each file is one of ours.
+            withGateway(old) { gateway ->
+                val second = ProcessBuilder(sh("readlink /proc/\$(pidof $gateway)/exe").second.trim(), "30")
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(other)).start()
+                try {
+                    val read = sh(ZigbeeController.offsetsCommand(other.path, gateway, oldOutput = old.path)).second
+                    assertEquals("-", read.lines()[1])
+                } finally {
+                    second.destroy()
+                    second.waitFor()
+                }
+            }
+        } finally {
+            old.delete()
+            other.delete()
+        }
+    }
+
+    @Test fun theOldOutputGoesOnceNothingWritesThere() {
+        val controller = controller(ScriptedRoot())
+        val old = kotlin.io.path.createTempDirectory("old").toFile().canonicalFile
+        try {
+            val out = java.io.File(old, "output.txt").apply { writeText("Reset info: 11\n") }
+            // The gateway may be gone while the broker started with it still writes there, so any writer counts.
+            withGateway(out) {
+                sh(controller.removeOldOutputCommand(old.path))
+                assertEquals("Reset info: 11\n", out.readText())
+            }
+            assertEquals(0 to "", sh(controller.removeOldOutputCommand(old.path)))
+            assertFalse(old.exists())
+            assertEquals(0 to "", sh(controller.removeOldOutputCommand(old.path)))
+        } finally {
+            old.deleteRecursively()
+        }
+    }
+
+    @Test fun onlyAPanelWithAGatewayIsAskedToRemoveTheOldOutput() {
+        val root = ScriptedRoot()
+        ZigbeeController(fakeProfile(zigbeeGatewayDir = null), root, Gateway()).removeOldOutput()
+        assertTrue(root.commands.isEmpty())
+        controller(root).removeOldOutput()
+        assertEquals(1, root.commands.size)
+    }
+
+    /**
+     * Runs the start command for a stand-in run.sh. Only root can mount, so `mount` and `umount` are stand-ins:
+     * mounting records its arguments and the directory's mode and ends with [mountStatus], and an unmount after
+     * it is recorded too.
+     */
+    private fun start(dir: java.io.File, mountStatus: Int): String {
+        val shim = java.io.File(dir, "shim").apply { mkdirs() }
+        fun script(name: String, text: String) =
+            java.io.File(shim, name).apply { writeText("#!/bin/sh\n$text\n"); setExecutable(true) }
+        script("mount", "for d; do :; done; { echo \"\$*\"; stat -c %a \"\$d\"; } > ${dir.path}/mounted; exit $mountStatus")
+        script("umount", "[ ! -e ${dir.path}/mounted ] || echo \"\$*\" >> ${dir.path}/unmounted")
+        java.io.File(dir, "run.sh").writeText(
+            "exec 3< /proc/\$\$/fd/1; echo started > ${dir.path}/ran; echo 'Reset info: 11'; cat <&3 > ${dir.path}/kept\n",
+        )
+        sh(controller(ScriptedRoot()).startCommand(dir.path, "${dir.path}/out", "${dir.path}/old"), shim)
+        return java.io.File(dir, "mounted").readText()
+    }
+
+    @Test fun theGatewayWritesToABoundedMemoryFileAndLeavesNothingBehind() {
+        val dir = kotlin.io.path.createTempDirectory("gw").toFile().canonicalFile
+        try {
+            // An interrupted start's directory, and the one an earlier build kept on flash.
+            for (left in listOf("out", "old")) java.io.File(dir, left).apply { mkdirs(); resolve("output.txt").writeText("earlier\n") }
+            val mounted = start(dir, mountStatus = 0)
+            // The memory file system's own size limit is what bounds the output, whatever the gateway prints.
+            assertEquals(
+                "-t tmpfs -o size=${ZigbeeController.OUTPUT_LIMIT_BYTES},mode=700 tmpfs ${dir.path}/out\n700\n", mounted,
+            )
+            assertEquals("Reset info: 11\n", java.io.File(dir, "kept").readText())
+            // Detached before the gateway starts, so it ends with its last writer.
+            assertEquals("-l ${dir.path}/out\n", java.io.File(dir, "unmounted").readText())
+            assertFalse(java.io.File(dir, "out").exists())
+            assertFalse(java.io.File(dir, "old").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun theGatewayStartsWithoutItsOutputWhenMemoryCannotBeMounted() {
+        val dir = kotlin.io.path.createTempDirectory("gw").toFile().canonicalFile
+        try {
+            start(dir, mountStatus = 1)
             assertTrue(java.io.File(dir, "ran").exists(), "run.sh must run without its output file")
-            java.io.File(dir, "ran").delete()
-            // The directory is made fresh, closed to everyone but its owner, and keeps only this start's output.
-            val outDir = java.io.File(dir, "out").apply { mkdirs(); java.io.File(this, "output.txt").writeText("an earlier gateway's lines\n") }
-            sh(controller.startCommand(dir.path, outDir.path))
-            assertTrue(java.io.File(dir, "ran").exists())
-            assertEquals("Reset info: 11\n", java.io.File(outDir, "output.txt").readText())
-            assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(
-                java.nio.file.Files.getPosixFilePermissions(outDir.toPath())))
+            // Never an unbounded file in the directory itself.
+            assertEquals("", java.io.File(dir, "kept").readText())
+            assertFalse(java.io.File(dir, "out").exists())
         } finally {
             dir.deleteRecursively()
         }

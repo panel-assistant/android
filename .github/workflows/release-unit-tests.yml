@@ -133,6 +133,9 @@ jobs:
               --no-daemon \
               --stacktrace
 
+      - name: Check JVM test class durations
+        run: python3 tools/check_test_waits.py --reports app/build/test-results
+
       # Each shard's JUnit results, so a run shows which test classes it ran and how many tests passed.
       - name: Upload the JUnit results
         if: always()

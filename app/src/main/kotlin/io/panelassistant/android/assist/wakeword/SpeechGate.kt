@@ -7,14 +7,15 @@ import java.nio.ByteOrder
 
 /**
  * Whether someone is speaking, judged by the bundled microWakeWord voice-activity model, so each wake can say
- * whether anyone was heard saying it, and a wake word that room noise sets off could be held rather than fired.
+ * whether anyone was heard saying it, and a wake word the owner chose in `voice_require_speech` is held rather
+ * than fired when nobody was.
  *
  * It follows the ESPHome `micro_wake_word` component's VAD check: the model scores the same microphone stream
  * as the wake words, every inference enters a ring of [MicroWakeWordModelConfig.slidingWindowSize], and speech
- * is heard while the ring's sum is above [MicroWakeWordModelConfig.probabilityCutoff] times its size. Unlike
- * ESPHome, which judges only the ring current when the wake word fires, a wake word may fire on speech heard
- * shortly before it ([heardWithin]): on a far-field panel the ring has often fallen below its cutoff by the
- * end of a short phrase.
+ * is heard while the ring's sum is above [HEARD_CUTOFF] times its size. It differs from ESPHome twice, both so
+ * a phrase someone says is not taken for noise: that cutoff is lower than the model's manifest asks for, and a
+ * wake word may fire on speech heard shortly before it ([heardWithin]), not only on the ring current when it
+ * fires, because on a far-field panel the ring has often fallen again by the end of a short phrase.
  *
  * It fails open: the detector consults it only while it is [running], so a panel whose speech check cannot
  * run, or has not yet scored since its last reset, wakes as it did without one.
@@ -33,7 +34,7 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
     private var recentNext = 0
 
     // The ring's sum must exceed this, in the scorer's 0..255 units, as ESPHome compares it.
-    private val threshold = model.config.probabilityCutoff * WakeWordScorer.MAX_PROBABILITY * window.size
+    private val threshold = HEARD_CUTOFF * WakeWordScorer.MAX_PROBABILITY * window.size
 
     /** Score one frame; call before the wake words judge the same frame. */
     fun onFrame(frame: PcmFrame) {
@@ -83,16 +84,29 @@ class SpeechGate(private val model: LoadedWakeWordModel) : AutoCloseable {
 
     override fun close() = model.close()
 
-    private companion object {
+    companion object {
+        /**
+         * The window mean above which someone counts as speaking. The manifest's 0.5 held a real wake word said
+         * quietly near a panel, which read 0.25; noise mistaken for a wake word in a silent room can read below 0.1.
+         */
+        private const val HEARD_CUTOFF = 0.2f
+
+        /**
+         * The bundled wake words an owner may choose to hold. Measured on synthesised and recorded phrases, the
+         * check misses about 1 in 1,000 of these; it misses more than 1 in 100 of Alexa, and an imported model has
+         * not been measured, so neither is offered.
+         */
+        val HOLDABLE: Set<String> = setOf("hey_jarvis", "hey_mycroft", "okay_nabu")
+
         // Covers a second of inferences at the 10 ms frame rate, the finest stride a model can have.
-        const val RECENT_INFERENCES = 128
+        private const val RECENT_INFERENCES = 128
     }
 }
 
 /**
  * The bundled microWakeWord voice-activity model (`assets/vad/`, Apache-2.0, see its `NOTICE.txt`), loaded fresh
  * each time the wake-word listener is armed. It lives outside `assets/wakeword/` so it is never offered as a
- * wake word, and it keeps its upstream manifest's cutoff and window.
+ * wake word, and it keeps its upstream manifest's window; [SpeechGate] sets its own cutoff.
  */
 internal object SpeechModel {
     private const val ASSET_DIR = "vad"

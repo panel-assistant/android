@@ -190,6 +190,108 @@ class TapWakeRetryTest {
         assertFalse(windows.attached())
     }
 
+    /** A repeat bl_power off whose overlay fails to attach must keep the first off's real wake window. */
+    @Test fun aSecondBlPowerOffWhoseOverlayAttachFailsKeepsTheFirstWakeWindow() {
+        var blPower = 0
+        val daemon = object : io.panelassistant.android.platform.Daemon by FakeDaemon() {
+            override fun send(cmd: String): String? = when (cmd) {
+                "SCREEN OFF" -> { blPower = 4; "OK" }
+                "SCREEN ON" -> { blPower = 0; "OK" }
+                "BLPOWER" -> blPower.toString()
+                else -> null
+            }
+        }
+        val sc = ScreenController(
+            FakeBacklight(level = 150), power, FakeRootShell(runResult = false), daemon, tapWake(),
+            ScreenOff.DAEMON_BLPOWER, nap = {},
+        ).observed()
+        assertEquals(SleepOutcome.APPLIED, sc.sleep())
+        assertEquals(4, blPower)
+        assertTrue(windows.attached())
+
+        windows.failAttach = true
+        assertEquals(SleepOutcome.REFUSED, sc.sleep())
+        assertTrue("failed re-attach must keep the earlier wake window attached", windows.attached())
+
+        windows.failAttach = false
+        windows.tap()
+        assertEquals("the kept wake window still powers the backlight on", 0, blPower)
+        assertFalse(sc.isIntendedOff())
+        assertEquals(listOf(null), wokenByTap)
+        assertFalse(windows.attached())
+    }
+
+    /** Clamped brightness-zero fallback on a bl_power route must not leave a stale overlay after a refused repeat off. */
+    @Test fun aClampedBrightnessZeroFallbackOnBlPowerLeavesNoStaleOverlayAfterSecondRefusedOff() {
+        // Case 1: proven lit (BLPOWER == 0), clamped brightness-zero fallback leaves panel visible at 10.
+        // A second refused off (canArm=false or attach failure) disarms the earlier wake overlay instead
+        // of incrementing stateGeneration behind a stale consuming window.
+        val clampedLit = object : Backlight {
+            var level = 150
+            override fun getBrightness() = level
+            override fun setBrightness(level: Int) { this.level = level.coerceIn(1, 255) }
+            override fun setBrightnessRaw(level: Int) { this.level = level.coerceAtLeast(10) }
+            override fun getCommanded() = level
+        }
+        val litDaemon = FakeDaemon(mapOf("SCREEN OFF" to "ERR", "SCREEN ON" to "OK", "BLPOWER" to "0"))
+        val litSc = ScreenController(
+            clampedLit, power, FakeRootShell(runResult = false), litDaemon, tapWake(),
+            ScreenOff.DAEMON_BLPOWER, nap = {},
+        ).observed()
+        assertEquals(SleepOutcome.REFUSED, litSc.sleep())
+        assertEquals(10, clampedLit.level)
+        assertTrue("first clamped fallback armed its wake window", windows.attached())
+
+        windows.failAttach = true
+        assertEquals(SleepOutcome.REFUSED, litSc.sleep())
+        windows.failAttach = false
+        assertFalse("second refused off on proven-lit bl_power disarms the stale wake overlay", windows.attached())
+
+        // Case 2: uncertain bl_power (BLPOWER == null) after clamped brightness-zero fallback.
+        // A second refused off keeps stateGeneration and the live wake window intact so a tap still wakes.
+        var blPower = 0
+        var helperPresent = false
+        val clampedUncertain = object : Backlight {
+            var level = 150
+            override fun getBrightness() = level
+            override fun setBrightness(level: Int) { this.level = level.coerceIn(1, 255) }
+            override fun setBrightnessRaw(level: Int) { this.level = level.coerceAtLeast(10) }
+            override fun getCommanded() = level
+        }
+        val uncertainDaemon = object : io.panelassistant.android.platform.Daemon {
+            override fun available() = helperPresent
+            override fun send(cmd: String): String? {
+                if (!helperPresent) return null
+                return when (cmd) {
+                    "BLPOWER" -> blPower.toString()
+                    "SCREEN OFF" -> { blPower = 4; "OK" }
+                    "SCREEN ON" -> { blPower = 0; "OK" }
+                    else -> null
+                }
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val uncertainSc = ScreenController(
+            clampedUncertain, power, FakeRootShell(runResult = false), uncertainDaemon, tapWake(),
+            ScreenOff.DAEMON_BLPOWER, nap = {},
+        ).observed()
+        assertEquals(SleepOutcome.REFUSED, uncertainSc.sleep())
+        assertEquals(10, clampedUncertain.level)
+        assertTrue(windows.attached())
+
+        windows.failAttach = true
+        assertEquals(SleepOutcome.REFUSED, uncertainSc.sleep())
+        windows.failAttach = false
+        assertTrue("uncertain power keeps the live wake window", windows.attached())
+
+        helperPresent = true
+        windows.tap()
+        assertFalse("kept window is not stale and wakes cleanly", uncertainSc.isIntendedOff())
+        assertEquals(150, clampedUncertain.level)
+        assertFalse(windows.attached())
+    }
+
     private fun tapWake(runWake: ((() -> Unit) -> Unit)? = null): OverlayWakeTap =
         if (runWake == null) OverlayWakeTap({ true }, windows::attach) { it() }
         else OverlayWakeTap({ true }, windows::attach, runWake)
@@ -207,7 +309,9 @@ class TapWakeRetryTest {
     /** The wake windows currently attached; Android delivers a DOWN to the one on top. */
     private class WakeWindows {
         private val attached = mutableListOf<() -> Unit>()
-        fun attach(onTouch: () -> Unit): AutoCloseable {
+        var failAttach = false
+        fun attach(onTouch: () -> Unit): AutoCloseable? {
+            if (failAttach) return null
             attached += onTouch
             return AutoCloseable { attached.remove(onTouch) }
         }

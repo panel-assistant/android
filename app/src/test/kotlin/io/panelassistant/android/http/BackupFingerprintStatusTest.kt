@@ -107,7 +107,6 @@ class BackupFingerprintStatusTest {
             row("config", "presence_ha_sources_v1", """["binary_sensor.occupied"]""", 1) to """["binary_sensor.motion"]""",
             row("config", "auto_sleep_source_exclusions_v1", "{}", 1) to
                 """{"origin:https://ha.example":{"office":["binary_sensor.occupied"]}}""",
-            row("config", "update_ignored", "Companion\t1.0", 1) to "Companion\t1.1",
             row("config", "ui_dashboard_layout", "old layout", 1) to "new layout",
             row("config", "last_led", "1,120,10,20,30", 1) to "1,120,10,20,40",
             row("config", "last_led_effect", "pulse", 1) to "blink",
@@ -137,11 +136,7 @@ class BackupFingerprintStatusTest {
         val lights = BundledProfileFixtures.profile("tpa10")
         val storedLed = row("config", "last_led", "1,120,10,20,30", 1)
         val cases = listOf(
-            Triple(
-                lights,
-                listOf(row("config", "update_ignored", "Paneld\t1.1\nCompanion\t1.0", 1)),
-                listOf(row("config", "update_ignored", "Companion\t1.0\nPaneld\t1.1", 1)),
-            ),
+            Triple(lights, listOf(row("config", "update_ignored", "Companion\t1.0", 1)), emptyList()),
             Triple(lights, listOf(ConfigVault.StateRow("config", "allow_apk_upload", "boolean", "1", 1)), emptyList()),
             Triple(
                 BundledProfileFixtures.profile("nspanel-pro"),

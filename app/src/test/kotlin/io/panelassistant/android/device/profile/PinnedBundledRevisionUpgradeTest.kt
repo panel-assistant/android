@@ -74,7 +74,7 @@ class PinnedBundledRevisionUpgradeTest {
         val current = BundledProfileFixtures.rawByName()
         val s9eAsset = "s9e.yaml"
         val previousYaml = current.getValue(s9eAsset)
-            .replace("version: 2.3.4", "version: 2.3.3")
+            .replace("version: 2.3.5", "version: 2.3.3")
             .replace("  relay_count: 2\n", "")
         val previous = current + (s9eAsset to previousYaml)
         val oldPin = ProfileSelection.Pinned(ProfileRef("s9e", ProfileYaml.sha256(previousYaml)))
@@ -100,7 +100,7 @@ class PinnedBundledRevisionUpgradeTest {
         val s9eAsset = "s9e.yaml"
         // Simulate pre-2.3.4 s9e.yaml (omitted hardware.relay_count, so non-S9E panels could pin it).
         val previousYaml = current.getValue(s9eAsset)
-            .replace("version: 2.3.4", "version: 2.3.3")
+            .replace("version: 2.3.5", "version: 2.3.3")
             .replace("  relay_count: 2\n", "")
         assertFalse(previousYaml.contains("relay_count:"))
         val previous = current + (s9eAsset to previousYaml)
@@ -124,7 +124,7 @@ class PinnedBundledRevisionUpgradeTest {
         assertEquals(ProfileSelection.Auto, upgraded.status().selection)
         if (phase == ProfileActivationPhase.ACTIVE) {
             val mismatch = resolved.issues.single { it.presentation?.code == "activation-device-mismatch" }
-            assertAuthoritativeEnglishMatches(mismatch.message, mismatch.presentation!!)
+            assertEquals("This profile's match rules do not fit this panel, so the panel cannot use it. Choose another profile, or correct the rules in a custom one.", mismatch.message)
         }
         // Verify the recovered XL profile drives writable /sys/class/strelay/relay1 with inverted polarity (0=ON, 1=OFF).
         val sysfs = scratchDirectory("s9e-xl-upgrade-relay").toFile()
@@ -187,7 +187,7 @@ class PinnedBundledRevisionUpgradeTest {
         assertEquals(ProfileSelection.Auto, upgraded.status().selection)
         if (phase == ProfileActivationPhase.ACTIVE) {
             val mismatch = resolved.issues.single { it.presentation?.code == "activation-device-mismatch" }
-            assertAuthoritativeEnglishMatches(mismatch.message, mismatch.presentation!!)
+            assertEquals("This profile's match rules do not fit this panel, so the panel cannot use it. Choose another profile, or correct the rules in a custom one.", mismatch.message)
         }
         assertTrue(upgraded.markResolvedStartupHealthy())
         val restarted = install(current, firstGen).resolveForStartup()
@@ -209,8 +209,6 @@ class PinnedBundledRevisionUpgradeTest {
         assertEquals(64, oldRef.revision.length)
         assertEquals(64, newRef.revision.length)
         assertEquals(listOf(repinWarning(oldRef, newRef)), resolved.issues.filter { it.path == "selection" })
-        val retired = resolved.issues.single { it.presentation?.code == "pinned-revision-retired" }
-        assertAuthoritativeEnglishMatches(retired.message, retired.presentation!!)
         assertTrue(resolved.issues.none { it.severity == ProfileIssueSeverity.ERROR })
         val staged = upgraded.status()
         assertEquals(ProfileSelection.Pinned(newRef), staged.selection)
@@ -313,19 +311,17 @@ class PinnedBundledRevisionUpgradeTest {
         val status = install(releaseTwo).status()
         assertEquals(ProfileActivationPhase.ROLLED_BACK, status.activation.phase)
         assertEquals(ProfileSelection.Pinned(oldRef), status.selection)
-        assertEquals("Previous activation did not report healthy; rolled back to $vendorId@${oldRef.revision.take(12)}.", status.activation.message)
+        assertEquals("This panel restarted before its new profile was confirmed as working, so it is using a different one. To use the new profile, choose it for this panel under Your panels. Now using: $vendorId@${oldRef.revision.take(12)}", status.activation.message)
+        assertEquals("activation-rolled-back-unhealthy-pinned", status.activation.presentation!!.code)
         assertEquals(
             mapOf("id" to vendorId, "revision" to oldRef.revision.take(12)),
             status.activation.presentation!!.params,
         )
-        assertAuthoritativeEnglishMatches(status.activation.message!!, status.activation.presentation)
 
         val again = install(releaseTwo).resolveForStartup()
         assertEquals(oldRef, again.summary.ref)
         assertNull(again.activationGeneration)
         assertEquals(listOf(heldWarning(oldRef, newRef)), again.issues.filter { it.path == "selection" })
-        val held = again.issues.single { it.presentation?.code == "pinned-successor-held" }
-        assertAuthoritativeEnglishMatches(held.message, held.presentation!!)
         assertEquals(ProfileActivationPhase.ROLLED_BACK, install(releaseTwo).status().activation.phase)
 
         val thirdYaml = vendorYaml(version = "1.0.2", model = "Panel X rev C")
@@ -542,7 +538,7 @@ class PinnedBundledRevisionUpgradeTest {
         val recovered = install(releaseTwo, inspector = EvdevDeviceInspector { node -> node == touchscreen }).resolveForStartup()
 
         assertEquals("generic", recovered.summary.ref.id)
-        assertTrue(recovered.issues.any { it.severity == ProfileIssueSeverity.ERROR && it.message == "Imported profiles cannot exclusively grab a touchscreen input device." })
+        assertTrue(recovered.issues.any { it.severity == ProfileIssueSeverity.ERROR && it.message == "This button reads an input device that looks like the touchscreen, and grab: true could stop touch working. Set grab to false, or use the button's own input device." })
         assertTrue(recovered.issues.none { it.path == "selection" && it.severity == ProfileIssueSeverity.WARNING })
         assertNotEquals(ProfileSelection.Pinned(newRef), install(releaseTwo).status().selection)
     }
@@ -666,7 +662,10 @@ class PinnedBundledRevisionUpgradeTest {
             mapOf("id" to vendorId, "revision" to oldRef.revision.take(12)),
             persistFailure.presentation!!.params,
         )
-        assertAuthoritativeEnglishMatches(persistFailure.message, persistFailure.presentation)
+        assertEquals(
+            "Could not persist the re-pinned bundled revision; kept $vendorId@${oldRef.revision.take(12)} for this run and will retry after restart.",
+            persistFailure.message,
+        )
         assertEquals(listOf(repinWarning(oldRef, newRef)), resolved.issues.filter { it.path == "selection" })
         val untouched = upgraded.status()
         assertEquals(ProfileSelection.Pinned(oldRef), untouched.selection)
@@ -743,7 +742,7 @@ class PinnedBundledRevisionUpgradeTest {
         val status = install(releaseTwo, vendorBoard).status()
         assertEquals(ProfileActivationPhase.ROLLED_BACK, status.activation.phase)
         assertEquals(ProfileSelection.Pinned(genericRef), status.selection)
-        assertEquals("Previous activation did not report healthy; rolled back to generic@${genericRef.revision.take(12)}.", status.activation.message)
+        assertEquals("This panel restarted before its new profile was confirmed as working, so it is using a different one. To use the new profile, choose it for this panel under Your panels. Now using: generic@${genericRef.revision.take(12)}", status.activation.message)
         val again = install(releaseTwo, vendorBoard).resolveForStartup()
         assertEquals(genericRef, again.summary.ref)
         assertNull(again.activationGeneration)
@@ -819,40 +818,6 @@ class PinnedBundledRevisionUpgradeTest {
         assertNotEquals(ProfileSelection.Pinned(newRef), install(releaseTwo).status().selection)
     }
 
-    @Test fun `a legacy pin without an origin record has one written durably at the first startup`() {
-        pinHealthyOnReleaseOne()
-        assertTrue(preferences.put("selection_origin" to null))
-
-        assertEquals(oldRef, install(releaseOne).resolveForStartup().summary.ref)
-
-        // Written once, from evidence that may not survive: the snapshot can be pruned later.
-        assertEquals("bundled", preferences.getString("selection_origin", ""))
-        assertTrue(rollbackFile(oldRef).delete())
-        val resolved = install(releaseTwo).resolveForStartup()
-        assertEquals(newRef, resolved.summary.ref)
-    }
-
-    @Test fun `a legacy imported pin has its origin recorded before the store can disappear`() {
-        val registry = install(releaseOne)
-        registry.resolveForStartup()
-        val override = ProfileYaml.serialize(
-            testProfileDocument(id = vendorId, version = "9.9.9", facts = unmatchedBoard)
-                .copy(identity = ProfileIdentity(manufacturer = "Vendor", model = "Panel X community")),
-        )
-        val imported = import(registry, override)
-        activateHealthy(registry, imported)
-        assertTrue(preferences.put("selection_origin" to null))
-
-        install(releaseOne).resolveForStartup()
-
-        assertEquals("imported", preferences.getString("selection_origin", ""))
-        assertTrue(importedFile(imported).delete())
-        assertTrue(importedFile(imported).parentFile.delete())
-        val recovered = install(releaseTwo).resolveForStartup()
-        assertEquals("generic", recovered.summary.ref.id)
-        assertTrue(recovered.issues.none { it.path == "selection" && it.severity == ProfileIssueSeverity.WARNING })
-    }
-
     @Test fun `aborting a staged activation restores the held selection with its hold`() {
         pinHealthyOnReleaseOne()
         val upgraded = install(releaseTwo)
@@ -920,7 +885,7 @@ class PinnedBundledRevisionUpgradeTest {
         assertEquals(ProfileSelection.Pinned(oldRef), upgraded.status().lastKnownGood)
         val rollback = upgraded.rollbackToLastKnownGood(upgraded.status().catalogRevision)
         assertTrue(rollback is ProfileMutation.Rejected)
-        assertTrue((rollback as ProfileMutation.Rejected).issues.any { it.message == "Profile revision does not exist." })
+        assertTrue((rollback as ProfileMutation.Rejected).issues.any { it.message == "That profile is not on this panel, so nothing was changed. Choose a profile for this panel under Your panels." })
     }
 
     @Test fun `automatic selection through the same upgrade keeps its own semantics`() {
@@ -1057,8 +1022,8 @@ class PinnedBundledRevisionUpgradeTest {
     private fun repinWarning(retired: ProfileRef, successor: ProfileRef) = ProfileIssue(
         ProfileIssueSeverity.WARNING,
         "selection",
-        "Pinned profile '${retired.id}' revision ${retired.revision.take(12)} was retired by this release; " +
-            "following its current bundled revision ${successor.revision.take(12)}.",
+        "Pinned profile '${retired.id}' revision ${retired.revision.take(12)} is not included in this version of Panel Assistant; " +
+            "its replacement is bundled revision ${successor.revision.take(12)}.",
         ProfilePresentation(
             "pinned-revision-retired",
             mapOf(

@@ -14,6 +14,7 @@
 
 #include "sendspin/client.h"
 
+#include "application_role.h"
 #include "connection.h"
 #include "connection_manager.h"
 #include "crypto/keys.h"
@@ -28,7 +29,9 @@
 #include "platform/logging.h"
 #include "platform/memory.h"
 #include "platform/network_info.h"
+#include "platform/time.h"
 #include "record_store.h"
+#include "reserved_text.h"
 #include "teardown_tracker.h"
 #ifdef SENDSPIN_ENABLE_ARTWORK
 #include "artwork_role_impl.h"
@@ -57,7 +60,10 @@
 #endif
 
 #include <algorithm>
+#include <array>
+#include <cinttypes>
 #include <optional>
+#include <string>
 #include <utility>
 
 static const char* const TAG = "sendspin.client";
@@ -71,7 +77,6 @@ namespace {
 enum class PairingNoteType : uint8_t {
     PAIRING_STARTED,
     PAIRING_SUCCEEDED,
-    TRUST_CHANGED,
     PAIRING_FAILED,
     DISPLAY_PAIRING_CODE,
     CLEAR_PAIRING_CODE,
@@ -86,18 +91,56 @@ enum class PairingPrompt : uint8_t {
     WINDOW,
 };
 
-/// @brief One deferred pairing/trust listener notification, queued by the note_*() methods on
-/// the protocol task and dispatched from the main loop's drain
+/// @brief One deferred pairing listener notification, queued by the note_*() methods on the
+/// protocol task and dispatched from the main loop's drain
 struct PairingNote {
     PairingNoteType type{};
     /// server_id for PAIRING_STARTED/SUCCEEDED/FAILED; the emitted code for
-    /// DISPLAY_PAIRING_CODE; empty otherwise.
-    std::string text{};
+    /// DISPLAY_PAIRING_CODE; empty otherwise. The listener's view form views it.
+    IdText text{};
     SendspinPairAbortReason reason{};  ///< Valid only for PAIRING_FAILED.
-    ConnectionTrust trust{};           ///< Valid only for TRUST_CHANGED.
     /// Emission format of `text`; valid only for DISPLAY_PAIRING_CODE.
     SendspinPairingCodeFormat format{};
 };
+
+static_assert(PAIRING_CODE_TOKEN_LENGTH <= PEER_ID_SIZE &&
+                  static_cast<size_t>(DYNAMIC_PAIRING_CODE_DIGITS) <= PEER_ID_SIZE,
+              "every emitted pairing code fits PairingNote::text");
+
+/// @brief Pairing notes the slot and the drain each keep room for, the most one attempt queues:
+/// the two dismissals of the attempt before it, its start, its window and code prompts, their two
+/// dismissals and its outcome. A larger batch grows the room, which both buffers then keep.
+constexpr size_t PAIRING_NOTE_CAPACITY = 8;
+
+/// @brief An empty note list with room for PAIRING_NOTE_CAPACITY notes
+std::vector<PairingNote> reserved_pairing_notes() {
+    std::vector<PairingNote> notes;
+    notes.reserve(PAIRING_NOTE_CAPACITY);
+    return notes;
+}
+
+/// @brief Whether `type` carries text, and so has a deprecated std::string callback the drain
+/// calls after the view form
+constexpr bool carries_text(PairingNoteType type) {
+    return type == PairingNoteType::PAIRING_STARTED || type == PairingNoteType::PAIRING_SUCCEEDED ||
+           type == PairingNoteType::PAIRING_FAILED || type == PairingNoteType::DISPLAY_PAIRING_CODE;
+}
+
+/// @brief An empty string with room for `capacity` characters, so assigning up to that many never
+/// allocates
+std::string reserved_string(size_t capacity) {
+    std::string text;
+    text.reserve(capacity);
+    return text;
+}
+
+/// @brief Builds a note carrying `text`, a server_id or an emitted pairing code
+PairingNote make_text_note(PairingNoteType type, std::string_view text) {
+    PairingNote note{.type = type};
+    // A server_id is PEER_ID_SIZE characters, and every emitted code fits (static_assert above).
+    (void)note.text.assign(text);
+    return note;
+}
 
 /// @brief Returns the prompt `type` shows or dismisses, or PairingPrompt::NONE
 constexpr PairingPrompt prompt_of(PairingNoteType type) {
@@ -145,15 +188,15 @@ void retain_delivered_dismissals(std::vector<PairingNote>& notes) {
 /// @brief The provider writes the main loop owes, accumulated by request_persist() and
 /// note_last_played_server() and performed by flush_pending_persistence()
 struct PersistRequest {
-    /// The last-played server_id to write, when it changed since the last flush.
-    std::optional<std::string> last_played{};
+    /// The last-played server_id to write, when it changed since the last flush; empty when not.
+    IdText last_played{};
 };
 
 /// @brief Folds a later persist request into the one the drain has not taken yet: a newer
 /// last-played server replaces an older one.
 void merge_persist_request(PersistRequest& current, PersistRequest&& delta) {
-    if (delta.last_played.has_value()) {
-        current.last_played = std::move(delta.last_played);
+    if (!delta.last_played.empty()) {
+        current.last_played = delta.last_played;
     }
 }
 
@@ -167,19 +210,6 @@ struct HighPerformanceRequests {
     uint32_t releases{0};
 };
 
-/// @brief Resolve the `locations` hint for a pair-method descriptor in client/hello.
-/// @return The hint to advertise, or nullopt to omit the field.
-///
-/// The hint is informational (pairing.md "client/hello pair-method descriptor"): only the
-/// application knows where its secret was published, so an unset value means the client has
-/// nothing to say rather than a default worth sending.
-std::optional<std::vector<std::string>> locations_hint(const std::vector<std::string>& configured) {
-    if (configured.empty()) {
-        return std::nullopt;
-    }
-    return configured;
-}
-
 /// @brief Whether `role` is in `mask`, logging the teardown once per role rather than once per
 /// call site.
 [[maybe_unused]] bool role_removed(uint16_t mask, SendspinRole role) {
@@ -190,12 +220,63 @@ std::optional<std::vector<std::string>> locations_hint(const std::vector<std::st
     return true;
 }
 
+static_assert(SendspinClient::PAIRING_TOKEN_LENGTH == PAIRING_PSK_TOKEN_LENGTH,
+              "the public pairing token length is the version-0 token's");
+
+/// @brief The characters of `token`, which holds exactly PAIRING_TOKEN_LENGTH of them
+std::array<char, SendspinClient::PAIRING_TOKEN_LENGTH> token_chars(const PairingPskToken& token) {
+    std::array<char, SendspinClient::PAIRING_TOKEN_LENGTH> chars{};
+    const std::string_view text = token.view();
+    std::copy(text.begin(), text.end(), chars.begin());
+    return chars;
+}
+
+/// @brief The public view of `group`, its text viewing the payload's inline storage
+GroupState group_state_of(const GroupUpdatePayload& group) {
+    return {.playback_state = group.playback_state,
+            .group_id = optional_view(group.group_id),
+            .group_name = optional_view(group.group_name)};
+}
+
+/// @brief Cuts configured client/hello text to MAX_FRIENDLY_NAME_BYTES at a UTF-8 character
+/// boundary, warning when it was longer
+void cut_hello_text(std::string& text, const char* field) {
+    const size_t kept = utf8_truncate(text, MAX_FRIENDLY_NAME_BYTES).size();
+    if (kept < text.size()) {
+        SS_LOGW(TAG, "Truncating %s to the %zu bytes client/hello allows", field,
+                MAX_FRIENDLY_NAME_BYTES);
+        text.resize(kept);
+    }
+}
+
+/// @brief cut_hello_text() for an optional device_info string, which is left alone while unset
+void cut_hello_text(std::optional<std::string>& text, const char* field) {
+    if (text.has_value()) {
+        cut_hello_text(text.value(), field);
+    }
+}
+
 }  // namespace
 
 /// @brief The main-loop-bound channels the client itself owns, beside the roles' own slots
 struct SendspinClient::EventState {
     Inbox inbox;
-    InboxSlot<GroupUpdateObject> group_slot{inbox, INBOX_TOPIC_GROUP};
+    InboxSlot<GroupUpdatePayload> group_slot{inbox, INBOX_TOPIC_GROUP};
+    /// The client's group state, every group_slot payload the drain applied merged into it,
+    /// which group_state() views. Main loop only.
+    GroupUpdatePayload group_state;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    /// The deprecated public forms of group_state and of each applied payload: the state
+    /// get_group_state() returns and the delta on_group_update() is handed, filled in place with
+    /// the text storage below. Main loop only.
+    GroupUpdateObject group_state_object;
+    GroupUpdateObject group_delta;
+#pragma GCC diagnostic pop
+    ReservedText delta_group_id{PEER_ID_SIZE};
+    ReservedText delta_group_name{MAX_FRIENDLY_NAME_BYTES};
+    ReservedText state_group_id{PEER_ID_SIZE};
+    ReservedText state_group_name{MAX_FRIENDLY_NAME_BYTES};
     /// The filter error of the primary connection's latest completed time burst, for
     /// on_time_sync_updated(). Written by the protocol task, latest-wins.
     InboxSlot<double> time_sync_slot{inbox, INBOX_TOPIC_TIME};
@@ -207,29 +288,93 @@ struct SendspinClient::EventState {
     /// High-performance edges from the protocol task (time bursts), applied by the drain, which
     /// grants each acquire (SendspinClient::high_performance_granted_).
     InboxSlot<HighPerformanceRequests> high_performance_slot{inbox, INBOX_TOPIC_HIGH_PERFORMANCE};
-    /// Pairing/trust listener notifications, appended on the protocol task in the order they
-    /// happen and dispatched by the drain.
-    InboxSlot<std::vector<PairingNote>> pairing_slot{inbox, INBOX_TOPIC_PAIRING};
-    /// Bumped by stop() before its teardown so a drain frame already on the stack (a listener
-    /// callback that called stop()) abandons what it has not delivered yet: the events it copied
-    /// out, the rest of the pairing notes, the role drains and the group update. Main loop only.
-    uint32_t drain_generation{0};
+    /// Pairing listener notifications, appended on the protocol task in the order they happen and
+    /// dispatched by the drain, which trades buffers with it (InboxSlot::exchange()) so neither
+    /// side's reserved room leaves with a batch.
+    InboxSlot<std::vector<PairingNote>> pairing_slot{inbox, INBOX_TOPIC_PAIRING,
+                                                     reserved_pairing_notes()};
+    /// The drain's buffer for the pairing notes, empty between drains. Main loop only.
+    std::vector<PairingNote> drained_pairing_notes{reserved_pairing_notes()};
+    /// The std::string the deprecated pairing callbacks are handed, assigned in place from each
+    /// note's text and reserved for the longest (PairingNote::text), so no delivery allocates.
+    /// Main loop only.
+    std::string deprecated_pairing_text{reserved_string(decltype(PairingNote::text)::capacity())};
+    /// The primary connection's server information, written by the protocol task each time the
+    /// primary changes (ConnectionManager::refresh_published_state()), latest-wins.
+    InboxSlot<std::optional<PublishedServer>> server_slot{inbox, INBOX_TOPIC_SERVER};
+    /// The server information the drain last took from server_slot, which server_information()
+    /// views. Main loop only.
+    std::optional<PublishedServer> server_information;
 
     /// @brief Appends `note` to the pairing slot. Every SendspinClient::note_*() method funnels
-    /// through this so the merge shape lives once. PairingNote is anonymous-namespace-private
-    /// to this file, so this lives on EventState (itself private to SendspinClient) rather than as
-    /// a SendspinClient member declared in the public header.
-    /// @param note The note to append (moved).
-    void push_pairing_note(PairingNote&& note) {
-        std::vector<PairingNote> delta;
-        delta.push_back(std::move(note));
-        this->pairing_slot.merge(
-            [](std::vector<PairingNote>& current, std::vector<PairingNote>&& added) {
-                for (auto& entry : added) {
-                    current.push_back(std::move(entry));
-                }
-            },
-            std::move(delta));
+    /// through this so the append lives once. PairingNote is anonymous-namespace-private to this
+    /// file, so this lives on EventState (itself private to SendspinClient) rather than as a
+    /// SendspinClient member declared in the public header.
+    /// @param note The note to append.
+    void push_pairing_note(const PairingNote& note) {
+        this->pairing_slot.update(
+            [&note](std::vector<PairingNote>& current) { current.push_back(note); });
+    }
+
+    /// @brief Merges `payload` into group_state and refills group_state_object from it. Main loop
+    /// only.
+    void apply_group_update(const GroupUpdatePayload& payload) {
+        apply_group_update_deltas(&this->group_state, payload);
+        this->group_state_object.playback_state = this->group_state.playback_state;
+        this->state_group_id.fill(this->group_state_object.group_id,
+                                  optional_view(this->group_state.group_id));
+        this->state_group_name.fill(this->group_state_object.group_name,
+                                    optional_view(this->group_state.group_name));
+    }
+
+    /// @brief Fills group_delta from `payload` and hands it to the deprecated on_group_update().
+    /// Main loop only.
+    void deliver_group_update(SendspinClientListener& listener, const GroupUpdatePayload& payload) {
+        this->group_delta.playback_state = payload.playback_state;
+        this->delta_group_id.fill(this->group_delta.group_id, optional_view(payload.group_id));
+        this->delta_group_name.fill(this->group_delta.group_name,
+                                    optional_view(payload.group_name));
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        listener.on_group_update(this->group_delta);
+#pragma GCC diagnostic pop
+    }
+
+    /// @brief Assigns `note`'s text into deprecated_pairing_text and hands it to the note's
+    /// deprecated callback. Main loop only.
+    void deliver_deprecated_pairing_note(SendspinClientListener& listener,
+                                         const PairingNote& note) {
+        this->deprecated_pairing_text.assign(note.text.view());
+        const std::string& text = this->deprecated_pairing_text;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        switch (note.type) {
+            case PairingNoteType::PAIRING_STARTED:
+                listener.on_pairing_started(text);
+                break;
+            case PairingNoteType::PAIRING_SUCCEEDED:
+                listener.on_pairing_succeeded(text);
+                break;
+            case PairingNoteType::PAIRING_FAILED:
+                listener.on_pairing_failed(text, note.reason);
+                break;
+            case PairingNoteType::DISPLAY_PAIRING_CODE:
+                listener.on_display_pairing_code(text, note.format);
+                break;
+            case PairingNoteType::CLEAR_PAIRING_CODE:
+            case PairingNoteType::OPEN_PAIRING_WINDOW:
+            case PairingNoteType::CLOSE_PAIRING_WINDOW:
+                break;
+        }
+#pragma GCC diagnostic pop
+    }
+
+    /// @brief Clears the client's group state, keeping its text storage. Main loop only.
+    void clear_group_state() {
+        this->group_state = {};
+        this->group_state_object.playback_state.reset();
+        this->state_group_id.fill(this->group_state_object.group_id, std::nullopt);
+        this->state_group_name.fill(this->group_state_object.group_name, std::nullopt);
     }
 };
 
@@ -321,19 +466,17 @@ LogLevel SendspinClient::get_log_level() {
     return static_cast<LogLevel>(platform_get_log_level());
 }
 
+int64_t SendspinClient::now_us() {
+    return platform_time_us();
+}
+
 // ============================================================================
 // Lifecycle
 // ============================================================================
 
 bool SendspinClient::start() {
-    switch (this->lifecycle_.load(std::memory_order_relaxed)) {
-        case LifecycleState::RUNNING:
-            return true;
-        case LifecycleState::STOPPING:
-            SS_LOGW(TAG, "start() ignored: called from a callback while stop() is in progress");
-            return false;
-        case LifecycleState::STOPPED:
-            break;
+    if (this->is_started()) {
+        return true;
     }
 
     // Fail closed, like a failed identity: a Pairing PSK any peer could hold admits every server
@@ -351,6 +494,58 @@ bool SendspinClient::start() {
                 STATIC_PAIRING_CODE_DIGITS);
         return false;
     }
+    // MIN_BURST_SIZE and MAX_BURST_INTERVAL_MS keep bursts within messaging.md "Clock
+    // Synchronization"; an interval of at least one more millisecond than messages leaves each
+    // message a wait of at least 1 ms (SendspinTimeBurst).
+    const uint8_t burst_size = this->config_.time_burst_size;
+    const int64_t burst_interval_ms = this->config_.time_burst_interval_ms;
+    if (burst_size < SendspinClientConfig::MIN_BURST_SIZE || burst_interval_ms <= burst_size ||
+        burst_interval_ms > SendspinClientConfig::MAX_BURST_INTERVAL_MS) {
+        SS_LOGE(TAG,
+                "Time bursts of %u messages %" PRId64
+                " ms apart are out of range (at least %u messages, more ms than messages, at "
+                "most %" PRId64 " ms); cannot start",
+                burst_size, burst_interval_ms, SendspinClientConfig::MIN_BURST_SIZE,
+                SendspinClientConfig::MAX_BURST_INTERVAL_MS);
+        return false;
+    }
+    for (size_t i = 0; i < this->config_.application_roles.size(); ++i) {
+        SendspinApplicationRole& app_role = this->config_.application_roles[i];
+        if (!is_valid_application_role_name(app_role.role)) {
+            SS_LOGE(TAG,
+                    "Application role \"%s\" is not a _<name>@<version> of at most %zu bytes; "
+                    "cannot start",
+                    app_role.role.c_str(), MAX_APPLICATION_ROLE_NAME_BYTES);
+            return false;
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (this->config_.application_roles[j].role == app_role.role) {
+                SS_LOGE(TAG, "Application role \"%s\" is listed twice; cannot start",
+                        app_role.role.c_str());
+                return false;
+            }
+        }
+        if (app_role.support_json.has_value()) {
+            // Replaced by the parser's own output, which is what client/hello embeds
+            std::optional<std::string> normalized =
+                normalize_support_object_json(app_role.support_json.value());
+            if (!normalized.has_value()) {
+                SS_LOGE(TAG,
+                        "Support object for application role \"%s\" is not a JSON object; "
+                        "cannot start",
+                        app_role.role.c_str());
+                return false;
+            }
+            app_role.support_json = std::move(normalized);
+        }
+    }
+    // messaging.md "client/hello": name and each device_info string are at most 64 bytes of
+    // UTF-8. Cut rather than refused, so a long device name does not keep the device off the
+    // network.
+    cut_hello_text(this->config_.name, "name");
+    cut_hello_text(this->config_.product_name, "product_name");
+    cut_hello_text(this->config_.manufacturer, "manufacturer");
+    cut_hello_text(this->config_.software_version, "software_version");
 
     // lifecycle_ stays STOPPED until every step below has succeeded. Marking the client running
     // up front would report it started even when this function returns false (e.g. identity
@@ -395,8 +590,9 @@ bool SendspinClient::start() {
         return false;
     }
 
-    // Start the role threads. A failure part-way stops the roles that did start, so the client
-    // is back in the stopped state and a corrected retry begins clean.
+    // Start the role threads, and allocate the metadata role's text blocks. A failure part-way
+    // stops the roles that did start, so the client is back in the stopped state and a corrected
+    // retry begins clean.
     bool roles_started = true;
 #ifdef SENDSPIN_ENABLE_PLAYER
     if (roles_started && this->player_) {
@@ -419,7 +615,22 @@ bool SendspinClient::start() {
         roles_started = this->source_->impl_->start(this->protocol_task_.get());
     }
 #endif
+#ifdef SENDSPIN_ENABLE_METADATA
+    if (roles_started && this->metadata_) {
+        roles_started = this->metadata_->impl_->start();
+    }
+#endif
     if (!roles_started) {
+        this->stop_role_threads();
+        this->release_inbound_ring();
+        return false;
+    }
+
+    // messaging.md "client/hello": a server may close a connection whose hello is over the size
+    // cap, and every connection sends the same one, so a configuration (large application support
+    // objects, mostly) that would put it over fails closed here. Checked once the roles have
+    // started, which fixes the capacities they advertise.
+    if (!this->hello_within_cap()) {
         this->stop_role_threads();
         this->release_inbound_ring();
         return false;
@@ -433,6 +644,9 @@ bool SendspinClient::start() {
     // The first client/state snapshot, taken by the protocol task's first tick: every
     // connection's client/state is built from the newest snapshot the task holds.
     this->protocol_task_->publish_state(this->build_client_state());
+
+    // The network provider is polled on the main loop only, here and in loop().
+    this->poll_network_provider();
 
     // Open admission and create the WebSocket server, started here when the network is already
     // up. Before the protocol task starts: everything the manager writes here is the task's from
@@ -472,10 +686,9 @@ void SendspinClient::stop() {
     if (this->lifecycle_.load(std::memory_order_relaxed) != LifecycleState::RUNNING) {
         return;
     }
-    // From here the client reads as stopped: is_started() is false, loop() is a no-op, and
-    // start()/stop() and every request that queues a command or posts a request are refused, so
-    // a listener callback fired below cannot recurse into the teardown, restart the server, or
-    // reach a connection.
+    // From here the client reads as stopped: is_started() is false, and every request that queues
+    // a command or posts a request is refused, so a call from another thread or from a listener
+    // callback fired below cannot reach a connection.
     this->lifecycle_.store(LifecycleState::STOPPING, std::memory_order_release);
 
     // 1-4. Signal the drain roles, close admission, join the protocol task (its final tick
@@ -491,14 +704,14 @@ void SendspinClient::stop() {
 
     // 6. Reset per-connection and role state exactly as a lost connection does, here on the main
     //    loop since every other thread is joined. With every producer gone, the state this
-    //    leaves behind is the state a restart begins from. The drain generation bump abandons
-    //    the events a drain frame further up the stack (a listener that called stop()) copied
-    //    out before this teardown. The group slot is reset too, so the drain below cannot
-    //    repopulate group_state_ from a delta that arrived before the stop.
-    ++this->event_state_->drain_generation;
+    //    leaves behind is the state a restart begins from. The group slot is reset too, so the
+    //    drain below cannot repopulate the group state from a delta that arrived before the stop,
+    //    and the server slot with the copy server_information() views.
     this->cleanup_connection_state(ALL_ROLES_MASK);
     this->task_state_->client_state.reset();
-    this->group_state_ = GroupUpdateObject{};
+    this->event_state_->clear_group_state();
+    this->event_state_->server_slot.reset();
+    this->event_state_->server_information.reset();
 
     // A pairing attempt cut short by the stop leaves its code or pairing-window prompt showing.
     // Queue the dismissals now, after cleanup_connection_state() dropped the pending notes, so the
@@ -642,7 +855,7 @@ void SendspinClient::release_inbound_ring() {
     this->inbound_ring_.reset();
 }
 
-void SendspinClient::connect_to(const std::string& url) {
+void SendspinClient::connect_to(std::string url) {
     // Running implies start() succeeded, so identity_ and record_store_ exist for the protocol
     // task to hand to init_noise_handshake() once the WebSocket upgrade completes; a connection
     // built before that would dereference null there.
@@ -650,7 +863,7 @@ void SendspinClient::connect_to(const std::string& url) {
         SS_LOGW(TAG, "connect_to() ignored: client is not running");
         return;
     }
-    this->protocol_task_->post_requests({.connect_to = url});
+    this->protocol_task_->post_requests({.connect_to = std::move(url)});
 }
 
 void SendspinClient::disconnect(SendspinGoodbyeReason reason) {
@@ -664,15 +877,38 @@ void SendspinClient::disconnect(SendspinGoodbyeReason reason) {
 }
 
 void SendspinClient::loop() {
-    // A stopped client is quiescent: no connections, no threads, nothing to deliver.
+    // A stopped client has no connections and nothing to deliver. It only frees the outbound
+    // attempts stop() left connecting, once their transports have closed or opened.
     if (!this->is_started()) {
+        if (this->lifecycle_.load(std::memory_order_relaxed) == LifecycleState::STOPPED) {
+            this->connection_manager_->reap_finished(true);
+        }
         return;
     }
+    this->poll_network_provider();
     this->drain_inbox();
+}
+
+void SendspinClient::wait_for_work(uint32_t timeout_ms) {
+    this->event_state_->inbox.wait(timeout_ms);
+}
+
+void SendspinClient::wake() {
+    this->event_state_->inbox.wake();
 }
 
 void SendspinClient::request_persist() {
     this->event_state_->persist_slot.merge(merge_persist_request, PersistRequest{});
+}
+
+void SendspinClient::poll_network_provider() {
+    const bool ready =
+        this->network_provider_ != nullptr && this->network_provider_->is_network_ready();
+    // The protocol task has no timer for the network, so the rising edge wakes it to start the
+    // server.
+    if (!this->network_ready_.exchange(ready, std::memory_order_release) && ready) {
+        this->protocol_task_->wake();
+    }
 }
 
 void SendspinClient::flush_pending_persistence() {
@@ -689,8 +925,8 @@ void SendspinClient::flush_pending_persistence() {
     if (this->record_store_ != nullptr) {
         this->record_store_->persist_records();
     }
-    if (owed.last_played.has_value()) {
-        this->write_last_played_server(owed.last_played.value());
+    if (!owed.last_played.empty()) {
+        this->write_last_played_server(owed.last_played.view());
     }
 }
 
@@ -754,10 +990,6 @@ void SendspinClient::drain_inbox() {
     // be written by a producer between this snapshot and that one. The provider writes poll for
     // themselves right before the pairing notes.
     auto& es = *this->event_state_;
-    // A listener callback below may call stop(), which tears every role down and runs a drain of
-    // its own; everything this frame has not delivered by then is abandoned (see
-    // EventState::drain_generation).
-    const uint32_t drain_generation = es.drain_generation;
 
     // Catches each role up on a teardown: with `cleared` null, to the role's current generation;
     // otherwise only the role a *_CLEARED event names, to the generation it carries.
@@ -807,6 +1039,15 @@ void SendspinClient::drain_inbox() {
 #endif
     };
 
+    // --- Server information ---
+    // First, ahead of the teardown catch-up's clear callbacks, so every callback this drain makes
+    // reads the server as of the drain's start. A later tick can change it while the drain runs,
+    // so a group or metadata update delivered further down may come from a newer server than
+    // server_information() reads until the next loop().
+    if ((es.inbox.poll() & INBOX_TOPIC_SERVER) != 0) {
+        (void)es.server_slot.take(es.server_information);
+    }
+
     // Each role catches up on the teardowns the protocol task ran since the last drain: one
     // acquire load per role. Event dispatch and the role drains catch up on their own, at the
     // stamp they act on; this pass covers a teardown whose stamped *_CLEARED event the full event
@@ -832,9 +1073,7 @@ void SendspinClient::drain_inbox() {
     }
 
     // --- Lifecycle events ---
-    // Skipped once a callback above called stop(): its own drain delivered the ring, and a take
-    // here would pull off what a start() from the same callback queued for the next drain.
-    if ((inbox_bits & INBOX_TOPIC_EVENTS) && es.drain_generation == drain_generation) {
+    if (inbox_bits & INBOX_TOPIC_EVENTS) {
         // Drain in small batches to bound the stack cost on the shared main-loop task. A batch that
         // comes back partial means the ring is empty, ending the loop; events pushed mid-drain are
         // still delivered this tick as long as full batches keep arriving. Sized as a fraction of
@@ -843,17 +1082,9 @@ void SendspinClient::drain_inbox() {
         constexpr size_t EVENT_DRAIN_BATCH_SIZE = Inbox::EVENT_CAPACITY / 4;
         InboxEvent events[EVENT_DRAIN_BATCH_SIZE];
         size_t event_count = 0;
-        // A dispatched event below can run a listener callback that calls stop(), whose teardown
-        // bumps the drain generation and wipes the ring. Events already copied into the local
-        // batch are stale at that point and must be dropped, exactly as the ring reset intended.
-        bool drain_aborted = false;
         do {
             event_count = es.inbox.take_events(events, EVENT_DRAIN_BATCH_SIZE);
             for (size_t i = 0; i < event_count; ++i) {
-                if (es.drain_generation != drain_generation) {
-                    drain_aborted = true;
-                    break;
-                }
                 const InboxEvent& event = events[i];
                 // Every event is stamped with its role's teardown generation. The role catches up
                 // on that teardown before the event is acted on (catch_up_teardown()), so the
@@ -889,7 +1120,8 @@ void SendspinClient::drain_inbox() {
                         catch_up_roles(&event);
                         break;
                     // ARTWORK_STREAM / VISUALIZER_STREAM: code is the role-local
-                    // ArtworkEventType/VisualizerEventType.
+                    // ArtworkEventType/VisualizerEventType. The visualizer's are appended to its
+                    // held_events, which its role drain fires.
                     case InboxEventType::ARTWORK_STREAM: {
 #ifdef SENDSPIN_ENABLE_ARTWORK
                         if (this->artwork_ &&
@@ -912,8 +1144,7 @@ void SendspinClient::drain_inbox() {
                                                  std::memory_order_acquire),
                                              TAG, "a visualizer stream event")) {
                             catch_up_teardown(*this->visualizer_->impl_, event.epoch);
-                            this->visualizer_->impl_->handle_stream_ring_event(
-                                static_cast<VisualizerEventType>(event.code), event.epoch);
+                            this->visualizer_->impl_->on_stream_ring_event(event);
                         }
 #endif
                         break;
@@ -941,15 +1172,7 @@ void SendspinClient::drain_inbox() {
                     }
                 }
             }
-            // A stop() that re-entered on the final event of a full batch bumps the drain
-            // generation but leaves drain_aborted false: the check at the top of the inner loop
-            // never runs again because there is no next iteration. Re-check here so the loop stops
-            // instead of calling take_events() again and destructively pulling the cleanup's
-            // freshly re-pushed *_CLEARED events off the live ring (dropping them).
-            if (es.drain_generation != drain_generation) {
-                drain_aborted = true;
-            }
-        } while (!drain_aborted && event_count == EVENT_DRAIN_BATCH_SIZE);
+        } while (event_count == EVENT_DRAIN_BATCH_SIZE);
     }
 
     // Second snapshot: catches topic bits a producer set while the ring drain above was running.
@@ -957,18 +1180,18 @@ void SendspinClient::drain_inbox() {
     // comment above for the staleness argument, which applies identically here.
     const uint32_t slot_bits = es.inbox.poll();
 
-    // --- Pairing/trust notifications, and the deferred provider writes ---
+    // --- Pairing notifications, and the deferred provider writes ---
     // After the event ring, so a role's clear can precede a pairing note queued before it. The
-    // two never describe the same listener state (role state against the pairing UI and trust).
-    // The one ordering that matters is a record's provider write ahead of on_pairing_succeeded:
+    // two never describe the same listener state (role state against the pairing UI).
+    // The one ordering that matters is a record's provider write ahead of on_paired:
     // the protocol task requests the write before it queues the PAIRING_SUCCEEDED note, so the
     // flush (which polls for itself) runs after the notes are taken and before they are
     // dispatched, and every note taken finds its write performed.
-    std::vector<PairingNote> notes;
-    const bool notes_taken = (slot_bits & INBOX_TOPIC_PAIRING) != 0 &&
-                             es.drain_generation == drain_generation && es.pairing_slot.take(notes);
+    std::vector<PairingNote>& notes = es.drained_pairing_notes;
+    const bool notes_taken =
+        (slot_bits & INBOX_TOPIC_PAIRING) != 0 && es.pairing_slot.exchange(notes);
     this->flush_pending_persistence();
-    if (notes_taken && es.drain_generation == drain_generation) {
+    if (notes_taken) {
         if (this->listener_ != nullptr) {
             // In queue order, skipping a coalesced type (is_coalesced_note()) that repeats its
             // prompt's last delivered note. The listener is set before start() and must outlive
@@ -987,19 +1210,16 @@ void SendspinClient::drain_inbox() {
                 }
                 switch (note.type) {
                     case PairingNoteType::PAIRING_STARTED:
-                        this->listener_->on_pairing_started(note.text);
+                        this->listener_->on_pairing_attempt(note.text.view());
                         break;
                     case PairingNoteType::PAIRING_SUCCEEDED:
-                        this->listener_->on_pairing_succeeded(note.text);
-                        break;
-                    case PairingNoteType::TRUST_CHANGED:
-                        this->listener_->on_trust_changed(note.trust);
+                        this->listener_->on_paired(note.text.view());
                         break;
                     case PairingNoteType::PAIRING_FAILED:
-                        this->listener_->on_pairing_failed(note.text, note.reason);
+                        this->listener_->on_pairing_aborted(note.text.view(), note.reason);
                         break;
                     case PairingNoteType::DISPLAY_PAIRING_CODE:
-                        this->listener_->on_display_pairing_code(note.text, note.format);
+                        this->listener_->on_pairing_code(note.text.view(), note.format);
                         break;
                     case PairingNoteType::CLEAR_PAIRING_CODE:
                         this->listener_->on_clear_pairing_code();
@@ -1011,65 +1231,68 @@ void SendspinClient::drain_inbox() {
                         this->listener_->on_close_pairing_window();
                         break;
                 }
-                // A re-entrant stop() bumped the generation: abandon the rest of the batch.
-                if (es.drain_generation != drain_generation) {
-                    break;
+                if (carries_text(note.type)) {
+                    es.deliver_deprecated_pairing_note(*this->listener_, note);
                 }
             }
         }
     }
+    notes.clear();
 
     // --- Role events: bit-gated so an idle tick performs zero inbox mutex acquisitions here ---
     // Each role drain takes its slot first and catches the role up on its teardowns before
-    // applying anything (see TeardownTracker), and abandons the rest of its own work when one of
-    // its callbacks re-entered teardown (its generation moved on). Between role drains, and
-    // before the group update, the drain generation decides whether this frame was overtaken by
-    // a stop() a callback made.
-    const auto overtaken = [&es, drain_generation] {
-        return es.drain_generation != drain_generation;
-    };
+    // applying anything (see TeardownTracker).
 #ifdef SENDSPIN_ENABLE_PLAYER
-    if (!overtaken() && this->player_ && this->player_->impl_->needs_drain(slot_bits)) {
+    if (this->player_ && this->player_->impl_->needs_drain(slot_bits)) {
         this->player_->impl_->drain_events();
     }
 #endif
 #ifdef SENDSPIN_ENABLE_CONTROLLER
-    if (!overtaken() && this->controller_ && this->controller_->impl_->needs_drain(slot_bits)) {
+    if (this->controller_ && this->controller_->impl_->needs_drain(slot_bits)) {
         this->controller_->impl_->drain_events();
     }
 #endif
 #ifdef SENDSPIN_ENABLE_METADATA
-    if (!overtaken() && this->metadata_ && this->metadata_->impl_->needs_drain(slot_bits)) {
+    if (this->metadata_ && this->metadata_->impl_->needs_drain(slot_bits)) {
         this->metadata_->impl_->drain_events();
     }
 #endif
 #ifdef SENDSPIN_ENABLE_COLOR
-    if (!overtaken() && this->color_ && this->color_->impl_->needs_drain(slot_bits)) {
+    if (this->color_ && this->color_->impl_->needs_drain(slot_bits)) {
         this->color_->impl_->drain_events();
     }
 #endif
 #ifdef SENDSPIN_ENABLE_ARTWORK
-    if (!overtaken() && this->artwork_ && this->artwork_->impl_->needs_drain(slot_bits)) {
+    if (this->artwork_ && this->artwork_->impl_->needs_drain(slot_bits)) {
         this->artwork_->impl_->drain_events();
+    }
+#endif
+#ifdef SENDSPIN_ENABLE_VISUALIZER
+    if (this->visualizer_ && this->visualizer_->impl_->needs_drain(slot_bits)) {
+        this->visualizer_->impl_->drain_events();
     }
 #endif
 
     // --- Group update events ---
-    if (!overtaken() && (slot_bits & INBOX_TOPIC_GROUP) != 0) {
-        GroupUpdateObject group_delta;
-        if (es.group_slot.take(group_delta)) {
-            apply_group_update_deltas(&this->group_state_, group_delta);
+    if ((slot_bits & INBOX_TOPIC_GROUP) != 0) {
+        GroupUpdatePayload payload;
+        if (es.group_slot.take(payload)) {
+            es.apply_group_update(payload);
+
+            // Both texts are bounded at parse (IdText, ServerName), so they print whole.
+            const GroupState group = this->group_state();
+            const std::string_view id = group.group_id.value_or("");
+            const std::string_view name = group.group_name.value_or("");
+            SS_LOGD(TAG, "Group update - state: %s, id: %.*s, name: %.*s",
+                    group.playback_state.has_value() ? to_cstr(group.playback_state.value())
+                                                     : "unchanged",
+                    static_cast<int>(id.size()), id.data(), static_cast<int>(name.size()),
+                    name.data());
 
             if (this->listener_) {
-                this->listener_->on_group_update(group_delta);
+                this->listener_->on_group_state(group_state_of(payload));
+                es.deliver_group_update(*this->listener_, payload);
             }
-
-            SS_LOGD(TAG, "Group update - state: %s, id: %s, name: %s",
-                    this->group_state_.playback_state.has_value()
-                        ? to_cstr(this->group_state_.playback_state.value())
-                        : "unchanged",
-                    this->group_state_.group_id.value_or("").c_str(),
-                    this->group_state_.group_name.value_or("").c_str());
         }
     }
 }
@@ -1103,11 +1326,11 @@ ControllerRole& SendspinClient::add_controller() {
 #endif
 
 #ifdef SENDSPIN_ENABLE_METADATA
-MetadataRole& SendspinClient::add_metadata() {
+MetadataRole& SendspinClient::add_metadata(MetadataRoleConfig config) {
     if (this->lifecycle_.load(std::memory_order_relaxed) != LifecycleState::STOPPED) {
         SS_LOGW(TAG, "add_metadata() called while started");
     }
-    this->metadata_ = std::make_unique<MetadataRole>(this);
+    this->metadata_ = std::make_unique<MetadataRole>(config, this);
     this->metadata_->impl_->attach_inbox(this->event_state_->inbox);
     return *this->metadata_;
 }
@@ -1165,15 +1388,16 @@ SourceRole& SendspinClient::add_source(SourceRoleConfig config) {
 // Queries
 // ============================================================================
 
-std::optional<std::string> SendspinClient::format_pairing_token(
-    const std::array<uint8_t, 32>& pairing_psk) const {
+std::optional<std::array<char, SendspinClient::PAIRING_TOKEN_LENGTH>>
+SendspinClient::pairing_token_for(const std::array<uint8_t, 32>& pairing_psk) const {
     if (this->identity_ == nullptr) {
         return std::nullopt;
     }
-    return sendspin::format_pairing_token(this->identity_->public_bytes, pairing_psk);
+    return token_chars(sendspin::format_pairing_token(this->identity_->public_bytes, pairing_psk));
 }
 
-std::optional<std::string> SendspinClient::pairing_token() const {
+std::optional<std::array<char, SendspinClient::PAIRING_TOKEN_LENGTH>>
+SendspinClient::client_pairing_token() const {
     // Main-loop-only, like the other record-store config reads: the Pairing PSK is set when the
     // store is built, inside start().
     if (this->record_store_ == nullptr) {
@@ -1183,28 +1407,77 @@ std::optional<std::string> SendspinClient::pairing_token() const {
     if (!pairing_psk.has_value()) {
         return std::nullopt;
     }
-    return this->format_pairing_token(pairing_psk->psk);
+    return this->pairing_token_for(pairing_psk->psk);
+}
+
+std::optional<std::string> SendspinClient::format_pairing_token(
+    const std::array<uint8_t, 32>& pairing_psk) const {
+    const auto token = this->pairing_token_for(pairing_psk);
+    if (!token.has_value()) {
+        return std::nullopt;
+    }
+    return std::string(token->data(), token->size());
+}
+
+std::optional<std::string> SendspinClient::pairing_token() const {
+    const auto token = this->client_pairing_token();
+    if (!token.has_value()) {
+        return std::nullopt;
+    }
+    return std::string(token->data(), token->size());
 }
 
 bool SendspinClient::is_connected() const {
     return this->connection_manager_->is_connected();
 }
 
+bool SendspinClient::is_paired() const {
+    return this->connection_manager_->is_paired();
+}
+
 bool SendspinClient::is_time_synced() const {
-    // See ConnectionManager::time_filter().
-    auto filter = this->connection_manager_->time_filter();
-    return filter != nullptr && filter->has_update();
+    // See ConnectionManager::clock().
+    const std::optional<TimeTransform> clock = this->connection_manager_->clock();
+    return clock.has_value() && clock->synced;
 }
 
 int64_t SendspinClient::get_client_time(int64_t server_time) const {
-    // See ConnectionManager::time_filter().
-    auto filter = this->connection_manager_->time_filter();
-    return filter != nullptr ? filter->compute_client_time(server_time) : 0;
+    // See ConnectionManager::clock().
+    const std::optional<TimeTransform> clock = this->connection_manager_->clock();
+    return clock.has_value() ? clock->compute_client_time(server_time) : 0;
 }
 
-std::optional<ServerInformationObject> SendspinClient::get_server_information() const {
-    return this->connection_manager_->server_information();
+std::optional<ServerInformation> SendspinClient::server_information() const {
+    const std::optional<PublishedServer>& server = this->event_state_->server_information;
+    if (!server.has_value()) {
+        return std::nullopt;
+    }
+    return ServerInformation{.server_id = server->server_id.view(), .name = server->name.view()};
 }
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+std::optional<ServerInformationObject> SendspinClient::get_server_information() const {
+    // See ConnectionManager::server_information().
+    const std::optional<PublishedServer> server = this->connection_manager_->server_information();
+    if (!server.has_value()) {
+        return std::nullopt;
+    }
+    return ServerInformationObject{.server_id = std::string(server->server_id.view()),
+                                   .name = std::string(server->name.view())};
+}
+#pragma GCC diagnostic pop
+
+GroupState SendspinClient::group_state() const {
+    return group_state_of(this->event_state_->group_state);
+}
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+const GroupUpdateObject& SendspinClient::get_group_state() const {
+    return this->event_state_->group_state_object;
+}
+#pragma GCC diagnostic pop
 
 // ============================================================================
 // State updates
@@ -1329,7 +1602,7 @@ void SendspinClient::cleanup_connection_state(uint16_t teardown_roles) {
         // whose prompt was already delivered (see retain_delivered_dismissals()): a teardown
         // queues the dismissals for the connection it drops itself, but one queued by an earlier
         // drop that no drain has delivered yet must survive this one. Callers that need another
-        // notification to survive teardown (e.g. handle_pair_abort's on_pairing_failed) must
+        // notification to survive teardown (e.g. handle_pair_abort's on_pairing_aborted) must
         // call the corresponding note_*() after cleanup_connection_state() returns; see the
         // ConnectionManager pairing handlers.
         // An edit, not a merge: it touches only notes already pending, and one that leaves none
@@ -1379,32 +1652,44 @@ void SendspinClient::cleanup_connection_state(uint16_t teardown_roles) {
 #endif
 }
 
-std::string SendspinClient::build_hello_message() {
-    // Reached only from ConnectionManager::send_hello_message(), so only for a connection, so
-    // only after a successful start(): record_store_ exists and is dereferenced unguarded below.
-    ClientHelloMessage msg;
+bool SendspinClient::hello_within_cap() {
+    ClientHelloMessage hello;
+    this->build_client_hello(hello);
+    return client_hello_fits(hello);
+}
+
+void SendspinClient::build_client_hello(ClientHelloMessage& msg) {
+    // Reached from start(), once the roles have started and before the protocol task runs, and
+    // from ConnectionManager::send_hello_message() for each connection.
     msg.name = this->config_.name;
 
+    const auto view = [](const std::optional<std::string>& value) {
+        return value.has_value() ? std::optional<std::string_view>(value.value()) : std::nullopt;
+    };
+    DeviceInfoObject& device_info = msg.device_info.emplace();
+    device_info.product_name = view(this->config_.product_name);
+    device_info.manufacturer = view(this->config_.manufacturer);
+    device_info.software_version = view(this->config_.software_version);
     // Use the explicitly configured MAC when provided; otherwise fall back to platform detection
     // (reliable on ESP, best-effort on host). Leaves the field absent if neither is available.
-    const std::optional<std::string> interface_mac =
-        this->config_.mac_address ? this->config_.mac_address : platform_get_interface_mac();
-
-    DeviceInfoObject device_info{};
-    device_info.product_name = this->config_.product_name;
-    device_info.manufacturer = this->config_.manufacturer;
-    device_info.software_version = this->config_.software_version;
-    device_info.mac_address = interface_mac;
-    msg.device_info = device_info;
+    device_info.mac_address = view(this->config_.mac_address);
+    if (!device_info.mac_address.has_value()) {
+        if (const std::optional<MacAddressText> detected = platform_get_interface_mac()) {
+            msg.detected_mac = detected.value();
+            device_info.mac_address = msg.detected_mac.data();
+        }
+    }
 
     // pairing.md "client/hello pair-method descriptor". offers_*() is the single source both this
     // and the server/activate admissibility check read, so a method advertised here is one an
-    // activation can select. pairing_psk is always advertised (see pairing_offers.h).
+    // activation can select. pairing_psk is always advertised (see pairing_offers.h). The
+    // `locations` hint is informational: only the application knows where its secret was
+    // published, so an empty list is omitted rather than replaced by a default.
     {
         PairMethodDescriptor psk_desc;
         psk_desc.method = SendspinPairMethod::PAIRING_PSK;
-        psk_desc.locations = locations_hint(this->config_.pairing_psk_locations);
-        msg.supported_pair_methods.push_back(std::move(psk_desc));
+        psk_desc.locations = this->config_.pairing_psk_locations;
+        msg.supported_pair_methods.push_back(psk_desc);
     }
     // out_channels and formats are both required and non-empty. No `locations`: a per-session code
     // has no resting place for the operator to look it up in.
@@ -1413,18 +1698,20 @@ std::string SendspinClient::build_hello_message() {
         dynamic_desc.method = SendspinPairMethod::DYNAMIC_PAIRING_CODE;
         dynamic_desc.out_channels = this->config_.pairing_code_out_channels;
         dynamic_desc.formats = this->config_.pairing_code_formats;
-        msg.supported_pair_methods.push_back(std::move(dynamic_desc));
+        msg.supported_pair_methods.push_back(dynamic_desc);
     }
     // Offered only when the dynamic code is not: messaging.md "client/hello" permits at most one
     // pairing-code method.
     if (offers_static_pairing_code(this->config_)) {
         PairMethodDescriptor static_desc;
         static_desc.method = SendspinPairMethod::STATIC_PAIRING_CODE;
-        static_desc.locations = locations_hint(this->config_.static_pairing_code_locations);
-        msg.supported_pair_methods.push_back(std::move(static_desc));
+        static_desc.locations = this->config_.static_pairing_code_locations;
+        msg.supported_pair_methods.push_back(static_desc);
     }
 
     msg.unpaired_access_enabled = this->unpaired_access_enabled_.load(std::memory_order_acquire);
+    // Validated and normalized by start(), and fixed until stop()
+    msg.application_roles = this->config_.application_roles;
 
     // Let each role add its fields to the hello message
 #ifdef SENDSPIN_ENABLE_PLAYER
@@ -1462,8 +1749,6 @@ std::string SendspinClient::build_hello_message() {
         this->source_->impl_->build_hello_fields(msg);
     }
 #endif
-
-    return format_client_hello_message(&msg, *this->json_arena_);
 }
 
 // ============================================================================
@@ -1481,9 +1766,10 @@ void SendspinClient::publish_client_state(SendspinConnection* conn) {
     }
     const ClientStateMessage& snapshot = client_state.value();
 
-    // messaging.md "client/state": a player or source reports `available: true` only after
-    // clock synchronization, and `false` would mean it will not yield, so the state waits for
-    // this connection's first measurement when it owns either; run_time_sync() sends it then.
+    // messaging.md "Clock Synchronization" and "stream/start": a connection that owns an active
+    // player or source sends no client/state, neither its initial one nor the update an
+    // activation of either requires (which lets the server start that stream), until its time
+    // filter has a measurement; run_time_sync() sends it then.
     bool clocked_role = false;
 #ifdef SENDSPIN_ENABLE_PLAYER
     clocked_role =
@@ -1493,7 +1779,7 @@ void SendspinClient::publish_client_state(SendspinConnection* conn) {
     clocked_role = clocked_role || (this->source_ && this->connection_manager_->owns_role(
                                                          conn, SendspinRole::SOURCE));
 #endif
-    const bool waits_for_clock = snapshot.available && clocked_role && !conn->is_time_synced();
+    const bool waits_for_clock = clocked_role && !conn->is_time_synced();
     entry->state_held = waits_for_clock;
     if (waits_for_clock) {
         return;
@@ -1504,10 +1790,12 @@ void SendspinClient::publish_client_state(SendspinConnection* conn) {
     // after a server/activate carries them all.
     const ClientStateMessage state_msg =
         client_state_for_roles(snapshot, entry->owned_roles & conn->get_active_role_mask());
-    conn->send_app_json(format_client_state_message(&state_msg, *this->json_arena_));
+    JsonDocument json = make_json_document(*this->json_arena_);
+    build_client_state_message(&state_msg, json);
+    conn->send_json(json);
 }
 
-void SendspinClient::adopt_client_state(ClientStateMessage&& snapshot) {
+void SendspinClient::adopt_client_state(const ClientStateMessage& snapshot) {
 #ifdef SENDSPIN_ENABLE_SOURCE
     // roles/source/v1.md "Source command semantics": a source that becomes unavailable clears its
     // authorization and ends its input stream before it reports available: false.
@@ -1516,7 +1804,7 @@ void SendspinClient::adopt_client_state(ClientStateMessage&& snapshot) {
             this->connection_manager_->role_owner(SendspinRole::SOURCE));
     }
 #endif
-    this->task_state_->client_state = std::move(snapshot);
+    this->task_state_->client_state = snapshot;
     this->connection_manager_->for_each_admitted(
         [this](AdmittedEntry& entry) { this->publish_client_state(entry.conn.get()); });
 }
@@ -1526,12 +1814,39 @@ bool SendspinClient::adopted_state_available() const {
     return client_state.has_value() && client_state->available;
 }
 
-void SendspinClient::merge_group_update(GroupUpdateObject&& delta) {
-    this->event_state_->group_slot.merge(
-        [](GroupUpdateObject& current, GroupUpdateObject&& added) {
-            apply_group_update_deltas(&current, added);
-        },
-        std::move(delta));
+void SendspinClient::merge_group_update(const GroupUpdatePayload& delta) {
+    this->event_state_->group_slot.update(
+        [&delta](GroupUpdatePayload& current) { apply_group_update_deltas(&current, delta); });
+}
+
+// ============================================================================
+// SendspinPersistenceProvider
+// ============================================================================
+
+std::optional<size_t> SendspinPersistenceProvider::read_blob(std::string_view key,
+                                                             std::span<uint8_t> out) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    auto blob = this->load_blob(std::string(key));
+#pragma GCC diagnostic pop
+    if (!blob.has_value()) {
+        return std::nullopt;
+    }
+    std::optional<size_t> length;
+    if (blob->size() <= out.size()) {
+        std::copy(blob->begin(), blob->end(), out.begin());
+        length = blob->size();
+    }
+    // The blob may be a private key or a PSK.
+    secure_zero_container(blob.value());
+    return length;
+}
+
+bool SendspinPersistenceProvider::write_blob(std::string_view key, std::span<const uint8_t> data) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    return this->save_blob(std::string(key), data.data(), data.size());
+#pragma GCC diagnostic pop
 }
 
 // ============================================================================
@@ -1540,17 +1855,17 @@ void SendspinClient::merge_group_update(GroupUpdateObject&& delta) {
 
 bool SendspinClient::load_or_generate_identity() {
     if (this->persistence_provider_ != nullptr) {
-        auto saved_priv = this->persistence_provider_->load_blob(persistence_keys::KEYPAIR);
+        std::array<uint8_t, persistence_keys::KEYPAIR_SIZE> priv_bytes{};
+        const auto saved_len =
+            this->persistence_provider_->read_blob(persistence_keys::KEYPAIR, priv_bytes);
         // No codec involved: the keypair blob is the raw private key, so the only validation
         // needed here is the exact-length check: anything else is corrupt or the wrong key.
-        if (saved_priv.has_value() && saved_priv->size() == persistence_keys::KEYPAIR_SIZE) {
-            std::array<uint8_t, 32> priv_bytes{};
-            std::copy(saved_priv->begin(), saved_priv->end(), priv_bytes.begin());
-            auto loaded = Identity::from_private_bytes(priv_bytes);
-            // The two plain byte buffers holding the raw private key cannot wipe themselves the
-            // way every Identity-shaped copy does via ~Identity().
-            secure_zero_container(priv_bytes);
-            secure_zero_container(saved_priv.value());
+        const bool whole_key = saved_len == persistence_keys::KEYPAIR_SIZE;
+        auto loaded = whole_key ? Identity::from_private_bytes(priv_bytes) : std::nullopt;
+        // The plain byte buffer cannot wipe itself the way every Identity-shaped copy does via
+        // ~Identity(), and a failed read may still have left part of a key in it.
+        secure_zero_container(priv_bytes);
+        if (whole_key) {
             if (loaded.has_value()) {
                 this->identity_ = std::make_unique<Identity>(loaded.value());
                 this->client_id_ = this->identity_->peer_id();
@@ -1561,9 +1876,9 @@ bool SendspinClient::load_or_generate_identity() {
             // as an all-zero identity: generate a fresh one (the device will need to re-pair)
             // rather than proceed with a predictable key.
             SS_LOGW(TAG, "Stored static keypair is invalid; generating a new one");
-        } else if (saved_priv.has_value()) {
+        } else if (saved_len.has_value()) {
             SS_LOGW(TAG, "Stored static keypair has the wrong size (%zu bytes); regenerating",
-                    saved_priv->size());
+                    saved_len.value());
         }
     }
 
@@ -1580,9 +1895,8 @@ bool SendspinClient::load_or_generate_identity() {
     this->client_id_ = this->identity_->peer_id();
 
     if (this->persistence_provider_ != nullptr) {
-        if (this->persistence_provider_->save_blob(persistence_keys::KEYPAIR,
-                                                   this->identity_->private_bytes.data(),
-                                                   this->identity_->private_bytes.size()) &&
+        if (this->persistence_provider_->write_blob(persistence_keys::KEYPAIR,
+                                                    this->identity_->private_bytes) &&
             this->persistence_provider_->commit()) {
             SS_LOGI(TAG, "Generated and persisted static keypair; client_id=%s",
                     this->client_id_.c_str());
@@ -1602,36 +1916,41 @@ void SendspinClient::load_last_played_server() {
         return;
     }
 
-    auto key_blob = this->persistence_provider_->load_blob(persistence_keys::LAST_PLAYED);
-    if (key_blob.has_value() && key_blob->size() == persistence_keys::LAST_PLAYED_SIZE) {
-        std::string server_id = b64url_encode(key_blob->data(), key_blob->size());
+    std::array<uint8_t, persistence_keys::LAST_PLAYED_SIZE> key_blob{};
+    if (this->persistence_provider_->read_blob(persistence_keys::LAST_PLAYED, key_blob) ==
+        persistence_keys::LAST_PLAYED_SIZE) {
+        std::string server_id = b64url_encode(key_blob.data(), key_blob.size());
         this->connection_manager_->set_last_played_server_id(server_id);
         SS_LOGI(TAG, "Loaded last played server: %s", server_id.c_str());
     }
 }
-void SendspinClient::note_last_played_server(const std::string& server_id) {
+
+void SendspinClient::note_last_played_server(std::string_view server_id) {
     if (server_id.empty() || server_id == this->connection_manager_->last_played_server_id()) {
         return;
     }
-    SS_LOGD(TAG, "Last played server is now %s", server_id.c_str());
-    this->connection_manager_->set_last_played_server_id(server_id);
     PersistRequest request;
-    request.last_played = server_id;
-    this->event_state_->persist_slot.merge(merge_persist_request, std::move(request));
+    // A server_id is a peer_id, which IdText always holds.
+    if (!request.last_played.assign(server_id)) {
+        return;
+    }
+    SS_LOGD(TAG, "Last played server is now %s", request.last_played.c_str());
+    this->connection_manager_->set_last_played_server_id(server_id);
+    this->event_state_->persist_slot.merge(merge_persist_request, request);
 }
 
-void SendspinClient::write_last_played_server(const std::string& server_id) {
+void SendspinClient::write_last_played_server(std::string_view server_id) {
     if (this->persistence_provider_) {
         // The handshake admits only a server_id that is a canonical public key.
         auto key = public_key_from_peer_id(server_id);
         if (!key.has_value()) {
-            SS_LOGW(TAG, "Not persisting last played server %s: not a public key",
-                    server_id.c_str());
+            SS_LOGW(TAG, "Not persisting last played server %.*s: not a public key",
+                    static_cast<int>(server_id.size()), server_id.data());
             return;
         }
-        if (this->persistence_provider_->save_blob(persistence_keys::LAST_PLAYED, key->data(),
-                                                   key->size())) {
-            SS_LOGD(TAG, "Persisted last played server: %s", server_id.c_str());
+        if (this->persistence_provider_->write_blob(persistence_keys::LAST_PLAYED, key.value())) {
+            SS_LOGD(TAG, "Persisted last played server: %.*s", static_cast<int>(server_id.size()),
+                    server_id.data());
         } else {
             SS_LOGW(TAG, "Failed to persist last played server");
         }
@@ -1653,13 +1972,6 @@ void SendspinClient::on_handshake_complete(SendspinConnection* conn) {
     this->note_pairing_ui_dismissals(pairing_ui);
 
     this->publish_client_state(conn);
-
-    // Report the trust level of the newly operational connection; the listener hears it from
-    // the main loop's drain.
-    ConnectionTrust trust = (conn->get_psk_category() == PskCategory::LONG_TERM)
-                                ? ConnectionTrust::USER
-                                : ConnectionTrust::NONE;
-    this->note_trust_changed(trust);
 }
 
 void SendspinClient::apply_role_removals([[maybe_unused]] SendspinConnection* conn,
@@ -1718,6 +2030,31 @@ void SendspinClient::apply_role_removals([[maybe_unused]] SendspinConnection* co
 #endif
 }
 
+void SendspinClient::end_playback_streams([[maybe_unused]] SendspinConnection* conn) {
+    // messaging.md "stream/start" has the client discard player and visualizer data once
+    // 'playback' is gone. A stream the server left running ends here, so the stream/start a new
+    // 'playback' brings starts a stream rather than updating a stale one.
+    [[maybe_unused]] const ConnectionManager& manager = *this->connection_manager_;
+#ifdef SENDSPIN_ENABLE_PLAYER
+    // A STREAM_END behind the stream's own fires nothing (PlayerRole::Impl::drain_events())
+    if (this->player_ && manager.owns_role(conn, SendspinRole::PLAYER)) {
+        this->player_->impl_->handle_stream_end();
+    }
+#endif
+#ifdef SENDSPIN_ENABLE_VISUALIZER
+    // Only a running stream: the visualizer reports every STREAM_END it queues
+    if (this->visualizer_ && manager.owns_role(conn, SendspinRole::VISUALIZER) &&
+        this->visualizer_->impl_->stream_active) {
+        this->visualizer_->impl_->handle_stream_end();
+    }
+#endif
+#ifdef SENDSPIN_ENABLE_SOURCE
+    if (this->source_ && manager.owns_role(conn, SendspinRole::SOURCE)) {
+        this->source_->impl_->end_stream(conn);
+    }
+#endif
+}
+
 void SendspinClient::on_activation_applied([[maybe_unused]] SendspinConnection* conn) {
 #ifdef SENDSPIN_ENABLE_SOURCE
     if (this->source_) {
@@ -1726,26 +2063,38 @@ void SendspinClient::on_activation_applied([[maybe_unused]] SendspinConnection* 
 #endif
 }
 
-void SendspinClient::note_pairing_started(const std::string& server_id) {
-    this->event_state_->push_pairing_note(
-        {.type = PairingNoteType::PAIRING_STARTED, .text = server_id});
+void SendspinClient::note_server_information(const PublishedServer* server) {
+    this->event_state_->server_slot.update([server](std::optional<PublishedServer>& current) {
+        if (server != nullptr) {
+            current = *server;
+        } else {
+            current.reset();
+        }
+    });
 }
 
-void SendspinClient::note_pairing_succeeded(const std::string& server_id) {
+void SendspinClient::note_pairing_started(std::string_view server_id) {
     this->event_state_->push_pairing_note(
-        {.type = PairingNoteType::PAIRING_SUCCEEDED, .text = server_id});
+        make_text_note(PairingNoteType::PAIRING_STARTED, server_id));
 }
 
-void SendspinClient::note_pairing_failed(const std::string& server_id,
+void SendspinClient::note_pairing_succeeded(std::string_view server_id) {
+    this->event_state_->push_pairing_note(
+        make_text_note(PairingNoteType::PAIRING_SUCCEEDED, server_id));
+}
+
+void SendspinClient::note_pairing_failed(std::string_view server_id,
                                          SendspinPairAbortReason reason) {
-    this->event_state_->push_pairing_note(
-        {.type = PairingNoteType::PAIRING_FAILED, .text = server_id, .reason = reason});
+    PairingNote note = make_text_note(PairingNoteType::PAIRING_FAILED, server_id);
+    note.reason = reason;
+    this->event_state_->push_pairing_note(note);
 }
 
-void SendspinClient::note_display_pairing_code(const std::string& code,
+void SendspinClient::note_display_pairing_code(std::string_view code,
                                                SendspinPairingCodeFormat format) {
-    this->event_state_->push_pairing_note(
-        {.type = PairingNoteType::DISPLAY_PAIRING_CODE, .text = code, .format = format});
+    PairingNote note = make_text_note(PairingNoteType::DISPLAY_PAIRING_CODE, code);
+    note.format = format;
+    this->event_state_->push_pairing_note(note);
 }
 
 void SendspinClient::note_clear_pairing_code() {
@@ -1767,10 +2116,6 @@ void SendspinClient::note_pairing_ui_dismissals(const PairingUiSnapshot& ui) {
     if (ui.window_was_shown) {
         this->note_close_pairing_window();
     }
-}
-
-void SendspinClient::note_trust_changed(ConnectionTrust trust) {
-    this->event_state_->push_pairing_note({.type = PairingNoteType::TRUST_CHANGED, .trust = trust});
 }
 
 void SendspinClient::confirm_pairing_window() {

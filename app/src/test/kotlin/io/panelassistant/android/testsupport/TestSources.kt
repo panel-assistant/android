@@ -18,10 +18,22 @@ import java.io.File
  */
 object TestSources {
     // Source-text reason: the one locator for reads that state their own reason; it asserts nothing.
-    private const val PKG = "io/panelassistant/android"
+    /**
+     * Every production Kotlin file's code by path, with comment lines blanked so a commented-out call proves
+     * nothing. For a contract that only source can state. The path is for a failure message: an expectation
+     * names code, never a file or directory, so moving code between files fails nothing.
+     */
+    fun productionCode(): Map<String, String> {
+        val root = appDir("src/main/kotlin")
+        return root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sorted().associate { file ->
+            file.relativeTo(root).invariantSeparatorsPath to file.readLines().joinToString("\n") { line ->
+                if (COMMENT_LINE.containsMatchIn(line)) "" else line
+            }
+        }
+    }
 
-    /** A production `.kt` under the app package root, e.g. `kotlin("http/PaneldServer.kt")`. Required. */
-    fun kotlin(relativeUnderPackage: String): File = appFile("src/main/kotlin/$PKG/$relativeUnderPackage")
+    /** A line that is only comment: not a spread argument (`*values`), and not code after a leading block comment. */
+    private val COMMENT_LINE = Regex("""^\s*(?://|/\*(?!.*\*/\s*\S)|\*(?:\s|/|$))""")
 
     /** A shipped web asset by file name, e.g. `asset("configure.js")`. Required. */
     fun asset(name: String): File = appFile("src/main/assets/$name")

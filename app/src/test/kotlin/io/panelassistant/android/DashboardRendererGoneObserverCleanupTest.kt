@@ -38,7 +38,7 @@ class DashboardRendererGoneObserverCleanupTest {
         val old = DeadView()
         assertTrue(f.client.onRenderProcessGone(old, Detail()))
         assertTrue(old.destroyed)
-        assertSame(f.view, f.rig.get("web"))
+        assertSame(f.view, f.rig.web)
         assertTrue(f.renderer.owns(f.generation))
         assertEquals(1, f.platform.active)
         assertEquals(PREPARED.hash, f.supplied.single()()?.hash)
@@ -56,8 +56,8 @@ class DashboardRendererGoneObserverCleanupTest {
 
     private class Fixture(native: Boolean) : AutoCloseable {
         val rig = DashboardRendererRig(DashboardRendererRig.SIGNED_IN + ("dashboard_entity_learning" to true))
-        val generation = rig.get("rendererGeneration") as Long
-        val renderer = rig.get("rendererGate") as RendererGenerationGate
+        val generation = rig.generation
+        val renderer = rig.gate
         val view = DeadView()
         val scope = CoroutineScope(Job())
         val loads = PanelAssistantFilterLoadOwner(PanelAssistantFilterReporter())
@@ -103,8 +103,8 @@ class DashboardRendererGoneObserverCleanupTest {
                     override fun openConfigScreen() {}
                 }, factory, platform,
             )
-            rig.set("bridge", bridge)
-            rig.set("web", view)
+            rig.use(bridge)
+            rig.web = view
             set(bridge, "v2ListenerView", view)
             gate.configureEntityFilter(rig.config, PREPARED)
             bridge.openDocumentForCreate(rig.config, generation)
@@ -114,19 +114,7 @@ class DashboardRendererGoneObserverCleanupTest {
             assertEquals(1, platform.active)
             if (native) assertEquals(PREPARED.hash, supplied.single()()?.hash)
             platform.events.clear()
-            // Use createWebView's own client; its compiler ordinal is deliberately not fixed.
-            val type = (1..9).mapNotNull {
-                runCatching { Class.forName("io.panelassistant.android.DashboardActivity\$createWebView\$$it\$1") }.getOrNull()
-            }.single { WebViewClient::class.java.isAssignableFrom(it) }
-            val ctor = type.declaredConstructors.single().apply { isAccessible = true }
-            val args = ctor.parameterTypes.map {
-                when (it) {
-                    DashboardActivity::class.java -> rig.activity
-                    java.lang.Long.TYPE -> generation
-                    else -> null
-                }
-            }
-            client = ctor.newInstance(*args.toTypedArray()) as WebViewClient
+            client = rig.webViewClient(view, generation)
         }
 
         fun crash() { assertTrue(client.onRenderProcessGone(view, Detail())) }

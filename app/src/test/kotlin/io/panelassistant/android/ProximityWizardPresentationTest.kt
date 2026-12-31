@@ -58,7 +58,7 @@ class ProximityWizardPresentationTest {
             requiredGestures = 3,
         )
         assertEquals("cancelled", cancelled?.prompt)
-        assertEquals(R.string.proximity_wizard_speech_cancelled, cancelled?.textRes)
+        assertEquals(R.string.proximity_wizard_speech_stopped, cancelled?.textRes)
     }
 
     @Test

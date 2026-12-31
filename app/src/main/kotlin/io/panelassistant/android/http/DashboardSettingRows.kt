@@ -51,19 +51,7 @@ internal class DashboardSettingRows(private val config: Config) {
         "silence_boot_chime", "keep_awake", "navbar_mode",
         "home_dashboard", "ha_area", "dashboard_package", "launcher_package",
     ).let { keys ->
-        keys.mapNotNull { key ->
-            // A deliberately overridden area must say so wherever the value is shown; at rest it is
-            // otherwise indistinguishable from an adopted value.
-            val areaFormatter: SettingRowFormatter? =
-                if (key == "ha_area" && config.haAreaUserOverride) {
-                    SettingRowFormatter.of(key) { raw ->
-                        formattedString(strings, "dashboard.value.local_override", "value" to raw)
-                    }
-                } else {
-                    null
-                }
-            settingRowHtml(key, live, caps, strings, hints, areaFormatter)
-        }
+        keys.mapNotNull { key -> settingRowHtml(key, live, caps, strings, hints) }
     }.joinToString("\n")
 
     // Display and install-backed values, each deep-linking to its owning surface.

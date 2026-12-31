@@ -1,11 +1,29 @@
 #include "led.h"
 #include "util.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+#define LED_CLASS_PREFIX "/sys/class/leds/"
+#define LED_CLASS_PREFIX_LEN 16u
+#define LED_SEG_MAX 64u
+#define LED_PAYLOAD_MAX 16u
+
+static const char *led_class_root = "/sys/class/leds";
+
+#ifdef HAPANELD_TEST
+void led_set_class_root_for_test(const char *root) {
+    led_class_root = (root && *root) ? root : "/sys/class/leds";
+}
+#endif
 
 // --- sysfs backend (e.g. Tuya TPA10): write "<hold_ms>:RRGGBB" to the avsux animation node --------
 #define NODE_ANIM  "/sys/class/leds/avs-pwm-led/avsux_animation"
@@ -133,4 +151,185 @@ void cmd_ledprobe(conn_ctx *ctx, const char *args) {
     char out[16];
     snprintf(out, sizeof out, "%s\n", led_backend_name());
     reply(ctx->fd, out);
+}
+
+static int is_ascii_alnum(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
+static int is_device_char(unsigned char c) {
+    return is_ascii_alnum(c) || c == '.' || c == '_' || c == ':' || c == '-';
+}
+
+static int is_attr_char(unsigned char c) {
+    return is_ascii_alnum(c) || c == '_' || c == '.' || c == '-';
+}
+
+static int is_forbidden_led_attr(const char *attr) {
+    static const char *const forbidden[] = {
+        "uevent",
+        "trigger",
+        "max_brightness",
+        "subsystem",
+        "device",
+        "power",
+        "of_node",
+        "driver",
+        "modalias",
+        "waiting_supplier",
+        "avsux_select",
+        "custom_animation",
+    };
+    for (size_t i = 0; i < sizeof forbidden / sizeof forbidden[0]; i++) {
+        if (strcasecmp(attr, forbidden[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static int parse_led_class_path(const char *path, char *device, size_t dev_sz, char *attr, size_t attr_sz) {
+    if (!path || strncmp(path, LED_CLASS_PREFIX, LED_CLASS_PREFIX_LEN) != 0) return -1;
+    const char *rest = path + LED_CLASS_PREFIX_LEN;
+    if (!*rest || strchr(rest, '\\') != NULL) return -1;
+    const char *slash = strchr(rest, '/');
+    if (!slash || slash == rest) return -1;
+    const char *attr_start = slash + 1;
+    if (!*attr_start || strchr(attr_start, '/') != NULL) return -1;
+
+    size_t dev_len = (size_t)(slash - rest);
+    size_t attr_len = strlen(attr_start);
+    if (dev_len == 0 || dev_len > LED_SEG_MAX || dev_len >= dev_sz) return -1;
+    if (attr_len == 0 || attr_len > LED_SEG_MAX || attr_len >= attr_sz) return -1;
+
+    if (!is_ascii_alnum((unsigned char)rest[0])) return -1;
+    for (size_t i = 1; i < dev_len; i++) {
+        if (!is_device_char((unsigned char)rest[i])) return -1;
+    }
+    if (!is_ascii_alnum((unsigned char)attr_start[0])) return -1;
+    for (size_t i = 1; i < attr_len; i++) {
+        if (!is_attr_char((unsigned char)attr_start[i])) return -1;
+    }
+
+    memcpy(device, rest, dev_len);
+    device[dev_len] = '\0';
+    memcpy(attr, attr_start, attr_len);
+    attr[attr_len] = '\0';
+    if (is_forbidden_led_attr(attr)) return -1;
+    return 0;
+}
+
+static int valid_led_payload(const char *payload) {
+    if (!payload || !*payload) return 0;
+    size_t len = 0;
+    for (const unsigned char *p = (const unsigned char *)payload; *p; p++) {
+        if (*p < 0x21u || *p > 0x7eu) return 0;
+        if (++len > LED_PAYLOAD_MAX) return 0;
+    }
+    return len > 0;
+}
+
+static int path_is_contained_in(const char *child, const char *parent) {
+    size_t plen = strlen(parent);
+    while (plen > 1 && parent[plen - 1] == '/') plen--;
+    if (strncmp(child, parent, plen) != 0) return 0;
+    return child[plen] == '/';
+}
+
+static int open_led_class_node(const char *path, int for_write) {
+    char device[LED_SEG_MAX + 1];
+    char attr[LED_SEG_MAX + 1];
+    if (parse_led_class_path(path, device, sizeof device, attr, sizeof attr) != 0) return -1;
+
+    char root_real[PATH_MAX];
+    if (!realpath(led_class_root, root_real)) return -1;
+
+    char dev_path[PATH_MAX];
+    int n = snprintf(dev_path, sizeof dev_path, "%s/%s", led_class_root, device);
+    if (n <= 0 || (size_t)n >= sizeof dev_path) return -1;
+    char dev_real[PATH_MAX];
+    if (!realpath(dev_path, dev_real)) return -1;
+
+    int allow_sys_devices = (strcmp(led_class_root, "/sys/class/leds") == 0);
+    if (!path_is_contained_in(dev_real, root_real) &&
+        !(allow_sys_devices && path_is_contained_in(dev_real, "/sys/devices"))) {
+        return -1;
+    }
+
+    int dev_fd = open(dev_real, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dev_fd < 0) return -1;
+    int flags = (for_write ? (O_WRONLY | O_TRUNC) : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC;
+    int fd = openat(dev_fd, attr, flags);
+    close(dev_fd);
+    if (fd < 0) return -1;
+
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static int split_exact_tokens(const char *args, char *t1, size_t t1_sz, char *t2, size_t t2_sz) {
+    if (!args || !*args || *args == ' ' || *args == '\t') return -1;
+    const char *p = args;
+    size_t i = 0;
+    while (*p && *p != ' ' && *p != '\t') {
+        if ((unsigned char)*p < 0x21u || (unsigned char)*p > 0x7eu) return -1;
+        if (i + 1 >= t1_sz) return -1;
+        t1[i++] = *p++;
+    }
+    t1[i] = '\0';
+    if (i == 0) return -1;
+
+    if (!t2) {
+        return *p == '\0' ? 0 : -1;
+    }
+    if (*p != ' ') return -1;
+    p++;
+    if (!*p || *p == ' ' || *p == '\t') return -1;
+    size_t j = 0;
+    while (*p && *p != ' ' && *p != '\t') {
+        if ((unsigned char)*p < 0x21u || (unsigned char)*p > 0x7eu) return -1;
+        if (j + 1 >= t2_sz) return -1;
+        t2[j++] = *p++;
+    }
+    t2[j] = '\0';
+    return (j > 0 && *p == '\0') ? 0 : -1;
+}
+
+void cmd_led(conn_ctx *ctx, const char *args) {
+    char node[160];
+    char payload[LED_PAYLOAD_MAX + 2];
+    if (split_exact_tokens(args, node, sizeof node, payload, sizeof payload) != 0 ||
+        !valid_led_payload(payload)) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    int fd = open_led_class_node(node, 1);
+    if (fd < 0) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    char out[LED_PAYLOAD_MAX + 2];
+    size_t len = strlen(payload);
+    memcpy(out, payload, len);
+    out[len] = '\n';
+    int rc = write_complete(fd, out, len + 1);
+    close(fd);
+    reply(ctx->fd, rc == 0 ? "OK\n" : "ERR\n");
+}
+
+void cmd_ledcheck(conn_ctx *ctx, const char *args) {
+    char node[160];
+    if (split_exact_tokens(args, node, sizeof node, NULL, 0) != 0) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    int fd = open_led_class_node(node, 0);
+    if (fd < 0) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    close(fd);
+    reply(ctx->fd, "OK\n");
 }

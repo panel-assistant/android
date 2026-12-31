@@ -18,21 +18,32 @@
 #include "platform/network_info.h"
 
 #include "platform/logging.h"
-#include <ifaddrs.h>
-#include <net/if.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/types.h>
 
 #include <cstdint>
 #include <cstdio>
 #include <set>
 #include <string>
 
+#if defined(_WIN32)
+// winsock2.h must precede iphlpapi.h
+// clang-format off
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+// clang-format on
+
+#include <vector>
+#else
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
 #if defined(__APPLE__)
 #include <net/if_dl.h>  // sockaddr_dl, LLADDR
 #else
 #include <netpacket/packet.h>  // sockaddr_ll
+#endif
 #endif
 
 namespace sendspin {
@@ -41,15 +52,13 @@ static const char* const TAG = "sendspin.network_info";
 
 namespace {
 
-/// @brief Size of a formatted MAC string buffer: "aa:bb:cc:dd:ee:ff" plus null terminator.
-constexpr size_t MAC_STR_BUF_SIZE = 18;
 /// @brief First octet of the IPv4 loopback range 127.0.0.0/8.
 constexpr uint8_t IPV4_LOOPBACK_FIRST_OCTET = 127;
 /// @brief High 16 bits of the IPv4 link-local range 169.254.0.0/16.
 constexpr uint16_t IPV4_LINK_LOCAL_PREFIX = 0xA9FE;
 
 /// @brief Formats six MAC octets as lowercase colon-separated text, or nullopt if all zero.
-std::optional<std::string> format_mac(const uint8_t* mac) {
+std::optional<MacAddressText> format_mac(const uint8_t* mac) {
     bool all_zero = true;
     for (int i = 0; i < 6; i++) {
         if (mac[i] != 0) {
@@ -61,10 +70,10 @@ std::optional<std::string> format_mac(const uint8_t* mac) {
         return std::nullopt;
     }
 
-    char buf[MAC_STR_BUF_SIZE];
-    std::snprintf(buf, sizeof(buf), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3],
-                  mac[4], mac[5]);
-    return std::string(buf);
+    MacAddressText text{};
+    std::snprintf(text.data(), text.size(), "%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2],
+                  mac[3], mac[4], mac[5]);
+    return text;
 }
 
 /// @brief True if `sa` is a routable (non-loopback, non-link-local) IPv4/IPv6 address.
@@ -100,7 +109,59 @@ bool is_routable_ip(const struct sockaddr* sa) {
 
 }  // namespace
 
-std::optional<std::string> platform_get_interface_mac() {
+#if defined(_WIN32)
+
+std::optional<MacAddressText> platform_get_interface_mac() {
+    // A first call with no buffer reports the size it needs; retry if the adapter list grows
+    // between calls.
+    const ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    std::vector<uint8_t> buffer;
+    ULONG size = 0;
+    ULONG err = ERROR_BUFFER_OVERFLOW;
+    for (int attempt = 0; attempt < 3 && err == ERROR_BUFFER_OVERFLOW; attempt++) {
+        buffer.resize(size);
+        err = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr,
+                                   reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+    }
+    if (err != NO_ERROR) {
+        SS_LOGW(TAG, "GetAdaptersAddresses failed (%lu); cannot auto-detect MAC address", err);
+        return std::nullopt;
+    }
+
+    for (const auto* adapter = reinterpret_cast<const IP_ADAPTER_ADDRESSES*>(buffer.data());
+         adapter != nullptr; adapter = adapter->Next) {
+        // Skip loopback and adapters that are not up.
+        if (adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK || adapter->OperStatus != IfOperStatusUp) {
+            continue;
+        }
+        if (adapter->PhysicalAddressLength != 6) {
+            continue;
+        }
+        // Only consider adapters that also have a routable IP address.
+        bool routable = false;
+        for (const auto* addr = adapter->FirstUnicastAddress; addr != nullptr; addr = addr->Next) {
+            if (is_routable_ip(addr->Address.lpSockaddr)) {
+                routable = true;
+                break;
+            }
+        }
+        if (!routable) {
+            continue;
+        }
+
+        auto result = format_mac(adapter->PhysicalAddress);
+        if (result.has_value()) {
+            SS_LOGD(TAG, "auto-detected MAC %s on adapter %s", result->data(),
+                    adapter->AdapterName);
+            return result;
+        }
+    }
+    return std::nullopt;
+}
+
+#else
+
+std::optional<MacAddressText> platform_get_interface_mac() {
     struct ifaddrs* ifaddr = nullptr;
     if (getifaddrs(&ifaddr) != 0 || ifaddr == nullptr) {
         SS_LOGW(TAG, "getifaddrs failed; cannot auto-detect MAC address");
@@ -117,7 +178,7 @@ std::optional<std::string> platform_get_interface_mac() {
         }
     }
 
-    std::optional<std::string> result;
+    std::optional<MacAddressText> result;
     for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
         if (ifa->ifa_addr == nullptr || ifa->ifa_name == nullptr) {
             continue;
@@ -154,7 +215,7 @@ std::optional<std::string> platform_get_interface_mac() {
         result = format_mac(sll->sll_addr);
 #endif
         if (result.has_value()) {
-            SS_LOGD(TAG, "auto-detected MAC %s on interface %s", result->c_str(), ifa->ifa_name);
+            SS_LOGD(TAG, "auto-detected MAC %s on interface %s", result->data(), ifa->ifa_name);
             break;
         }
     }
@@ -162,5 +223,7 @@ std::optional<std::string> platform_get_interface_mac() {
     freeifaddrs(ifaddr);
     return result;
 }
+
+#endif  // _WIN32
 
 }  // namespace sendspin

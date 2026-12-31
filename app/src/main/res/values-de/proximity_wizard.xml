@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Der Sensor erkennt nicht zuverlässig, dass du hier stehst, daher bleibt die Anwesenheitserkennung aus. Lass die Hände unten.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Der Sensor konnte nicht zuverlässig erkennen, dass du dort stehst, wo du das Panel normalerweise bedienst, daher bleibt die Anwesenheitserkennung aus. Bleib, wo du bist, und lass die Hände unten. Als Nächstes teste ich stattdessen das Winken mit der Hand.</string>
     <string name="proximity_wizard_review_wave_only">Anwesenheit nicht verfügbar.\nWinken bestätigt.</string>
-    <string name="proximity_wizard_review_neither">Weder Anwesenheit noch Winken wurden bestätigt. Deine bisherigen Einstellungen bleiben erhalten.</string>
     <string name="proximity_wizard_saved_wave_only">Winkeinstellungen gespeichert.\nAnwesenheitserkennung ist nicht verfügbar.</string>
     <string name="proximity_wizard_prepare">Bereit machen</string>
     <string name="proximity_wizard_prepare_hint">Der nächste Schritt startet automatisch.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Näherungseinstellungen gespeichert</string>
     <string name="proximity_wizard_saving">Kalibrierung wird gespeichert…</string>
     <string name="proximity_wizard_saving_hint">Bitte warte, während deine Einstellungen gespeichert werden.</string>
-    <string name="proximity_wizard_saved_hint">Das Aufwecken durch Winken verwendet diese Einstellungen, wenn es aktiviert ist. Aufwecken durch Berührung bleibt verfügbar.</string>
-    <string name="proximity_wizard_cancelled">Einrichtung abgebrochen</string>
+    <string name="proximity_wizard_saved_hint">Das Aufwecken durch Winken verwendet diese Einstellungen, wenn es aktiviert ist.</string>
     <string name="proximity_wizard_unchanged">Deine bisherigen Näherungseinstellungen wurden beibehalten.</string>
     <string name="proximity_wizard_timed_out">Zeit für die Einrichtung abgelaufen</string>
-    <string name="proximity_wizard_failed">Der Sensor konnte nicht überprüft werden</string>
     <string name="proximity_wizard_unavailable">Einrichtung ist nicht mehr aktiv</string>
-    <string name="proximity_wizard_unavailable_hint">Deine bisherigen Einstellungen wurden beibehalten. Du kannst die Einrichtung auf der Konfigurationsseite erneut starten.</string>
     <string name="proximity_wizard_binary">Dieser Sensor erkennt nur „nah“ oder „frei“. Sein Erkennungsabstand lässt sich nicht einstellen.</string>
     <string name="proximity_wizard_progress">Tests bestanden: %1$d von %2$d</string>
     <string name="proximity_wizard_time">Noch %1$d Sekunden</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Speichern</string>
     <string name="proximity_wizard_cancel">Abbrechen</string>
     <string name="proximity_wizard_done">Fertig</string>
-    <string name="proximity_wizard_action_failed">Dieser Schritt konnte nicht abgeschlossen werden. Deine bisherigen Einstellungen sind sicher.</string>
     <string name="proximity_wizard_speech_waiting">Bewege eine Hand zum Panel und wieder zurück. Ich prüfe, ob der Sensor reagiert.</string>
     <string name="proximity_wizard_speech_intro">Ich lerne zuerst, wo du normalerweise stehst, und teste dann, wie du die Hand zum späteren Aufwecken schnell an den Sensor heranführst. Am groß angezeigten Rohwert erkennst du den nutzbaren Bereich des Sensors. Tippe auf Starten, wenn du bereit bist.</string>
     <string name="proximity_wizard_speech_intro_binary">Dieser Sensor meldet nur nah oder frei. Sein Erkennungsabstand lässt sich daher nicht einstellen. Ich prüfe die Richtung und Zuverlässigkeit für Anwesenheit und Aufweckgesten. Tippe auf Starten, wenn du bereit bist.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Anwesenheit und Aufweckgeste wurden bestätigt. Wähle Speichern, um diese Messwerte zu verwenden, oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
     <string name="proximity_wizard_speech_review_presence">Die Anwesenheit wurde bestätigt, eine eigene Aufweckgeste jedoch nicht. Wähle Speichern für die Anwesenheitserkennung oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
     <string name="proximity_wizard_speech_review_wave">Die Aufweckgeste wurde bestätigt, die normale Anwesenheit jedoch nicht. Wähle Speichern für das Aufwecken durch Winken oder Abbrechen, um deine bisherigen Einstellungen zu behalten.</string>
-    <string name="proximity_wizard_speech_review_neither">Ich konnte weder Anwesenheit noch Aufweckgesten zuverlässig bestätigen. Deine bisherigen Einstellungen bleiben erhalten.</string>
-    <string name="proximity_wizard_speech_saved_both">Deine Näherungseinstellungen wurden gespeichert. Anwesenheit und Aufwecken durch Winken können jetzt diese Messwerte verwenden. Aufwecken durch Berührung bleibt verfügbar.</string>
-    <string name="proximity_wizard_speech_saved_presence">Deine Anwesenheitseinstellungen wurden gespeichert. Eine eigene Aufweckgeste war nicht verfügbar. Aufwecken durch Berührung bleibt verfügbar.</string>
-    <string name="proximity_wizard_speech_saved_wave">Deine Einstellungen für die Aufweckgeste wurden gespeichert. Die normale Anwesenheitserkennung war nicht verfügbar. Aufwecken durch Berührung bleibt verfügbar.</string>
-    <string name="proximity_wizard_speech_cancelled">Die Einrichtung wurde abgebrochen. Deine bisherigen Näherungseinstellungen bleiben unverändert.</string>
-    <string name="proximity_wizard_speech_timed_out">Die Zeit ist abgelaufen, bevor der Sensor bestätigt werden konnte. Deine bisherigen Näherungseinstellungen bleiben unverändert.</string>
-    <string name="proximity_wizard_speech_failed">Ich konnte den Sensor nicht zuverlässig bestätigen. Deine bisherigen Näherungseinstellungen bleiben unverändert.</string>
+    <string name="proximity_wizard_speech_saved_both">Deine Näherungseinstellungen wurden gespeichert. Anwesenheit und Aufwecken durch Winken können jetzt diese Messwerte verwenden.</string>
+    <string name="proximity_wizard_speech_saved_presence">Deine Anwesenheitseinstellungen wurden gespeichert. Eine eigene Aufweckgeste war nicht verfügbar.</string>
+    <string name="proximity_wizard_speech_saved_wave">Deine Einstellungen für die Aufweckgeste wurden gespeichert. Die normale Anwesenheitserkennung war nicht verfügbar.</string>
     <string name="proximity_wizard_raw_label">Live-Rohwert</string>
     <string name="proximity_wizard_raw_waiting">Warten auf einen Messwert</string>
+    <string name="proximity_wizard_review_nothing_to_save">Der Sensor konnte nicht erkennen, wann du hier standest oder gewinkt hast. Daher gibt es nichts zu speichern. Deine bisherigen Einstellungen bleiben erhalten. Tippe für einen neuen Versuch auf „Abbrechen“ und starte die Einrichtung unter „Konfigurieren“ erneut.</string>
+    <string name="proximity_wizard_stopped">Einrichtung gestoppt</string>
+    <string name="proximity_wizard_not_finished">Einrichtung konnte nicht abgeschlossen werden</string>
+    <string name="proximity_wizard_run_again_hint">Öffne „Konfigurieren“ und wähle unter „Anwesenheit &amp; Aufwecken“ die Option „Näherung auf dem Panel einrichten“, um die Einrichtung erneut zu starten.</string>
+    <string name="proximity_wizard_last_tap_pending">Das Panel verarbeitet noch deine letzte Eingabe. Warte kurz und tippe erneut, falls sich nichts ändert.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Ich konnte nicht erkennen, wann du hier standest oder gewinkt hast. Daher gibt es nichts zu speichern. Deine bisherigen Einstellungen bleiben erhalten. Wähle für einen neuen Versuch „Abbrechen“ und starte die Einrichtung erneut.</string>
+    <string name="proximity_wizard_speech_stopped">Einrichtung gestoppt. Deine bisherigen Einstellungen für den Näherungssensor bleiben erhalten.</string>
+    <string name="proximity_wizard_speech_took_too_long">Die Einrichtung hat länger als fünf Minuten gedauert und wurde deshalb gestoppt. Deine bisherigen Einstellungen für den Näherungssensor bleiben erhalten. Wähle „Erneut versuchen“, um von vorn zu beginnen.</string>
+    <string name="proximity_wizard_speech_not_finished">Die Einrichtung konnte nicht abgeschlossen werden. Deine bisherigen Einstellungen für den Näherungssensor bleiben erhalten. Wähle „Erneut versuchen“, um es noch einmal zu probieren.</string>
 </resources>

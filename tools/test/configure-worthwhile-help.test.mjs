@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
+import { drawn, tabTo } from './fixtures/keyboard.mjs';
 
 const root = process.env.CONFIGURE_ASSET_ROOT || join(process.cwd(), '..', '..', 'app', 'src', 'main', 'assets');
 const chrome = process.env.CHROME || '/usr/bin/chromium';
@@ -144,6 +145,27 @@ for (const engine of engines) {
     await p.locator('#cfg-touch_sound').waitFor();
     assert.equal(await p.locator('#cfg-desc').isChecked(), false, 'view preference persists');
     assert.equal(await p.locator('#tier-adv').isChecked(), true);
+  });
+  test(`${engine.name}: closing the help returns a keyboard user to its button, even one drawn again meanwhile`, async t => {
+    assert.equal(engine.available, true, `${engine.name} must run`);
+    const h = await harness();
+    const browser = await engine.type.launch(engine.launch);
+    t.after(async () => { await browser.close(); await new Promise(resolve => h.server.close(resolve)); });
+    const p = await browser.newPage({ viewport: { width: 480, height: 480 } });
+    await p.goto(h.url);
+    const icon = p.locator('#cfg-both .info-btn'), help = p.locator('#cfg-help');
+    await icon.waitFor();
+    await tabTo(p, icon);
+    for (const close of ['Escape', 'Enter']) { // Enter presses the help's own Close, which has the focus
+      await p.keyboard.press('Enter');
+      await help.waitFor();
+      await p.evaluate(() => window.ConfigurePage.render());
+      await p.keyboard.press(close);
+      await help.waitFor({ state: 'hidden' });
+      await drawn(p);
+    }
+    await p.keyboard.press('Enter');
+    await help.waitFor();
   });
   test(`${engine.name}: a typed password is sent once, exactly as typed, when its field is left, then reads blank`, async t => {
     assert.equal(engine.available, true, `${engine.name} must run`);

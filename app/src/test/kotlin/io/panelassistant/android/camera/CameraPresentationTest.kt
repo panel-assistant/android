@@ -25,10 +25,7 @@ class CameraPresentationTest {
         assertNull(p.lastFrameAgeMs)
         assertEquals(CameraIndication.NONE, p.indication)
         assertTrue(p.summary.contains("no camera"))
-        // An absent camera used to end the conversation. It now says what would change the answer,
-        // including the indication route, because a profile without one may not enable a camera.
-        assertTrue("must name the profile flag", p.action.contains("hardware.camera"))
-        assertTrue("must name the indication requirement", p.action.contains("LED"))
+        assertTrue("must not send the owner to a profile edit that changes nothing", p.action.contains("cannot add one"))
     }
 
     @Test fun disabledReportsTheDisabledStateAndItsToken() {

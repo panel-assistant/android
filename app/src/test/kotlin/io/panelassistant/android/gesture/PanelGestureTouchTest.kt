@@ -34,15 +34,21 @@ class PanelGestureTouchTest {
         override fun dashboard(urlPath: String) { calls += "dashboard:$urlPath" }
         override fun settings() { calls += "settings" }
         override fun view(step: Int) { calls += "view($step)" }
+        override fun search() { calls += "search" }
+        override fun guide(detectsWave: Boolean) { calls += "guide" }
+        override fun camera(entityId: String) { calls += "camera:$entityId" }
     }
     private val service = object : PanelGestureDispatcher.Service {
         override fun wake() { calls += "wake" }
         override fun screenOff() { calls += "screen_off" }
         override fun brightness(up: Boolean) { calls += if (up) "brightness_up" else "brightness_down" }
-        override fun navbar() { calls += "navbar" }
-        override fun launcher() { calls += "launcher" }
+        override fun navbar(wakeFirst: Boolean) { if (wakeFirst) wake(); calls += "navbar" }
+        override fun launcher(wakeFirst: Boolean) { if (wakeFirst) wake(); calls += "launcher" }
         override fun lock() { calls += "lock" }
         override fun assist() { calls += "assist" }
+        override fun assistStop() { calls += "assist_stop" }
+        override fun playPause() { calls += "play_pause" }
+        override fun detectsWave() = false
         override fun report(trigger: String, action: String) { calls += "report:$trigger:$action" }
     }
 
@@ -161,6 +167,15 @@ class PanelGestureTouchTest {
         assertEquals(listOf("back"), calls)
     }
 
+    @Test fun theSharedChoiceAndThisPanelsOwnBothRunTheNewActions() {
+        val config = config().applyFleet(mapOf(PanelGestures.EDGE_LEFT to "camera:camera.front_door"))
+        val swipe = arrayOf(down(10f, 300f, 0), move(60f, 310f, 60), up(60f, 310f, 90))
+        Frame(config).feedAll(*swipe)
+        assertEquals(listOf("camera:camera.front_door"), calls)
+        Frame(config.override("{\"edge_left\":\"play_pause\"}")).feedAll(*swipe)
+        assertEquals(listOf("camera:camera.front_door", "play_pause"), calls)
+    }
+
     @Test fun aRightEdgeSwipeInward() {
         val frame = Frame(config().applyFleet(mapOf(PanelGestures.EDGE_RIGHT to "navbar")))
         assertEquals(listOf(false, true), frame.feedAll(down(W - 5f, 300f, 0), move(W - 50f, 300f, 40)))
@@ -242,12 +257,12 @@ class PanelGestureTouchTest {
         assertEquals(PanelGestures.WAKE, PanelGestureRuntime.waveAction(kept, proximityReady = true))
     }
 
-    @Test fun anUnknownActionKeepsTheDefaultAndALaterActionIsAcceptedAndLogged() {
-        val config = config().applyFleet(mapOf(PanelGestures.EDGE_TOP to "launch_rockets", PanelGestures.EDGE_LEFT to "search"))
+    @Test fun anUnknownActionKeepsTheDefaultAndAnUnperformedOneIsAcceptedAndLogged() {
+        val config = config().applyFleet(mapOf(PanelGestures.EDGE_TOP to "launch_rockets", PanelGestures.EDGE_LEFT to "screensaver"))
         assertEquals(PanelGestures.RELOAD, PanelGestureRuntime.action(config, PanelGestures.EDGE_TOP))
         val frame = Frame(config)
-        assertEquals("a bound row-2 action is still recognised", listOf(false, true), frame.feedAll(down(5f, 300f, 0), move(60f, 300f, 40)))
-        assertEquals("and performs nothing yet", emptyList<String>(), calls)
+        assertEquals("its gesture is still recognised", listOf(false, true), frame.feedAll(down(5f, 300f, 0), move(60f, 300f, 40)))
+        assertEquals("and performs nothing", emptyList<String>(), calls)
     }
 
     @Test fun twoFingerSwipesStepTheDashboardsViews() {

@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Læser dine entiteter</string>
     <string name="notice_line_reading_entities_total">Læser dine entiteter · %1$s af ca. %2$s</string>
     <string name="notice_line_building_filter">Bygger det filtrerede sæt</string>
-    <string name="notice_line_entities_need_decision">entiteter kræver en beslutning, før betjeningspanelet åbner</string>
     <string name="notice_line_sign_in_needed">Intet kan indlæses, før panelet har et login til Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">Det gemte login holdt op med at virke.</string>
     <string name="notice_line_setup_question">Der er stadig et spørgsmål om opsætningen af dette panel</string>
-    <string name="notice_attention_explanation">Der er ikke noget galt med Home Assistant. Under læsning af dine entiteter fandt panelet sikkerhedstjek, det skal have svar på, før det kan åbne betjeningspanelet.</string>
     <string name="notice_qr_sign_in">Scan for at logge ind fra en telefon</string>
     <string name="notice_qr_sign_in_again">Scan for at logge ind igen fra en telefon</string>
     <string name="notice_qr_set_up">Scan for at sætte dette panel op fra din telefon</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">“%1$s”</string>
     <string name="network_chip_echoes_lost">%1$d af %2$d netværksmålinger til Home Assistant gik tabt fordelt på %3$d måleserier</string>
     <string name="network_chip_echo_time">Netværksmålinger til Home Assistant tager %1$s ved p95</string>
+    <string name="notice_line_checks_need_decision">du skal tage stilling til entitetskontrollerne, før filtreringen kan starte</string>
+    <string name="notice_checks_explanation">Der er ikke noget galt med Home Assistant. Da panelet læste dine entiteter, fandt det sikkerhedstjek, som du skal tage stilling til, før filtreringen kan starte. Vælg en mulighed her, ellers åbner betjeningspanelet uden filter inden for to minutter.</string>
+    <string name="voice_failed_hint">Panelet hørte dig, men fik ikke svar. Tjek, om det, du bad om, blev gjort, før du spørger igen.</string>
+    <string name="broadcast_from">Fællesbesked fra %1$s</string>
+    <string name="microphone_on">Mikrofon slået til</string>
 </resources>

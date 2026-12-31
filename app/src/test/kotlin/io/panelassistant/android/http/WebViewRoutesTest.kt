@@ -27,6 +27,39 @@ import java.util.concurrent.TimeUnit
 class WebViewRoutesTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun `command line reports startup eligibility without exposing switches or changing the file`() {
+        val file = temporary.root.resolve("webview-command-line")
+        fun status(build: String) = webViewCommandLine(build, file.toPath())
+        assertFalse(status("eng").getBoolean("exists"))
+        assertFalse(file.exists())
+        file.createNewFile()
+        assertFalse(status("eng").getBoolean("active_on_startup"))
+        val contents = "_ --example=private"
+        file.writeText(contents)
+        for (build in listOf("userdebug", "eng", "user", "unknown")) {
+            val snapshot = status(build)
+            assertTrue(snapshot.getBoolean("exists"))
+            assertEquals(build in listOf("userdebug", "eng"), snapshot.getBoolean("active_on_startup"))
+            assertFalse(snapshot.toString().contains("private"))
+        }
+        assertEquals(contents, file.readText())
+        val link = java.nio.file.Files.createSymbolicLink(temporary.root.toPath().resolve("link"), file.toPath())
+        assertTrue(webViewCommandLine("eng", link).isNull("active_on_startup"))
+        val unknown = webViewCommandLine("userdebug", file.toPath().resolve("child"))
+        assertTrue(unknown.has("exists") && unknown.isNull("exists"))
+        assertTrue(unknown.isNull("active_on_startup"))
+        assertEquals(
+            "ignored_gecko",
+            webViewCommandLine("userdebug", file.toPath(), launchOptionsState = "ignored_gecko")
+                .getString("launch_options_state"),
+        )
+        assertEquals(
+            "preserved_unmanaged",
+            webViewCommandLine("userdebug", file.toPath(), launchOptionsState = WebViewLaunchOptionsState.PRESERVED_UNMANAGED.wire)
+                .getString("launch_options_state"),
+        )
+    }
+
     @Test fun `HTTP observation exposes typed candidate and install accepts JSON without caller URLs`() = testApplication {
         val scope = CoroutineScope(SupervisorJob())
         val io = FakeIo(temporary.newFolder())
@@ -37,6 +70,10 @@ class WebViewRoutesTest {
             assertEquals(HttpStatusCode.OK, read.status)
             assertEquals("no-store", read.headers[HttpHeaders.CacheControl])
             val status = JSONObject(read.bodyAsText())
+            assertEquals(
+                setOf("exists", "debug_build", "active_on_startup", "launch_options_state"),
+                status.getJSONObject("command_line").keys().asSequence().toSet(),
+            )
             assertTrue(status.getBoolean("eligible"))
             assertEquals(spec.apkSha256, status.getJSONObject("candidate").getString("sha256"))
             assertEquals("process", status.getJSONObject("process").getString("id"))
@@ -195,6 +232,7 @@ class WebViewRoutesTest {
 
     private class FakeIo(override val directory: File) : WebViewUpdateIo {
         @Volatile var receipt: JSONObject? = null
+        @Volatile var ownership: JSONObject? = null
         var installs = 0
         var acceptedSpec: WebViewSpec? = null
         var downloader: ((WebViewSpec, File) -> String?)? = null
@@ -208,6 +246,20 @@ class WebViewRoutesTest {
         override fun readReceipt() = receipt
         override fun writeReceipt(receipt: JSONObject) { this.receipt = receipt }
         override fun deleteReceipt() { receipt = null }
+        override fun readOwnership() = ownership?.let { JSONObject(it.toString()) }
+        override fun writeOwnership(record: JSONObject) { ownership = JSONObject(record.toString()) }
+        override fun currentBinding() = WebViewOwnershipBinding(
+            "3".repeat(64), WebViewOwnership.sha256Text("routes-fp"), 27, 0, true,
+        )
+        override fun captureOwnershipPreSubmit(pkg: String) = WebViewPreSubmitCapture(
+            currentBinding(),
+            WebViewPackageBaseline(pkg, "107.0.5304.105", 530410501L, setOf("a".repeat(64)), "0".repeat(64), emptyList(), true, false, null, true),
+            WebViewSystemFallback(pkg, "/system/app/WebView/WebView.apk", "107.0.5304.105", 530410501L, setOf("a".repeat(64)), "0".repeat(64), emptyList(), true, true, true),
+        )
+        override fun readInstalledPackageSnapshot(pkg: String) = WebViewInstalledSnapshot(
+            pkg, "107.0.5304.105", 530410501L, setOf("a".repeat(64)), "0".repeat(64), emptyList(),
+            "/system/app/WebView/WebView.apk", 500L, true, false, null, true, false,
+        )
         override fun download(spec: WebViewSpec, destination: File): String? {
             downloader?.let { return it(spec, destination) }
             if (acceptedSpec == null) return "failed"

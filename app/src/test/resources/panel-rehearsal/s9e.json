@@ -1,0 +1,142 @@
+{
+  "id": "s9e",
+  "evidence": "spec",
+  "source": "Recorded owner report (S9_Android_1.1.0) and firmware analysis (Smatek S9E)",
+  "facts": {
+    "model": "rk3566_r",
+    "device": "rk3566_r",
+    "productVersion": "S9_Android_1.1.0",
+    "buildDisplay": "RD2A.211001.002",
+    "board": "rk30sdk",
+    "product": "rk3566_r",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": true,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": true,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/class/strelay/relay1",
+      "initial": "0\n",
+      "access": "root_only"
+    },
+    {
+      "path": "/sys/class/strelay/relay2",
+      "initial": "1\n",
+      "access": "root_only"
+    },
+    {
+      "path": "/sys/class/gpio/gpio147/value",
+      "initial": "0\n",
+      "access": "root_only"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": true,
+    "hasHumidity": true,
+    "lightLux": 205.0,
+    "proximity": {
+      "kind": "gpio",
+      "gpioPin": 18
+    },
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempCenti": 2310,
+      "helperHumidityCenti": 5000
+    }
+  },
+  "inputs": {
+    "evdev": [
+      {
+        "node": "/dev/input/event3",
+        "code": 59,
+        "grab": true,
+        "sw": false,
+        "release": true,
+        "eventType": "KEYCODE_F1"
+      },
+      {
+        "node": "/dev/input/event3",
+        "code": 60,
+        "grab": true,
+        "sw": false,
+        "release": true,
+        "eventType": "KEYCODE_F2"
+      },
+      {
+        "node": "/dev/input/event3",
+        "code": 61,
+        "grab": true,
+        "sw": false,
+        "release": true,
+        "eventType": "KEYCODE_F3"
+      },
+      {
+        "node": "/dev/input/event3",
+        "code": 62,
+        "grab": true,
+        "sw": false,
+        "release": true,
+        "eventType": "KEYCODE_F4"
+      }
+    ]
+  },
+  "expect": {
+    "screenOffRoute": "su-blpower",
+    "screenOffMechanism": "helper_blpower",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 150,
+    "brightnessSettingWritten": 150,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 2,
+      "kind": "sysfs",
+      "writePaths": [
+        "/sys/class/strelay/relay1",
+        "/sys/class/strelay/relay2"
+      ],
+      "initialStates": [
+        false,
+        true
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": false
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 4,
+      "gpioBase": 147
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 205,
+    "proximity": {
+      "present": true,
+      "kind": "gpio"
+    },
+    "climate": {
+      "kind": "cht8305_helper",
+      "helperTempReported": "23.1",
+      "helperHumidityReported": "50"
+    }
+  }
+}

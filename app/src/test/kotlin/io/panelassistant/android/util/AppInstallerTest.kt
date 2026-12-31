@@ -390,6 +390,8 @@ class AppInstallerTest {
             AppInstaller.DownloadResult.Failed,
             AppInstaller.downloadFailure(java.io.IOException("connection reset")),
         )
+        assertEquals(AppInstaller.DownloadResult.DiskFull, AppInstaller.downloadFailure(failedWrite(DISK_FULL_ERRNO)))
+        assertEquals(AppInstaller.DownloadResult.Failed, AppInstaller.downloadFailure(failedWrite(OTHER_ERRNO)))
     }
 
     /** A download whose owner cancelled before it began must not reach the network. This runs offline:
@@ -524,6 +526,19 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
         )
     }
 
+    @Test fun aFullDiskThatStopsStateBeingSavedIsReportedAsNoSpaceRatherThanAsStillSaving() {
+        val full = AppInstaller.stateNotSaved("apk", io.panelassistant.android.storage.StorageDatabaseFailureKind.STORAGE_FULL)
+        // Panel Assistant matches this wording up to the bracket as a definite failure.
+        assertEquals("install failed: insufficient storage (no free space)", full.message)
+        assertEquals(mapOf("component" to "apk", "install_reason" to "no_space"), full.presentation?.params)
+
+        for (other in listOf(null, io.panelassistant.android.storage.StorageDatabaseFailureKind.BUSY)) {
+            val waiting = AppInstaller.stateNotSaved("apk", other)
+            assertEquals("install deferred: application state is still being saved", waiting.message)
+            assertEquals("install-deferred-saving-state", waiting.presentation?.code)
+        }
+    }
+
     @Test fun mutablePackageManagerFailuresAndSuccessInDiagnosticTextAreRetryable() {
         val failures = listOf(
             "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]",
@@ -531,7 +546,10 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
             "Failure [INSTALL_FAILED_INTERNAL_ERROR: Previous release named Success]",
         )
         for (reply in failures) {
-            assertEquals(InstallOutcome.Retryable("install failed: $reply"), AppInstaller.classifyPmInstallReply(reply))
+            assertEquals(
+                InstallOutcome.Retryable("install failed: $reply", noSpace = "STORAGE" in reply),
+                AppInstaller.classifyPmInstallReply(reply),
+            )
         }
     }
 
@@ -821,6 +839,31 @@ AppInstaller.download("https://cdn.example/app.apk", destination, 1024L, abort) 
         assertEquals(0, observedCount)
         assertEquals("pm install -S 123 -r 2>&1", AppInstaller.pmInstallCommand(123L, upgradeOnly = true))
         assertEquals("pm install -S 123 -r -d 2>&1", AppInstaller.pmInstallCommand(123L, upgradeOnly = false))
+    }
+
+    @Test fun pmInstallCommandWrapsStrictUpgradeWitnessAndRejectsUnsafeInputs() {
+        val witnessFile = File("/data/user/0/io.panelassistant.android/files/webview-install/witness.json")
+        val payload = "{\"schema\":1,\"request_id\":\"req-1\"}"
+        val wrapped = AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = witnessFile to payload)
+        assertTrue(wrapped.contains("trap '' PIPE HUP"))
+        assertTrue(wrapped.contains("pm install -S 123 -r 2>&1"))
+        assertTrue(wrapped.contains(witnessFile.path))
+        assertTrue(wrapped.contains(payload))
+
+        // Invalid path, traversal, non-witness filename, or single-quote payload never wraps into shell.
+        assertEquals(
+            "pm install -S 123 -r 2>&1",
+            AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = File("/tmp/not-witness.json") to payload),
+        )
+        assertEquals(
+            "pm install -S 123 -r 2>&1",
+            AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = File("/tmp/../witness.json") to payload),
+        )
+        assertEquals(
+            "pm install -S 123 -r 2>&1",
+            AppInstaller.pmInstallCommand(123L, upgradeOnly = true, witness = witnessFile to "{'bad':1}"),
+        )
+        assertNull(WebViewOwnership.wrapPmInstallWithWitness("rm -rf /", witnessFile, payload))
     }
 
     private companion object {

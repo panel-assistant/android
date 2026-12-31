@@ -1,5 +1,7 @@
 package io.panelassistant.android.i18n
 
+import io.panelassistant.android.testsupport.TestSources
+import io.panelassistant.android.testsupport.packagedCatalogue
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -8,8 +10,8 @@ import org.junit.Test
 
 class LogsFleetI18nContractTest {
     private val assets = File("src/main/assets")
-    // Source-text reason: whole-file scan for literal logs./fleet. catalogue keys (translation catalogue contract).
-    private val serverSource = httpCatalogueSources()
+    // Source-text reason: whole-tree scan for literal logs./fleet. catalogue keys (translation catalogue contract).
+    private val serverSource by lazy { TestSources.productionCode().values.joinToString("\n") }
     private val sourceRecords = JSONObject(File(assets, "i18n/en.json").readText()).getJSONObject("strings")
     private val sourceCatalogue = SourceCatalogue.parse(File(assets, "i18n/en.json").readText())
     private val releaseTargetLocales = AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }
@@ -31,12 +33,8 @@ class LogsFleetI18nContractTest {
     }
 
     @Test fun `Logs and Fleet language accounting exposes shared per-key English fallback`() {
-        val targetJson = JSONObject(File(assets, "i18n/de.json").readText())
-        targetJson.getJSONObject("strings")
-            .getJSONObject("shell.menu.label")
-            .put("state", "machine-draft")
-        val target = TargetCatalogue.parse(targetJson.toString(), sourceCatalogue)
-        val strings = Strings(source = sourceCatalogue, target = target)
+        val german = JSONObject(packagedCatalogue("i18n/de.json")).apply { remove("shell.menu.label") }
+        val strings = CatalogueLoader { path -> if (path == "i18n/de.json") german.toString() else packagedCatalogue(path) }.strings("de")
 
         listOf("logs").forEach { surface ->
             assertEquals(

@@ -15,7 +15,8 @@ import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.SettingSpec
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.dashboard.EntityCatalogStore
-import io.panelassistant.android.dashboard.readThenClose
+import io.panelassistant.android.dashboard.EntityCatalogStorePreOpen
+import io.panelassistant.android.dashboard.readLiveCatalog
 import io.panelassistant.android.device.profile.ProfileAdmin
 import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.persistence.StateArchiveSection
@@ -25,6 +26,7 @@ import io.panelassistant.android.persistence.ProximityCalibrationBackup
 import io.panelassistant.android.persistence.ProximityCalibrationCustody
 import io.panelassistant.android.util.CompanionInstaller
 import io.panelassistant.android.util.ByteLimitExceeded
+import io.panelassistant.android.util.InstallPresentation
 import io.panelassistant.android.util.Json
 import io.panelassistant.android.util.withStagedFiles
 import java.io.File
@@ -42,7 +44,7 @@ internal class PanelBackupBuilder(
     private val dashboardIssues: io.panelassistant.android.persistence.DashboardIssueCustody =
         io.panelassistant.android.persistence.CatalogDashboardIssueCustody(appContext),
     private val exportState: () -> List<ConfigVault.StateRow> = {
-        readThenClose(EntityCatalogStore(appContext), { it.close() }) { it.exportAppState() }
+        readLiveCatalog(appContext, EntityCatalogStorePreOpen::readAppStateRows)
     },
 ) {
     private data class BackupArchiveParts(
@@ -62,7 +64,9 @@ internal class PanelBackupBuilder(
             CompanionInstaller.installedPkg(appContext) != null
         }
         if (cacheDir.usableSpace < backupStagingRequirement(includeCompanion, passphrase.isNotEmpty())) {
-            throw CompanionBackupUnavailable("Insufficient storage to stage a backup safely")
+            throw CompanionBackupUnavailable(
+                "Insufficient storage to stage a backup safely", InstallPresentation("backup-no-space"),
+            )
         }
         val capture = if (includeCompanion) captureCompanion() else null
         return withBackupCaptureAndPlaintext(
@@ -167,10 +171,6 @@ internal class PanelBackupBuilder(
         // carries the validated config projection — but it must not be silent either. The failure is
         // logged and marked in the manifest, so this archive can never be mistaken for one taken
         // from a panel that simply had nothing stored.
-        // Not `use { }`: SQLiteOpenHelper only implements AutoCloseable from API 29, so `use`
-        // compiles against the current compileSdk yet throws ClassCastException at runtime on
-        // Android 8.1. readThenClose also isolates the close, so a store that exported successfully
-        // but failed to close still contributes its rows.
         val stateCapture = runCatching(exportState)
             .onFailure { Log.w(TAG, "backup could not read app_state", it) }
         val ignoredCapture = runCatching { dashboardIssues.export() }.onFailure {

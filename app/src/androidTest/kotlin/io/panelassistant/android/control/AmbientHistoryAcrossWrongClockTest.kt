@@ -168,8 +168,12 @@ class AmbientHistoryAcrossWrongClockTest {
         return minutes
     }
 
-    /** The runtime owns and closes its store, as the controller's does. */
-    private fun runtime(clock: () -> Long) = AmbientHistoryRuntime(context, clock, EntityCatalogStore(context))
+    /** The runtime owns and closes its store, as the controller's does. The reset times stay out of the
+     * process-wide app state, which would otherwise open this suite's catalogue for every later suite. */
+    private fun runtime(clock: () -> Long) = AmbientHistoryRuntime(
+        context, clock, EntityCatalogStore(context),
+        resetMinutes = lazy { context.getSharedPreferences("ambient-wrong-clock", android.content.Context.MODE_PRIVATE) },
+    )
 
     /** Hourly minutes over the last three days, written at the right time, in an active panel
      * partition, an active HA partition and an inactive location's panel partition. */

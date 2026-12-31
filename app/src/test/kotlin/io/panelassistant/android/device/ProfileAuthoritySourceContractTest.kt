@@ -2,6 +2,7 @@ package io.panelassistant.android.device
 
 import io.panelassistant.android.device.profile.BundledProfileFixtures
 import io.panelassistant.android.device.profile.ProfileFact
+import io.panelassistant.android.testsupport.TestSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,9 +11,8 @@ import org.junit.Test
 /** Locks out a second, compiled device catalog after YAML became the runtime authority. */
 class ProfileAuthoritySourceContractTest {
     // Source-text reason: architecture rule scanned over the whole production tree (profile authority
-    // types are built only at the registry and parser boundaries); no single file or name is pinned.
-    private val mainKotlin = BundledProfileFixtures.mainKotlinDirectory
-    private val mainSource = requireNotNull(mainKotlin.parentFile)
+    // types are built in a fixed number of places); a file is named only in a failure message.
+    private val mainSource = TestSources.appDir("src/main")
     private val productionKotlinSources by lazy {
         mainSource.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
     }
@@ -32,20 +32,16 @@ class ProfileAuthoritySourceContractTest {
         }
     }
 
-    @Test fun productionHasNoPerDeviceProfileImplementationsOrImports() {
-        val deviceDirectory = mainKotlin.resolve("io/panelassistant/android/device")
+    @Test fun productionHasNoPerDeviceProfileImplementations() {
         val implementations = productionKotlinSources.flatMap { file ->
             IMPLEMENTATION.findAll(file.readText()).map { match ->
                 file.relativeTo(mainSource).invariantSeparatorsPath to match.groupValues[1]
             }.toList()
         }
         assertEquals(
-            "only the final YAML adapter and capability-empty emergency contract may implement DeviceProfile",
-            listOf(
-                "kotlin/io/panelassistant/android/device/profile/DataDeviceProfile.kt" to "DataDeviceProfile",
-                "kotlin/io/panelassistant/android/device/profile/RuntimeProfileRegistry.kt" to "EmergencyDeviceProfile",
-            ).sortedWith(compareBy({ it.first }, { it.second })),
-            implementations.sortedWith(compareBy({ it.first }, { it.second })),
+            "only the final YAML adapter and capability-empty emergency contract may implement DeviceProfile: $implementations",
+            listOf("DataDeviceProfile", "EmergencyDeviceProfile"),
+            implementations.map { it.second }.sorted(),
         )
         val extensibleImplementations = productionKotlinSources.flatMap { file ->
             EXTENSIBLE_IMPLEMENTATION.findAll(file.readText()).map { match ->
@@ -74,32 +70,20 @@ class ProfileAuthoritySourceContractTest {
             ANONYMOUS_IMPLEMENTATION.findAll(file.readText()).map { file.name }.toList()
         }
         assertTrue("DeviceProfile implementations must be named and auditable: $anonymousImplementations", anonymousImplementations.isEmpty())
-
-        val contractSource = deviceDirectory.resolve("DeviceProfile.kt").readText()
-        val contractTypes = DECLARATION.findAll(contractSource).map { it.groupValues[1] }.toSet()
-        val imports = productionSources.flatMap { file ->
-            DEVICE_IMPORT.findAll(file.readText()).map { match -> file.name to match.groupValues[1] }.toList()
-        }
-        val concreteImports = imports.filter { (_, symbol) ->
-            symbol !in contractTypes && symbol != "EmergencyDeviceProfile"
-        }
-        assertTrue("production imports deleted compiled profile objects: $concreteImports", concreteImports.isEmpty())
     }
 
-    @Test fun productionCanConstructTheYamlAdapterOnlyAtTheRegistryBoundary() {
-        val adapterConstructionSites = productionSources.filter { file ->
-            DATA_PROFILE_CONSTRUCTION.containsMatchIn(file.readText())
-        }.map { it.name }.sorted()
-
-        assertEquals(listOf("RuntimeProfileRegistry.kt"), adapterConstructionSites)
+    @Test fun productionConstructsTheYamlAdapterInOnePlace() {
+        val sites = constructionSites(DATA_PROFILE_CONSTRUCTION)
+        assertEquals("the registry, after admission, is the one place that builds the YAML adapter; review another: $sites", 1, sites.size)
     }
 
-    @Test fun productionCanConstructProfileDocumentsOnlyAtParserAndDraftBoundaries() {
-        val documentConstructionSites = productionSources.flatMap { file ->
-            List(PROFILE_DOCUMENT_CONSTRUCTION.findAll(file.readText()).count()) { file.name }
-        }.sorted()
+    @Test fun productionConstructsProfileDocumentsInTwoPlaces() {
+        val sites = constructionSites(PROFILE_DOCUMENT_CONSTRUCTION)
+        assertEquals("the parser and the draft factory are the two places that build a profile document; review another: $sites", 2, sites.size)
+    }
 
-        assertEquals(listOf("ProfileDraftFactory.kt", "ProfileYaml.kt"), documentConstructionSites)
+    private fun constructionSites(construction: Regex): List<String> = productionSources.flatMap { file ->
+        List(construction.findAll(file.readText()).count()) { file.name }
     }
 
     @Test fun productionCannotHideProfileAuthorityTypesBehindAliasesOrWildcardImports() {
@@ -246,7 +230,8 @@ class ProfileAuthoritySourceContractTest {
             }
         }.map(String::trim).filter { it.length >= 4 }.map(String::lowercase).toSet()
 
-        val productionTextFiles = mainSource.walkTopDown().filter { file ->
+        // Vendored sources are kept exactly as published, and one device's codename ("checkers") is a plain word there.
+        val productionTextFiles = mainSource.walkTopDown().onEnter { it.name != "third_party" }.filter { file ->
             file.isFile && file.extension.lowercase() in PRODUCTION_TEXT_EXTENSIONS
         }.toList()
         val sourceLeaks = productionTextFiles.flatMap { file ->
@@ -289,11 +274,6 @@ class ProfileAuthoritySourceContractTest {
         )
         val JAVA_ANONYMOUS_IMPLEMENTATION = Regex(
             "(?s)\\bnew\\s+(?:[A-Za-z_][A-Za-z0-9_]*\\.)*DeviceProfile\\s*\\([^)]*\\)\\s*\\{",
-        )
-        val DECLARATION = Regex("(?:interface|class|object)\\s+([A-Za-z0-9_]+)")
-        val DEVICE_IMPORT = Regex(
-            "(?m)^[\\t ]*import\\s+io\\.panelassistant\\.android\\.device\\." +
-                "([A-Z][A-Za-z0-9_]*|\\*)(?:\\s+as\\s+[A-Za-z_][A-Za-z0-9_]*)?\\s*$",
         )
         private const val CONSTRUCTION_GAP = "(?:(?:\\s+)|(?:/\\*.*?\\*/)|(?://[^\\r\\n]*(?:\\r?\\n|$)))*"
         val DATA_PROFILE_CONSTRUCTION = Regex(

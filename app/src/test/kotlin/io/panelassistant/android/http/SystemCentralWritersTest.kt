@@ -34,7 +34,10 @@ import io.panelassistant.android.requestLiveSetting
 import io.panelassistant.android.testsupport.PanelRuntimeRig
 import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -60,11 +63,13 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
     private val retryMax = PaneldServer.rendererRetryMaxMs
 
     @After fun tearDown() {
+        // The retry can publish its last value while still holding process-wide config admission, longer now that a
+        // settings revision is synced. Wait for its finally block before the next test starts another panel.
+        runBlocking { withTimeout(10_000) { scope.coroutineContext.job.cancelAndJoin() } }
         io.panelassistant.android.control.ManagedNetworkAdb.managed = false
         io.panelassistant.android.NativeLocale.mainThreadPoster = poster
         PaneldServer.rendererRetryFirstMs = retryFirst
         PaneldServer.rendererRetryMaxMs = retryMax
-        scope.cancel()
         rigs.forEach { it.close() }
     }
 
@@ -96,7 +101,7 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
             fixtureSetField(server, "rendererReconcile", kotlinx.coroutines.sync.Mutex())
             fixtureSetField(server, "rendererRetryLock", Any())
             fixtureSetField(server, "scope", scope)
-            fixtureSetField(server, "republishState", { channel: String -> rig.core.reconcile(channel) })
+            fixtureSetField(server, "storedOutsideCommand", { channel: String -> rig.core.reconcile(channel) })
             fixtureSetField(server, "pressNetworkAdbOn", { origin: CommandOrigin -> pressNetworkAdbOn(rig.commands, origin) })
             fixtureSetField(server, "system", SystemController(object : SystemEnv {
                 override val ownPackage = "io.github.maxlyth.hapaneld"
@@ -141,6 +146,23 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
 
     private fun own(rig: Rig) = SystemCentral.own(rig.config.prefs)
     private fun value(rig: Rig, key: String) = rig.config.getRaw(requireNotNull(SettingsRegistry.spec(key)))
+
+    @Test fun aNewPanelAppliesTheFirstHouseholdRecord() = runBlocking {
+        val rig = started()
+        assertTrue(rig.config.migrateLiveStore())
+        assertTrue(SystemCentral.KEYS.none(rig.config.prefs::contains))
+        val server = server(rig)
+        assertTrue(rig.config.setAdbOpenedByHelper(true))
+        listening.set(true)
+        fleet(rig, 1, language = "de", notifications = true, warning = false, keepOff = true)
+        assertEquals(SystemCentral.KEYS, server.reconcileRendererFleet())
+        assertEquals("de", rig.config.uiLanguage)
+        assertEquals("true", value(rig, SystemCentral.NOTIFICATIONS))
+        assertFalse(rig.config.dashboardNetworkWarning)
+        assertTrue(rig.config.adbKeepOff)
+        awaitTrue("Keep ADB off closed network debugging") { !listening.get() }
+        assertEquals(emptySet<String>(), own(rig))
+    }
 
     @Test fun fleetValuesReachAFollowingPanelWithTheEffectsAConfigureChangeHas() = runBlocking {
         val rig = started()
@@ -328,8 +350,10 @@ internal class SystemCentralWritersTest : PanelRuntimeRig() {
     @Test fun networkAdbOnMakesKeepAdbOffThisPanelsOwnAndAResetClosesAdbAgain() = runBlocking {
         val rig = started()
         val server = server(rig)
+        assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "network_adb", "ON"))
         fleet(rig, 1, keepOff = true)
-        // The first record: Off differs from All panels On, so it is the panel's own until it follows.
+        assertEquals(emptyList<String>(), server.reconcileRendererFleet())
+        assertTrue(rig.config.networkAdbEnabled)
         assertEquals(setOf(SystemCentral.ADB_KEEP_OFF), own(rig))
         assertNull(server.applyManagedSettings(mapOf(SystemCentral.CLEAR_OWN to SystemCentral.ADB_KEEP_OFF)) { true })
         assertEquals("true", value(rig, SystemCentral.ADB_KEEP_OFF))

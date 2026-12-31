@@ -87,7 +87,7 @@ class NativeLocalizationContractTest {
         val deliberateNonLanguageLiterals = setOf(
             "Panel Assistant",
             "v\${BuildConfig.VERSION_NAME}",
-            "\${(brightness.getCommanded().coerceAtLeast(0) * 100 + 127) / 255}%",
+            "\${(level.coerceAtLeast(0) * 100 + 127) / 255}%",
             "\${volume.getPercent()}%",
         )
         productionKotlin.forEach { (name, source) ->
@@ -125,6 +125,7 @@ class NativeLocalizationContractTest {
     }
 
     @Test fun nativeResourcesAreCompleteInEveryReleaseLocale() {
+        val pending = nativeStringsPendingTranslation()
         for (file in listOf("strings.xml", "proximity_wizard.xml", "notice.xml", "ha_lifecycle.xml")) {
             val base = stringsIn(File("src/main/res/values/$file"))
             for (locale in AppLocale.RELEASE_LOCALES.filterNot { it == AppLocale.ENGLISH }) {
@@ -136,9 +137,14 @@ class NativeLocalizationContractTest {
                     else -> "values-$locale"
                 }
                 val translated = stringsIn(File("src/main/res/$directory/$file"))
-                assertEquals("$directory $file", base.filterValues { it }.keys, translated.keys)
+                assertEquals("$directory $file", base.filterValues { it }.keys - pending, translated.keys)
                 assertTrue("$directory $file must contain only translated strings", translated.values.all { it })
             }
         }
     }
 }
+
+/** New English texts that every other language still shows in English; the translation pass empties the list. */
+internal fun nativeStringsPendingTranslation(): Set<String> =
+    File("src/test/resources/i18n/native-strings-pending-translation.txt").readLines()
+        .filter { it.isNotBlank() && !it.startsWith("#") }.toSet()

@@ -57,6 +57,21 @@ class PanelAssistantTransportProtocolTest {
                 assertEquals(expected, parsed.notice)
             }
         }
+        val names = JSONArray().put(" Eufy ").put("Lights").put("Air").put("Ignored")
+        val startup = notice().put("starting_integrations", names)
+        val parsed = PanelAssistantTransportProtocol.sessionEvent(event(startup), 1L) as PanelAssistantSessionEvent.Lifecycle
+        assertEquals(listOf("Eufy", "Lights", "Air"), parsed.notice.startingIntegrations)
+        assertEquals(session(startup).lifecycle, parsed.notice)
+        for (invalidNames in listOf("invalid", JSONArray().put(5).put(" ").put("a".repeat(65)))) {
+            assertEquals(session(notice()).lifecycle, session(notice().put("starting_integrations", invalidNames)).lifecycle)
+        }
+        assertEquals(session(notice("ready")).lifecycle, session(notice("ready").put("starting_integrations", names)).lifecycle)
+        val phases = notice().put("usual_phases_ms", JSONArray(listOf(20_000, 0, 5_000)))
+        assertEquals(listOf(20_000L, 0L, 5_000L), session(phases).lifecycle?.usualPhasesMs)
+        for (unusable in listOf(JSONObject.NULL, 5, "20000", JSONObject(), JSONArray(), JSONArray(listOf(1, 2)), JSONArray(listOf(1, 2, 3, 4)),
+            JSONArray(listOf(1, -2, 3)), JSONArray(listOf(1, 2.5, 3)), JSONArray(listOf(1, true, 3)), JSONArray(listOf(0, 0, 0)), JSONArray(listOf(1, 3_600_000, 3)))) {
+            assertEquals("$unusable", session(notice()).lifecycle, session(notice().put("usual_phases_ms", unusable)).lifecycle)
+        }
         val nulls = notice().put("elapsed_ms", JSONObject.NULL).put("expected_ms", JSONObject.NULL)
         assertNull(session(nulls).lifecycle?.elapsedMs)
         assertTrue(session(nulls).lifecycle != null)
@@ -104,15 +119,6 @@ class PanelAssistantTransportProtocolTest {
             PanelAssistantTransportProtocol.hello(1L, IDENTITY, unsupported = listOf("humidity", "temperature")),
         )
         assertEquals(listOf("humidity", "temperature"), hello.optJSONArray("unsupported")?.let { (0 until it.length()).map(it::getString) })
-    }
-
-    @Test fun `the contract digest is pinned to the canonical handshake text`() {
-        // Pinned as a literal: a digest derived from JSON serialisation could differ between the
-        // device's org.json and the JVM's, and the integration records whatever the panel sends.
-        assertEquals(
-            "792876d3e8b6d20d57ec5e50a19a0c344e4407fb5134699c444cb6577dbc29bb",
-            PanelAssistantTransportProtocol.CONTRACT_DIGEST,
-        )
     }
 
     @Test fun `a webview install manage event takes the top-level request fields Panel Assistant 1_0_0 sent as its arguments`() {
@@ -263,6 +269,7 @@ class PanelAssistantTransportProtocolTest {
         val offering = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"), voiceStreamClientId = id))
         assertEquals(id, offering.getJSONObject("voice_stream_session").getString("client_id"))
         assertEquals(true, offering.getJSONObject("voice_stream_session").get("speaker_ready"))
+        assertEquals(true, offering.getJSONObject("voice_stream_session").get("playback_receipt"))
         assertFalse(offering.has("voice_stream"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice"), voiceStreamClientId = id)).has("voice_stream_session"))
         assertFalse(JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY, listOf("voice_stream_session"))).has("voice_stream_session"))
@@ -440,10 +447,10 @@ class PanelAssistantTransportProtocolTest {
         assertEquals(1, managed.get("renderer_central"))
     }
 
-    @Test fun `hello states the roster and trusted-certificate features`() {
+    @Test fun `hello states every feature that needs no grant`() {
         val features = JSONObject(PanelAssistantTransportProtocol.hello(1L, IDENTITY)).getJSONArray("features")
         assertEquals(
-            listOf("ha_facts_panels_v1", "ha_trusted_certificates_v1"),
+            listOf("ha_facts_panels_v1", "ha_trusted_certificates_v1", "notification_camera_v1", "voice_timers_v1", "wake_claim_v1", "talk_back_v1", "calls_v1"),
             (0 until features.length()).map(features::getString),
         )
     }

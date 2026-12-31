@@ -12,9 +12,9 @@ metadata:
     - SoC and proximity or motion details vary by model and still need live-hardware confirmation.
     - On-board relays are not exposed. The one model examined on hardware routes them through a world-writable sysfs class, but ha-paneld drives relays through its privileged route, and no relay path is established for the other models this profile covers.
     - The X2i has its own profile. Its firmware-level findings are projected onto the remaining models because they share its Stargate firmware line. They are the screen-off routes, Recents being absent (the firmware ignores the Recents key) and Stargate's Home registration. Its unit-level facts (SoC, microphone, proximity technology, density and local wake) are not projected.
-    - Stargate's local service on port 8021, which Home Assistant's Shelly integration uses, is projected from the X2i on the same firmware line, where it listens only once Stargate's main screen has been created. The app checks the port at runtime and creates that screen under a cover only when nothing listens, so a model that already serves it is left alone.
-    - Screen-off asks Shelly's launcher to switch the backlight off over its local RPC, as measured on the X2i, and counts it only once the backlight reads dark; a touch then wakes it without reaching the dashboard. Where the launcher does not answer, Android's own screen timeout turns the display off, or screen-off dims when Android does not sleep or WRITE_SECURE_SETTINGS is missing. Touch wake from Android's sleep is unmeasured on these models, so it is not declared.
-    - While Shelly's launcher runs, the app switches its automatic brightness off through the same local RPC, so the brightness Home Assistant sets is the one shown; it does so again whenever it finds the launcher running.
+    - Stargate's local service on port 8021 is projected from the X2i. On firmware 2.8.5 and earlier, the app checks the port and creates Stargate's screen under a cover only when nothing listens. On 2.8.6 and later, Stargate pins itself as persistent Home and opens port 8021 itself; ha-paneld never launches Stargate MainActivity and instead waits up to 60 s for port 8021 and opens the dashboard once at service start.
+    - On firmware 2.8.5 and earlier, screen-off uses Shelly's local RPC (with screen timeout or dimming fallback; touch wake from Android sleep is unmeasured on these models). On 2.8.6 and later (or unreadable version), screen-off routes directly to AccessibilityService GLOBAL_ACTION_LOCK_SCREEN.
+    - While Shelly's launcher runs, the app switches its automatic brightness and auto-dim off via local RPC (and on firmware 2.8.6 and later also switches off screensaver and auto-off when present and on, restoring saved values on removal), so Home Assistant's brightness stays in effect.
 requires:
   min_core_version: 0.9.5-rc1
   drivers:
@@ -74,8 +74,9 @@ platform:
     # The Launcher button skips it and opens the admin launcher, which lists it as an app.
     vendor_home_packages:
       - cloud.shelly.stargate
-    # Projected from the X2i: the same Stargate serves Home Assistant's Shelly RPC on TCP 8021 only
-    # once its MainActivity exists. The app checks the port first, so a model that already listens is left alone.
+    # Projected from the X2i: on firmware 2.8.5 and earlier, Stargate serves Home Assistant's Shelly
+    # RPC on TCP 8021 only once its MainActivity exists (the app checks the port first). On firmware
+    # 2.8.6+, Stargate keeps Home and ha-paneld never launches its MainActivity.
     vendor_service:
       activity: cloud.shelly.stargate/.activities.MainActivity
       port: 8021
@@ -83,8 +84,8 @@ hardware:
   led:
     mechanism: none
     transfer: identity
-  # Projected from the X2i: Stargate's Ui.Screen.Set, confirmed on the backlight node. Falls back to
-  # the screen timeout, then to dimming when Android does not sleep or the secure-settings grant is missing.
+  # Projected from the X2i: on firmware 2.8.5 and earlier, Stargate's Ui.Screen.Set confirmed on the
+  # backlight node (falling back to screen timeout, then dimming); on 2.8.6+, accessibility-lock.
   screen_off: vendor-rpc
   has_button_backlight: false
 sensors:

@@ -3,7 +3,7 @@
 // on the panel's own screen overflow, overlap and wrapping must only be reported.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BROWSERS, THEMES, VIEWS, launch, viewContext, loadCatalogues, measureCell, runPage, selection, startLayoutServer, verdict } from './language-layout/harness.mjs';
+import { ASSETS, BROWSERS, PRIMARY_THEME, SECONDARY_THEME_LOCALES, THEMES, VIEWS, launch, viewContext, loadCatalogues, localesForTheme, measureCell, runPage, selection, startLayoutServer, verdict } from './language-layout/harness.mjs';
 import { PAGES } from './language-layout/pages/index.mjs';
 import { journey } from './language-layout/pages/setup.mjs';
 import { measureLayout } from './language-layout/measure.mjs';
@@ -250,12 +250,20 @@ test('language parts share every translated language between them, each beside E
   const saved = process.env.LAYOUT_LOCALE_PART;
   try {
     const seen = [];
+    let lightShards = 0;
     for (const part of ['1/3', '2/3', '3/3']) {
       process.env.LAYOUT_LOCALE_PART = part;
-      const chosen = selection(PAGES, locales).locales;
-      assert.equal(chosen[0], 'en', `${part} measures English as its baseline`);
-      seen.push(...chosen.slice(1));
+      const sel = selection(PAGES, locales);
+      assert.equal(sel.locales[0], 'en', `${part} measures English as its baseline`);
+      assert.deepEqual(localesForTheme(sel, PRIMARY_THEME), sel.locales, `${part} sweeps every shard locale in ${PRIMARY_THEME}`);
+      const lightLocales = localesForTheme(sel, 'light');
+      if (lightLocales.length) {
+        assert.deepEqual(lightLocales, SECONDARY_THEME_LOCALES, `${part} checks only English and German in light`);
+        lightShards += 1;
+      }
+      seen.push(...sel.locales.slice(1));
     }
+    assert.equal(lightShards, 1, 'light theme runs in exactly one locale shard across the split');
     assert.deepEqual(seen.sort(), locales.filter((locale) => locale !== 'en').sort(), 'each translated language is in exactly one part');
     for (const bad of ['0/2', '3/2', 'half']) {
       process.env.LAYOUT_LOCALE_PART = bad;
@@ -264,6 +272,136 @@ test('language parts share every translated language between them, each beside E
   } finally {
     if (saved === undefined) delete process.env.LAYOUT_LOCALE_PART; else process.env.LAYOUT_LOCALE_PART = saved;
   }
+});
+
+test('default selection sweeps dark across every locale and light on English and German, with explicit overrides honoured', () => {
+  const saved = { themes: process.env.LAYOUT_THEMES, locales: process.env.LAYOUT_LOCALES, part: process.env.LAYOUT_LOCALE_PART };
+  try {
+    delete process.env.LAYOUT_THEMES;
+    delete process.env.LAYOUT_LOCALES;
+    delete process.env.LAYOUT_LOCALE_PART;
+    const full = selection(PAGES, locales);
+    assert.deepEqual(localesForTheme(full, PRIMARY_THEME), locales);
+    assert.deepEqual(localesForTheme(full, 'light'), SECONDARY_THEME_LOCALES);
+
+    process.env.LAYOUT_THEMES = 'light';
+    const explicitTheme = selection(PAGES, locales);
+    assert.deepEqual(localesForTheme(explicitTheme, 'light'), locales, 'explicit LAYOUT_THEMES=light runs every locale');
+
+    delete process.env.LAYOUT_THEMES;
+    process.env.LAYOUT_LOCALES = 'fr';
+    const explicitLocale = selection(PAGES, locales);
+    assert.deepEqual(localesForTheme(explicitLocale, 'light'), ['en', 'fr'], 'explicit LAYOUT_LOCALES runs requested locales in light');
+  } finally {
+    for (const [key, name] of [['themes', 'LAYOUT_THEMES'], ['locales', 'LAYOUT_LOCALES'], ['part', 'LAYOUT_LOCALE_PART']]) {
+      if (saved[key] === undefined) delete process.env[name]; else process.env[name] = saved[key];
+    }
+  }
+});
+
+test('CSS theme overrides change colours only (documented contract for secondary-theme locale narrowing)', async () => {
+  // Source-text reason: the layout gate sweeps every locale in dark and spot-checks light on English
+  // and German, which is valid only while theme-conditional CSS rules never alter layout, typography,
+  // spacing or visibility; inspecting every shipped stylesheet enforces that invariant across all states.
+  const { readdir, readFile } = await import('node:fs/promises');
+  const { resolve } = await import('node:path');
+  const COLOUR_PROPS = new Set([
+    'color-scheme', 'color', 'background-color', 'border-color', 'border-top-color',
+    'border-right-color', 'border-bottom-color', 'border-left-color', 'outline-color',
+    'text-decoration-color', 'caret-color', 'accent-color', 'scrollbar-color', 'fill', 'stroke', 'opacity',
+  ]);
+  const COLOUR_VALUE = /^(?:#[0-9a-fA-F]{3,8}|rgba?\([^)]+\)|hsla?\([^)]+\)|transparent|currentColor|var\(--[A-Za-z0-9_-]+\))$/;
+  const THEME_SELECTOR = /prefers-color-scheme|data-theme|\[theme\b/i;
+
+  function inspectThemeCss(source, cssText) {
+    const violations = [];
+    let matchedBlocks = 0;
+
+    function scan(body, inTheme) {
+      let i = 0;
+      while (i < body.length) {
+        while (i < body.length && /\s/.test(body[i])) i += 1;
+        if (i >= body.length) break;
+        const start = i;
+        let quote = '';
+        while (i < body.length) {
+          const ch = body[i];
+          if (quote) {
+            if (ch === '\\') { i += 2; continue; }
+            if (ch === quote) quote = '';
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          } else if (ch === '{' || ch === ';') {
+            break;
+          }
+          i += 1;
+        }
+        if (i >= body.length || body[i] === ';') {
+          const decl = body.slice(start, i).trim();
+          i += 1;
+          if (inTheme && decl) {
+            const colon = decl.indexOf(':');
+            if (colon < 0) continue;
+            const prop = decl.slice(0, colon).trim().toLowerCase();
+            const val = decl.slice(colon + 1).replace(/\s*!important\s*$/i, '').trim();
+            if (prop.startsWith('--')) {
+              if (!COLOUR_VALUE.test(val)) violations.push(`${source}: theme token ${prop}: ${val} is not a colour value`);
+            } else if (!COLOUR_PROPS.has(prop)) {
+              violations.push(`${source}: theme rule declares non-colour property ${prop}: ${val}`);
+            }
+          }
+          continue;
+        }
+        const prelude = body.slice(start, i).trim();
+        let depth = 1;
+        const innerStart = i + 1;
+        i += 1;
+        while (i < body.length && depth > 0) {
+          const ch = body[i];
+          if (quote) {
+            if (ch === '\\') { i += 2; continue; }
+            if (ch === quote) quote = '';
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          } else if (ch === '{') {
+            depth += 1;
+          } else if (ch === '}') {
+            depth -= 1;
+          }
+          i += 1;
+        }
+        const inner = body.slice(innerStart, i - 1);
+        const isTheme = inTheme || THEME_SELECTOR.test(prelude);
+        if (isTheme && !inTheme) matchedBlocks += 1;
+        scan(inner, isTheme);
+      }
+    }
+
+    scan(cssText.replace(/\/\*[\s\S]*?\*\//g, ''), false);
+    return { matchedBlocks, violations };
+  }
+
+  // Parser negative controls: final declarations without a trailing semicolon and nested theme rules must fail.
+  assert.equal(inspectThemeCss('fixture', ':root[data-theme=light]{color-scheme:light;padding:4px}').violations.length, 1, 'trailing non-colour declaration without semicolon must fail');
+  assert.equal(inspectThemeCss('fixture', '@media (prefers-color-scheme: light){.card{--gap:12px}}').violations.length, 1, 'nested non-colour custom token without semicolon must fail');
+  assert.deepEqual(inspectThemeCss('fixture', ':root[data-theme=light]{color-scheme:light;--bg:#fff;color:#111}'), { matchedBlocks: 1, violations: [] });
+
+  let matchedBlocks = 0;
+  const violations = [];
+  const entries = (await readdir(ASSETS)).filter((name) => name.endsWith('.css') || name.endsWith('.html')).sort();
+  for (const name of entries) {
+    const raw = await readFile(resolve(ASSETS, name), 'utf8');
+    const chunks = name.endsWith('.css')
+      ? [raw]
+      : [...raw.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]);
+    for (const chunk of chunks) {
+      const checked = inspectThemeCss(name, chunk);
+      matchedBlocks += checked.matchedBlocks;
+      violations.push(...checked.violations);
+    }
+  }
+  assert.ok(matchedBlocks >= 2, `expected at least 2 light-theme override blocks in ${ASSETS}, checked ${matchedBlocks}`);
+  assert.deepEqual(violations, [], violations.join('\n'));
 });
 
 test('every CI browser job runs the Playwright image of the pinned playwright-core', async () => {
@@ -301,9 +439,10 @@ test('locale scales are the median translated-to-English length ratio', () => {
 });
 
 test('a known-issue entry that no longer occurs fails as stale', { timeout: 120_000 }, async () => {
-  const known = [{ page: 'configure', view: 'sidebar-desktop', locale: 'de', family: 'a cut off', key: '#no-such-element' }];
-  const sel = { views: ['sidebar-desktop'], themes: THEMES, locales: ['en', 'de'] };
+  const known = [{ page: 'configure', view: 'sidebar-desktop', locale: 'fr', family: 'a cut off', key: '#no-such-element' }];
+  const sel = { views: ['sidebar-desktop'], themes: THEMES, locales: ['en', 'de', 'fr'] };
   const outcome = await runPage({ pageDef: configure, browserName: 'chromium', origin, sel, scales, known });
+  assert.equal(outcome.cells, 5, 'dark sweeps en, de, fr (3) and light sweeps en, de (2)');
   assert.ok(outcome.failures.some((line) => line.includes('stale known-issue entry') && line.includes('#no-such-element')), outcome.failures.join('\n'));
 });
 

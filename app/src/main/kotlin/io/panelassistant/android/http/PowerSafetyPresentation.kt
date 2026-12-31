@@ -101,17 +101,17 @@ internal object PowerSafetyPresentation {
     private fun actionText(advisory: PowerSafetyAdvisory): String = when (advisory.action) {
         PowerSafetyAdvisoryAction.NONE -> advisory.assessment.action
         PowerSafetyAdvisoryAction.REPAIR -> when (advisory.repairCapability.wireValue) {
-            "direct_root" -> "Use Repair power safety to enable and verify the app and Android power guards. The repair never reboots the panel."
-            "degraded" -> "Use Repair power safety to verify the app guards and retry this panel's currently degraded direct-root route. The repair never reboots the panel."
-            else -> "Use Repair power safety to enable and verify the app CPU/Wi-Fi locks and infinite timeout. Android stay-awake and Doze changes are unavailable through this panel's current route."
+            "direct_root" -> "Select Repair power safety to switch on the protections in Panel Assistant and in Android. The repair never reboots the panel."
+            "degraded" -> "Select Repair power safety. It switches on what Panel Assistant controls and tries again to change Android's own power settings, which it cannot reach right now. The repair never reboots the panel."
+            else -> "Select Repair power safety to switch on the protections Panel Assistant controls. It cannot change Android's own power settings on this panel. The repair never reboots the panel."
         }
         PowerSafetyAdvisoryAction.ACKNOWLEDGE -> if (advisory.acknowledged) {
             "This unchanged caution is acknowledged in panel web pages; API, diagnostics, and installer checks continue to report it."
         } else {
-            "The app CPU/Wi-Fi locks and infinite timeout are active, but Android stay-awake and Doze cannot be changed through this panel's current route. You may hide this exact caution; it returns if the evidence or capability changes."
+            "Panel Assistant has switched on everything it can here. To add Android's own protection, turn off battery optimisation for Panel Assistant in Android Settings on the panel, if it is offered. Otherwise select Hide this caution; it returns if anything changes."
         }
         PowerSafetyAdvisoryAction.MANUAL_ONLY ->
-            "Automatic repair is unavailable through this panel's current route. Review the reported probes manually; this warning cannot be hidden while risk is unknown or elevated."
+            "Panel Assistant has already switched on everything it can here. On the panel, open Android Settings and turn off battery optimisation for Panel Assistant, if it is offered. This message goes away once Android reports that protection."
     }
 
     fun repairMessage(result: PowerSafetyRepairResult): String = when (result.status) {

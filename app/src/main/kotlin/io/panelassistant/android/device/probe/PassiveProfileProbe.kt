@@ -11,6 +11,8 @@ import io.panelassistant.android.device.profile.PassiveProfileReport
 import io.panelassistant.android.device.profile.Px30EvbDisambiguator
 import io.panelassistant.android.util.SystemProps
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /** App-UID-only, read-only facts used to seed a Generic panel profile. */
 data class PassiveProbeSnapshot(
@@ -27,6 +29,7 @@ data class PassiveProbeSnapshot(
     val ledJniReadable: Boolean,
     val ws2812PwmReadable: Boolean,
     val sysfsRgbReadable: Boolean,
+    val sysfsLedNodes: List<String> = emptyList(),
     val cpuGovernors: List<String>,
 )
 
@@ -64,6 +67,7 @@ object PassiveProfileReportFactory {
             add(observed("evidence.led.dev_ledjni_readable", snapshot.ledJniReadable.toString(), "app-UID path check"))
             add(observed("evidence.led.dev_ws2812_pwm_readable", snapshot.ws2812PwmReadable.toString(), "app-UID path check"))
             add(observed("evidence.led.sysfs_rgb_readable", snapshot.sysfsRgbReadable.toString(), "app-UID path check"))
+            add(observed("evidence.led.sysfs_nodes", snapshot.sysfsLedNodes.joinToString(","), "app-UID sysfs list"))
             add(observed("evidence.cpu.available_governors", snapshot.cpuGovernors.joinToString(","), "app-UID sysfs read"))
         }
         return PassiveProfileReport(
@@ -149,6 +153,7 @@ class AndroidPassiveProfileProbe(private val context: Context) {
             ledJniReadable = File("/dev/ledjni").canRead(),
             ws2812PwmReadable = File("/dev/ws2812_pwm").canRead(),
             sysfsRgbReadable = rgbNodes.all(File::canRead),
+            sysfsLedNodes = probeSysfsLedNodes(),
             cpuGovernors = governors,
         )
     }
@@ -168,5 +173,37 @@ class AndroidPassiveProfileProbe(private val context: Context) {
         private const val MAX_TEXT = 96
         private const val MAX_ABIS = 8
         private const val MAX_GOVERNORS = 16
+        internal const val MAX_SYSFS_LED_NODES = 32
+        private val LED_ENTRY_NAME = Regex("^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$")
+
+        /**
+         * Read-only app-UID scan of `/sys/class/leds/` entries so owner hardware reports list
+         * candidate LED names and `brightness` accessibility beyond hardcoded `red`/`green`/`blue`.
+         */
+        internal fun probeSysfsLedNodes(
+            ledClassDir: File = File("/sys/class/leds"),
+            canRead: (File) -> Boolean = File::canRead,
+            canWrite: (File) -> Boolean = File::canWrite,
+        ): List<String> = runCatching {
+            val entries = ledClassDir.listFiles() ?: return@runCatching emptyList()
+            entries.asSequence()
+                .filter { LED_ENTRY_NAME.matches(it.name) && it.isDirectory }
+                .sortedBy { it.name }
+                .take(MAX_SYSFS_LED_NODES)
+                .map { dir ->
+                    val brightness = File(dir, "brightness")
+                    if (Files.isRegularFile(brightness.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                        val mode = when {
+                            canWrite(brightness) -> "rw"
+                            canRead(brightness) -> "ro"
+                            else -> "restricted"
+                        }
+                        "${dir.name}:brightness($mode)"
+                    } else {
+                        dir.name
+                    }
+                }
+                .toList()
+        }.getOrDefault(emptyList())
     }
 }

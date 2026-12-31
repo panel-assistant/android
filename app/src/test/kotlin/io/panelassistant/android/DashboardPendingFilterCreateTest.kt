@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Handler
 import android.webkit.WebView
 import androidx.appcompat.app.AppCompatActivity
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.dashboard.EntityFilterAppliedAuthority
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.dashboard.EntityFilterTelemetry
@@ -41,7 +42,7 @@ class DashboardPendingFilterCreateTest {
                 rig.relaunch(intent)
                 assertEquals(SELECTED, rig.config.dashboardEntityFilterIds)
                 assertTrue(requireNotNull(rig.config.servedEntityFilterState()).pending)
-                assertSame(page, rig.get("web"))
+                assertSame(page, rig.web)
                 assertTrue("a removal did not start a reload", page.calls.isEmpty())
             }
             gate.stopLease()
@@ -98,7 +99,7 @@ class DashboardPendingFilterCreateTest {
                 val register: (DashboardSurface, String, Set<String>) -> Unit = { _, _, _ -> registrations++ }
                 set(gate, "registerDocumentStart", register)
                 rig.admitted("lovelace")
-                val generation = rig.get("rendererGeneration")
+                val generation = rig.generation
                 assertTrue(requireNotNull(gate.preparedSignature).contains(hash(SELECTED)))
 
                 // The actual common create must select and reconfigure before this existing hold stops
@@ -113,7 +114,7 @@ class DashboardPendingFilterCreateTest {
                 assertEquals(hash(WANTED), selected.hash)
                 assertEquals(selected.signature, gate.preparedSignature)
                 assertTrue("unsupported document start holds the fresh create", gate.holdsRenderer(rig.config))
-                assertEquals("the native hold prevented WebView creation", generation, rig.get("rendererGeneration"))
+                assertEquals("the native hold prevented WebView creation", generation, rig.generation)
                 assertEquals(0, registrations)
                 val evidence = requireNotNull(gate.captureObserverApplied(gate.entityFilterLease))
                 assertNull("selection and fresh preparation are not a registration receipt", evidence())
@@ -233,12 +234,12 @@ class DashboardPendingFilterCreateTest {
     @Test fun withdrawnCompatibilityAdmissionDoesNotSettlePendingRemovals() {
         DashboardRendererRig(prefs = INITIAL).use { rig ->
             acceptPendingRemoval(rig.config)
-            val generation = rig.get("rendererGeneration")
+            val generation = rig.generation
             rig.set("compatibilityReadyUrl", null)
 
             rig.call("buildCompatibleAndLoad", rig.config, "lovelace")
 
-            assertEquals(generation, rig.get("rendererGeneration"))
+            assertEquals(generation, rig.generation)
             assertEquals(SELECTED, rig.config.dashboardEntityFilterIds)
             assertTrue(requireNotNull(rig.config.servedEntityFilterState()).pending)
         }
@@ -252,12 +253,12 @@ class DashboardPendingFilterCreateTest {
                 val gate = rig.get("entityGate") as DashboardEntityGate
                 set(gate, "documentStartSupported", { true })
                 rig.admitted("lovelace")
-                val generation = rig.get("rendererGeneration")
+                val generation = rig.generation
 
                 rig.call("buildCompatibleAndLoad", rig.config, "superseded-dashboard")
                 requireNotNull(rig.get("rendererCreateJob") as? Job).join()
 
-                assertEquals(generation, rig.get("rendererGeneration"))
+                assertEquals(generation, rig.generation)
                 assertEquals(SELECTED, rig.config.dashboardEntityFilterIds)
                 assertTrue(requireNotNull(rig.config.servedEntityFilterState()).pending)
                 gate.stopLease()
@@ -274,7 +275,7 @@ class DashboardPendingFilterCreateTest {
                 val gate = rig.get("entityGate") as DashboardEntityGate
                 set(gate, "documentStartSupported", { true })
                 rig.admitted("lovelace")
-                val generation = rig.get("rendererGeneration")
+                val generation = rig.generation
                 rig.call("buildCompatibleAndLoad", rig.config, "lovelace")
                 val first = requireNotNull(rig.get("rendererCreateJob") as? Job)
                 assertEquals(1, dispatcher.queued)
@@ -288,9 +289,44 @@ class DashboardPendingFilterCreateTest {
                 assertTrue(first.isCancelled)
                 assertFalse(successor.isCancelled)
                 assertEquals("one successor continues the admitted create", 2, dispatcher.queued)
-                assertEquals(generation, rig.get("rendererGeneration"))
+                assertEquals(generation, rig.generation)
                 assertEquals(SELECTED, rig.config.dashboardEntityFilterIds)
                 assertTrue(requireNotNull(rig.config.servedEntityFilterState()).pending)
+                gate.stopLease()
+            }
+        } finally {
+            scope.cancel()
+            dispatcher.drainCancelled()
+        }
+    }
+
+    @Test fun aPictureThatArrivesWhileTheRebuildPreparesItsFilterCoversTheNewPage() {
+        val dispatcher = QueuedDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        try {
+            DashboardRendererRig(prefs = INITIAL, activityScope = scope).use { rig ->
+                acceptPendingRemoval(rig.config)
+                val gate = rig.get("entityGate") as DashboardEntityGate
+                set(gate, "documentStartSupported", { true })
+                rig.install()
+                rig.show(RecordingWebView("$ORIGIN/lovelace"))
+                rig.admitted("lovelace")
+                rig.phase = RendererPhase.CONNECTED
+
+                rig.set("dashboardThemePolicy", "an earlier policy") // someone has since changed the theme setting
+                // The secure bridge does not exist on a plain JVM, so the rebuild stops there and its create is called.
+                runCatching { rig.relaunch(null) }
+                rig.call("buildCompatibleAndLoad", rig.config, "lovelace")
+                assertNull("the old page is gone", rig.web)
+                assertTrue("the new one waits for its filter", requireNotNull(rig.get("rendererCreateJob") as? Job).isActive)
+                rig.frameRequests.single()(DashboardRendererRig.allocate(android.graphics.Bitmap::class.java))
+                val held = rig.covers.single()
+                assertTrue(held is DashboardHeldFrame)
+
+                rig.mount(RecordingWebView("$ORIGIN/lovelace"))
+                rig.pace("loadStarted", DashboardRendererPacer.INITIAL_HANDSHAKE_MS, BuiltinDashboard.NO_RELOADS_SATISFIED)
+                assertSame(held, rig.covers.single())
+                assertEquals(0, rig.loadingScreensMade)
                 gate.stopLease()
             }
         } finally {
@@ -322,9 +358,8 @@ class DashboardPendingFilterCreateTest {
             main = DashboardRendererRig.allocate(Handler::class.java),
             scope = CoroutineScope(Dispatchers.Unconfined),
             statusScreens = DashboardRendererRig.allocate(DashboardStatusScreens::class.java),
+            page = heldPage(),
             host = object : DashboardEntityGate.Host {
-                override val activityOwner = 0L
-                override val destroyed = false
                 override val screenAwake = true
                 override fun buildAndLoad(config: Config) = error("selection must not request a build")
                 override fun teardownWeb() = error("selection must not tear down a page")

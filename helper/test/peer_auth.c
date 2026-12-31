@@ -1,33 +1,104 @@
 #define _GNU_SOURCE
 
+#include <errno.h>
+#include <fcntl.h>
+#include <sched.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 /* The app's data directory is present or absent, and owned by the app's uid. A path-blind fake could
  * not tell the app's directory from any other path the daemon stats. */
 #define APP_DATA_DIR "/data/data/io.panelassistant.android"
+#define SELF_MNT_NS "/proc/self/ns/mnt"
+#define INIT_MNT_NS "/proc/1/ns/mnt"
 
 static int app_present;
 static uid_t app_uid;
+static uid_t stale_app_uid;
+static int in_init_mnt_ns = 1;
+static int fail_setns;
+static int open_init_ns_calls;
+static int open_init_ns_flags;
+static int setns_calls;
+static int setns_nstype;
+static int chdir_root_calls;
 
 static int peer_auth_test_stat(const char *path, struct stat *st) {
-    if (strcmp(path, APP_DATA_DIR) != 0 || !app_present) return -1;
+    if (strcmp(path, SELF_MNT_NS) == 0) {
+        memset(st, 0, sizeof *st);
+        st->st_dev = 4;
+        st->st_ino = in_init_mnt_ns ? 4026533145ULL : 4026533490ULL;
+        return 0;
+    }
+    if (strcmp(path, INIT_MNT_NS) == 0) {
+        memset(st, 0, sizeof *st);
+        st->st_dev = 4;
+        st->st_ino = 4026533145ULL;
+        return 0;
+    }
+    if (strcmp(path, APP_DATA_DIR) != 0 || !app_present) {
+        errno = ENOENT;
+        return -1;
+    }
     memset(st, 0, sizeof *st);
-    st->st_uid = app_uid;
+    st->st_uid = in_init_mnt_ns ? app_uid : stale_app_uid;
     return 0;
 }
 
-/* White-box the accept-loop policy while replacing only stat(2). Keeping the production function in
- * this translation unit ensures the regression test cannot drift into a second implementation. */
+__attribute__((unused)) static int peer_auth_test_open(const char *path, int flags, ...) {
+    mode_t mode = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        mode = (mode_t)va_arg(ap, unsigned int);
+        va_end(ap);
+    }
+    if (strcmp(path, INIT_MNT_NS) == 0) {
+        open_init_ns_calls++;
+        open_init_ns_flags = flags;
+        return open("/dev/null", O_RDONLY | O_CLOEXEC);
+    }
+    return (flags & O_CREAT) ? open(path, flags, mode) : open(path, flags);
+}
+
+__attribute__((unused)) static int peer_auth_test_setns(int fd, int nstype) {
+    setns_calls++;
+    setns_nstype = nstype;
+    if (fd < 0 || fail_setns) {
+        errno = EPERM;
+        return -1;
+    }
+    in_init_mnt_ns = 1;
+    return 0;
+}
+
+__attribute__((unused)) static int peer_auth_test_chdir(const char *path) {
+    if (strcmp(path, "/") == 0) {
+        chdir_root_calls++;
+        return 0;
+    }
+    return chdir(path);
+}
+
+/* White-box the accept-loop policy while replacing only stat/open/setns/chdir. Keeping the production
+ * functions in this translation unit ensures the regression test cannot drift into a second implementation. */
 #define SOCK_NAME "hapaneld-helper-peer-auth-test"
 #define stat(path, st) peer_auth_test_stat((path), (st))
+#define open peer_auth_test_open
+#define setns(fd, nstype) peer_auth_test_setns((fd), (nstype))
+#define chdir(path) peer_auth_test_chdir((path))
 #define main hapaneld_helper_main_for_peer_auth_test
 #include "../src/identity.c"
 #include "../src/main.c"
 #undef main
+#undef chdir
+#undef setns
+#undef open
 #undef stat
 
 /* main.c's unused daemon entry point references these modules; the auth test never calls them. */
@@ -49,6 +120,7 @@ int guard_maintenance_retire_uninstalled(void) { return -1; }
 int guard_maintenance_replacement_parent_grant(char nonce[65]) { (void)nonce; return -1; }
 int guard_maintenance_replacement_export_lease(void) { return -1; }
 int guard_maintenance_replacement_parent_abort(const char nonce[65]) { (void)nonce; return -1; }
+int guard_maintenance_replacement_parent_abort_requested(void) { return -1; }
 int guard_maintenance_replacement_stage_app(const char nonce[65]) { (void)nonce; return -1; }
 int guard_maintenance_replacement_supervisor_adopt_app(const char nonce[65]) {
     (void)nonce; return -1;
@@ -195,6 +267,57 @@ int main(void) {
     app_uid = 12345;
     CHECK(accept_loop_rejects_unrelated_uid() == 0,
           "the accept loop closes an unrelated uid before any reply while serving root");
+
+    /* Mount-namespace adoption on startup: already in init's mount namespace is a no-op. */
+    in_init_mnt_ns = 1;
+    fail_setns = 0;
+    open_init_ns_calls = open_init_ns_flags = setns_calls = setns_nstype = chdir_root_calls = 0;
+    char *version_argv[] = { (char *)"hapaneld-helper", (char *)"--version", NULL };
+    CHECK(hapaneld_helper_main_for_peer_auth_test(2, version_argv) == 0,
+          "version command succeeds when already in init mount namespace");
+    CHECK(open_init_ns_calls == 0 && setns_calls == 0 && chdir_root_calls == 0,
+          "startup does not open or call setns when already in init mount namespace");
+
+    /* Startup from an isolated Android 11+ per-app mount namespace switches to init's mount
+     * namespace before auth so a reinstalled app's new uid is accepted instead of the old bind mount. */
+    in_init_mnt_ns = 0;
+    fail_setns = 0;
+    stale_app_uid = 10219;
+    app_uid = 10220;
+    open_init_ns_calls = open_init_ns_flags = setns_calls = setns_nstype = chdir_root_calls = 0;
+    CHECK(!ALLOWED(10220), "precondition: isolated mount namespace hides reinstalled app uid");
+    CHECK(hapaneld_helper_main_for_peer_auth_test(2, version_argv) == 0,
+          "version command succeeds after joining init mount namespace");
+    CHECK(open_init_ns_calls == 1 && (open_init_ns_flags & O_CLOEXEC) != 0,
+          "startup opens /proc/1/ns/mnt with O_CLOEXEC when mount namespaces differ");
+    CHECK(setns_calls == 1 && setns_nstype == CLONE_NEWNS && chdir_root_calls == 1,
+          "startup joins init mount namespace with CLONE_NEWNS and chdirs to root");
+    CHECK(in_init_mnt_ns == 1 && resolve_caller(10220) == HELPER_CALLER_SUCCESSOR && !ALLOWED(10219),
+          "after joining init mount namespace, reinstalled app uid is allowed and old uid rejected");
+
+    /* A setns failure must fail safe (do not crash, do not chdir). */
+    in_init_mnt_ns = 0;
+    fail_setns = 1;
+    open_init_ns_calls = open_init_ns_flags = setns_calls = setns_nstype = chdir_root_calls = 0;
+    CHECK(hapaneld_helper_main_for_peer_auth_test(2, version_argv) == 0,
+          "startup continues cleanly when setns is refused");
+    CHECK(setns_calls == 1 && chdir_root_calls == 0 && in_init_mnt_ns == 0,
+          "failed setns does not chdir or claim init mount namespace");
+
+    /* Non-root invocations must never attempt to enter init's mount namespace. */
+    pid_t nonroot = fork();
+    if (nonroot == 0) {
+        in_init_mnt_ns = 0;
+        fail_setns = 0;
+        open_init_ns_calls = setns_calls = chdir_root_calls = 0;
+        if (setresgid(65534, 65534, 65534) != 0 || setresuid(65534, 65534, 65534) != 0) _exit(2);
+        int rc = hapaneld_helper_main_for_peer_auth_test(2, version_argv);
+        _exit(rc == 0 && open_init_ns_calls == 0 && setns_calls == 0 && chdir_root_calls == 0 ? 0 : 1);
+    }
+    int nonroot_status = -1;
+    CHECK(nonroot > 0 && waitpid(nonroot, &nonroot_status, 0) == nonroot &&
+          WIFEXITED(nonroot_status) && WEXITSTATUS(nonroot_status) == 0,
+          "non-root startup never attempts setns on init mount namespace");
 
     puts("peer auth tests passed");
     return 0;

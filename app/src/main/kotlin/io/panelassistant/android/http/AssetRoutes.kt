@@ -38,7 +38,7 @@ internal fun Route.assetRoutes(asset: (String) -> String, bytes: (String) -> Byt
     for (path in BUNDLE_ROOT_FILES.keys.filter { it.endsWith(".svg") }) get("/$path") {
         call.respondText(asset(BUNDLE_ROOT_FILES.getValue(path)), ContentType.Image.SVG)
     }
-    // Generic bundled-asset server for the redesigned UI (page scripts + vendored libs).
+    // Generic bundled-asset server for the redesigned UI (page scripts).
     get("/assets/{f...}") {
         val rel = call.parameters.getAll("f")?.joinToString("/").orEmpty()
         if (rel == PanelFont.ASSET) {
@@ -136,9 +136,10 @@ internal suspend fun uploadUiBundle(
             protocol.OUTCOME_REFUSED, io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_INVALID_VALUE, null,
         )
     val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        java.io.File.createTempFile("bundle", ".zip", dir).also { zip -> zip.outputStream().use { writeUiBundle(assets, it) } }
+        java.io.File.createTempFile("bundle", ".zip", dir)
     }
     val reference = try {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { file.outputStream().use { writeUiBundle(assets, it) } }
         blobs.upload(token, file, "application/zip")
     } finally {
         file.delete()

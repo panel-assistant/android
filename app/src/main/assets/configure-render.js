@@ -67,10 +67,12 @@
       cfg.rowMessages[f.key] ? cfg.el("small", { class: "cfg-row-message", text: cfg.rowMessages[f.key] }) : null,
       centralLine(f),
     ]);
-    // Read-only rows (diagnostic sensors) have no editable value — just the expose-to-HA pip.
-    var valueControl = f.readOnly ? null : cfg.control(f);
+    // Media volume sends a command even though it is read-only in config.
+    var valueControl = !f.readOnly || f.picker === "media_volume" ? cfg.control(f) : null;
     if (valueControl) {
       if (!valueControl.getAttribute("aria-label")) valueControl.setAttribute("aria-label", f.label);
+      // A picker's wrapper may carry the label and the notes below only with a role; its controls name themselves.
+      if (valueControl.tagName === "DIV" && !valueControl.getAttribute("role")) valueControl.setAttribute("role", "group");
       valueControl.setAttribute("lang", f.labelLanguage);
       if (secretNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + secretNote.id).trim());
       if (managedNote) valueControl.setAttribute("aria-describedby", ((valueControl.getAttribute("aria-describedby") || "") + " " + managedNote.id).trim());
@@ -79,7 +81,7 @@
         if ("disabled" in valueControl) valueControl.disabled = true;   // a switch is locked where it is built
       }
     }
-    var ctl = cfg.el("div", { class: "fctl" }, f.readOnly ? [cfg.pip(f)] : [cfg.pip(f), valueControl]);
+    var ctl = cfg.el("div", { class: "fctl" }, [cfg.pip(f), valueControl]);
     // Anchor id so dashboard "edit" icons can deep-link straight to this setting.
     // A switch or a lone exposure icon fits beside the label even on a phone.
     var compact = !valueControl || valueControl.classList.contains("toggle");
@@ -90,7 +92,7 @@
     }, [label, ctl]);
   }
 
-  // A central setting (Built-in renderer, System) while Panel Assistant sends its group's values: "From All panels."
+  // A central setting (Built-in renderer, System, Bluetooth proxy) while Panel Assistant sends its group's values: "From All panels."
   // when this panel follows them; otherwise the "This panel" pill, the All panels value and a Reset that makes the
   // panel follow All panels again. Nothing with no central values (today's card).
   function centralValueText(f, value) {
@@ -135,6 +137,7 @@
   function shouldRenderRow(f) {
     // Panel Assistant's pipelines and stop word are shown read only beside its wake words (configure-cards.js).
     if ((f.key === "voice_pipelines" || f.key === "voice_stop_word") && cfg.voiceCentral) return false;
+    if (f.key === cfg.linkedKey) return true;
     if ((f.key === "auto_brightness_minimum_percent" || f.key === "auto_brightness_maximum_percent" || f.key === "auto_brightness_response_percent") && cfg.values.auto_brightness !== "true") return false;
     // The touch delay applies to presence Off, and to Home Assistant device as its fallback.
     if (f.key === "auto_sleep_touch_delay_seconds" && cfg.values.presence_mode !== "off" &&
@@ -246,27 +249,16 @@
   }
 
   // Every caller renders through here: asynchronous loads and pushed values alike. A rebuild waits while a
-  // field holds typed text that has not been sent (the field's commit runs it), and focus returns to the
-  // same control of the same row afterwards, with its caret or selection, so a periodic update cannot pull
-  // a person out of a control or make the next keystroke land somewhere else in the text.
-  function focusables(row) {
-    return row ? row.querySelectorAll("input,select,textarea,button,[tabindex]") : [];
-  }
+  // field holds typed text that has not been sent (the field's commit runs it) or a button or link is pressed
+  // (its release runs it). keep-focus.js returns focus to the rebuilt control afterwards.
   function render() {
-    if (cfg.typingHeld && cfg.typingHeld()) { cfg.renderOwed = true; return; }
+    if (cfg.renderHeld && cfg.renderHeld()) { cfg.renderOwed = true; return; }
     cfg.renderOwed = false;
     var active = document.activeElement;
     var row = active && active.closest ? active.closest(".frow") : null;
-    var index = Array.prototype.indexOf.call(focusables(row), active);
-    var caret = null;
-    try {
-      if (active && typeof active.selectionStart === "number") {
-        caret = { value: active.value, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection };
-      }
-    } catch (_) { caret = null; }
     // Rebuilding removes the cards; removing a control that still has focus (a select whose picker has just
     // closed) made the browser lay the emptied grid out at once and clamp the scroll to the top (android #211).
-    // Let go of focus first; it returns to the same control below without scrolling.
+    // Let go of focus first; keep-focus.js returns it without scrolling. A control this kept takes it back here.
     // Cards above can come back a few pixels shorter or taller, and nothing anchors the scroll to the rebuilt
     // row, so the row is put back where it was on screen.
     var rowTop = row ? row.getBoundingClientRect().top : null;
@@ -277,16 +269,11 @@
       var drift = rebuilt.getBoundingClientRect().top - rowTop;
       if (Math.abs(drift) >= 1) window.scrollBy(0, drift);
     }
-    if (index < 0 || document.activeElement !== document.body) return;
-    var again = focusables(document.getElementById(row.id))[index];
-    if (!again) return;
-    try { again.focus({ preventScroll: true }); } catch (_) { again.focus(); }
-    if (caret && again.value === caret.value) {
-      try { again.setSelectionRange(caret.start, caret.end, caret.direction || "none"); } catch (_) {}
-    }
+    if (row && active.isConnected && document.activeElement === document.body) active.focus({ preventScroll: true });
   }
 
   function renderNow() {
+    cfg.revealHashTarget(); // may change the view and clear the filter, so before anything reads them
     var root = document.getElementById("cfg-groups");
     var proximityCard = document.querySelector("#cfg-proximity-learning");
     var groups = [];
@@ -330,10 +317,9 @@
       autoSleepParking.appendChild(retainedAutoSleepPanel);
     }
     if (cfg.haPickerCleanup) cfg.haPickerCleanup();
-    cfg.haOauthButton = null; cfg.haOauthStatus = null; cfg.haOauthLinks = null;
+    cfg.haOauthButton = null; cfg.haOauthStatus = null; cfg.haOauthLinks = null; cfg.haOauthEnterUrl = null;
     var shown = 0, total = 0, explained = 0, desiredCards = [];
     var terms = cfg.filterTerms();
-    cfg.revealHashTarget();
     // Basic includes the available prerequisites of its blocked settings, in schema order. Keep this
     // independent of cards: a prerequisite may live in another group or have prerequisites of its own.
     var basicKeys = Object.create(null);
@@ -373,7 +359,7 @@
       var advancedRows = rows.length - basicRows;
       // Basic includes blocking prerequisites and offers the remaining advanced rows. A filter searches
       // every row whatever the view.
-      var revealed = !cfg.advanced && !terms.length && basicRows > 0 && cfg.revealedGroups[g] === true;
+      var revealed = !cfg.advanced && !terms.length && cfg.revealedGroups[g] === true;
       var visibleFields = terms.length ? rows.filter(function (f) { return cfg.fieldMatchesFilter(f, terms); })
         : cfg.advanced || revealed ? rows
         : rows.filter(function (f) { return basicKeys[f.key]; });
@@ -445,7 +431,7 @@
       // corrupted localStorage/IndexedDB that survives reloads. Never logs the panel out (auth lives
       // in ha-paneld's config, not the WebView).
       if (g === "Built-in renderer" && !terms.length) {
-        var st = cfg.el("span", { class: "muted" });
+        var st = cfg.el("span", { class: "muted", role: "status" });
         var clearStatusTimer = null;
         function setClearStatus(text, transient) {
           if (clearStatusTimer) clearTimeout(clearStatusTimer);
@@ -462,8 +448,8 @@
         btn.onclick = function () {
           setClearStatus(cfg.i18nText("configure.renderer.clearing", "Clearing…"), false);
           window.PaneldTransport.request("dashboard.clear_storage")
-            .then(function (r) { var ok = r.outcome === "applied"; setClearStatus(ok ? cfg.i18nText("configure.renderer.clear_requested", "Clear requested.") : cfg.i18nText("configure.error.http", "Failed (HTTP {status})", { status: r.code || r.outcome }), ok); })
-            .catch(function () { setClearStatus(cfg.i18nText("configure.error.network", "Failed (network)"), false); });
+            .then(function (r) { var ok = r.outcome === "applied"; setClearStatus(ok ? cfg.i18nText("configure.renderer.clear_requested", "Clear requested.") : cfg.i18nText("configure.renderer.clear_unconfirmed", "The panel did not confirm that it cleared the stored dashboard data. Check that the panel is on and connected, then select Clear renderer storage again."), ok); })
+            .catch(function () { setClearStatus(cfg.i18nText("configure.renderer.clear_unconfirmed", "The panel did not confirm that it cleared the stored dashboard data. Check that the panel is on and connected, then select Clear renderer storage again."), false); });
         };
         card.appendChild(cfg.el("div", { class: "frow frow-action" }, [
           cfg.el("div", { class: "flabel" }, [
@@ -473,7 +459,7 @@
           cfg.el("div", { class: "fctl" }, [btn, st]),
         ]));
       }
-      if (!cfg.advanced && !terms.length && basicRows && advancedRows) card.appendChild(cfg.advancedRevealButton(g, revealed, advancedRows));
+      if (!cfg.advanced && !terms.length && (basicRows || revealed) && advancedRows) card.appendChild(cfg.advancedRevealButton(g, revealed, advancedRows));
       desiredCards.push(card);
     });
     var countNode = document.getElementById("cfg-count");
@@ -502,6 +488,7 @@
     // never leaves the rendered tree while Home-dashboard and adaptive-brightness requests finish,
     // so low-end WebViews do not discard and repaint the large Auto-sleep chart raster.
     reconcileConfigCards(root, desiredCards);
+    cfg.watchVolume();
     if (retainedAutoSleepPanel && retainedAutoSleepPanel.isConnected && !retainedAutoSleepCard) {
       cfg.updateAutoSleepSummary();
       cfg.updateAutoSleepHistory();

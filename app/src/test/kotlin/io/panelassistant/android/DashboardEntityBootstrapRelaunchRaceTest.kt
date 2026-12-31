@@ -63,9 +63,8 @@ class DashboardEntityBootstrapRelaunchRaceTest {
             main = allocate(Handler::class.java),
             scope = CoroutineScope(Dispatchers.Unconfined + work),
             statusScreens = allocate(DashboardStatusScreens::class.java),
+            page = heldPage(owner),
             host = object : DashboardEntityGate.Host {
-                override val activityOwner get() = owner
-                override val destroyed get() = false
                 override val screenAwake get() = true
                 override fun buildAndLoad(config: Config) { built += config }
                 override fun teardownWeb() = Unit

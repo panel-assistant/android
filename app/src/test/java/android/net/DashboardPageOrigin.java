@@ -10,7 +10,7 @@ import java.util.List;
  * The SDK's {@code Uri.parse} answers null without Android, and {@code Uri} can only be subclassed from this
  * package. The dashboard reads a permission request's origin only as text, so nothing else is answered.
  */
-public final class DashboardPageOrigin extends Uri {
+public class DashboardPageOrigin extends Uri {
     private final String origin;
 
     public DashboardPageOrigin(String origin) {

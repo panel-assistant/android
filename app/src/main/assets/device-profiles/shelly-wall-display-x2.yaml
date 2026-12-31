@@ -1,15 +1,15 @@
 schema: 2
 id: shelly-wall-display-x2
-version: 1.0.0
+version: 1.0.1
 display_name: Shelly Wall Display X2
-soc_class: Unconfirmed
+soc_class: sc7731e
 metadata:
   author: ha-paneld maintainers
   source: https://panel-assistant.io/go/docs?page=hardware/shelly-wall-display
   license: Apache-2.0
   maturity: experimental
   limitations:
-    - Hardware facts are derived from Shelly Wall Display X2 (Pegasus, SAWD-2A1XX10EU1) firmware analysis and still need live-hardware confirmation.
+    - Hardware facts (including Spreadtrum SC7731E SoC from the e500_7731e_32u_o firmware identity) are derived from Shelly Wall Display X2 (Pegasus, SAWD-2A1XX10EU1) firmware analysis and still need live-hardware confirmation.
     - One on-board relay is offered directly via /sys/devices/platform/leds/red_enable only when the app can open that node for writing; green_enable switches the same relay and is intentionally omitted. Relay terminals are inert on USB power.
     - Proximity uses normal binary polarity (0 = near, 1 = clear) as reported by the X2 Android HAL; calibrate on the panel if firmware reports a ranged scale.
 requires:

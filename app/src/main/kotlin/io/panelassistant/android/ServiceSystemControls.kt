@@ -7,6 +7,7 @@ import io.panelassistant.android.control.AdbController
 import io.panelassistant.android.control.AndroidZigbeeGatewayHealthSource
 import io.panelassistant.android.control.AutoBrightnessController
 import io.panelassistant.android.control.BootChimeController
+import io.panelassistant.android.control.FirmwareLogRecorder
 import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.BrightnessPreferenceOrigin
 import io.panelassistant.android.control.CpuController
@@ -25,19 +26,23 @@ import io.panelassistant.android.control.VolumeController
 import io.panelassistant.android.control.WatchdogController
 import io.panelassistant.android.control.ZigbeeController
 import io.panelassistant.android.control.ZigbeeHealthMonitor
+import io.panelassistant.android.control.ZigbeeSupervision
 import io.panelassistant.android.control.settleTouchSoundAtStart
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.config.defaultBool
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.http.PaneldServer
+import io.panelassistant.android.http.ServerControlInputs
 import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.platform.AndroidSystemEnv
 import io.panelassistant.android.sensors.SensorReporter
+import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.OwnedThread
 import io.panelassistant.android.util.ServiceRuntimeOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal fun preferredAdminHomeRepairRoute(
@@ -98,6 +103,7 @@ internal class ServiceSystemControls(
     private val launcherHomePolicyGeneration = java.util.concurrent.atomic.AtomicLong()
     private val launcherHomeFailedGeneration = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
     @Volatile private var kioskReassert: OwnedThread? = null
+    private val kioskEscape = KioskEscapeWindow(KIOSK_REASSERT_MS)
     @Volatile var vendorServiceStarter: io.panelassistant.android.control.VendorServiceStarter? = null
         private set
     lateinit var led: LedController
@@ -124,8 +130,11 @@ internal class ServiceSystemControls(
         private set
     lateinit var bootChime: BootChimeController
         private set
+    lateinit var firmwareLogRecorder: FirmwareLogRecorder
+        private set
     lateinit var zigbee: ZigbeeController
         private set
+    private lateinit var zigbeeSupervision: ZigbeeSupervision
     lateinit var zigbeeHealth: ZigbeeHealthMonitor
         private set
     lateinit var relay: RelayController
@@ -143,6 +152,7 @@ internal class ServiceSystemControls(
     private val portalUsbAdbLock = Any()
     private val portalVolumeLock = Any()
     private var portalVolumeReceiver: android.content.BroadcastReceiver? = null
+    private var localRelayBinding: AutoCloseable? = null
 
     /** Closed first in onDestroy, before any early return, so even a partly built service releases it. */
     fun closeUsbDebuggingFeedback() {
@@ -152,6 +162,12 @@ internal class ServiceSystemControls(
     /** Closed in onDestroy beside the USB feedback, before any early return. */
     fun closeAccessibilityRestore() {
         accessibilityRestore.close()
+    }
+
+    /** Closed in onDestroy and before process boundary so no local SW toggle fires during teardown. */
+    fun closeLocalRelayBinding() {
+        localRelayBinding?.let { runCatching { it.close() } }
+        localRelayBinding = null
     }
 
     /** Closed in onDestroy beside the USB feedback, before any early return. */
@@ -361,7 +377,7 @@ internal class ServiceSystemControls(
         watchdog = WatchdogController(system, config()) {
             sensors().proximityCalibrationActive() || io.panelassistant.android.input.PanelAccessibilityService.portalRenameActive()
         }
-        kiosk = KioskController(service, system, config(), profile().appCanSu)
+        kiosk = KioskController(service, system, config())
         // On-device unlock gesture (7 corner taps): the same OFF the :8888 toggle sends, through the command
         // worker that orders every kiosk change. Off the main thread: the gesture fires on the overlay's touch
         // listener, and the request waits for the worker.
@@ -398,10 +414,21 @@ internal class ServiceSystemControls(
         )
         touchSound = TouchSoundController(service, profile().touchClickGain)
         bootChime = BootChimeController(service, config())
+        firmwareLogRecorder = FirmwareLogRecorder { config().stopFirmwareLogRecorder }
         zigbee = ZigbeeController(profile())
+        zigbeeSupervision = ZigbeeSupervision(
+            zigbee,
+            routerOn = ::zigbeeRouterConfiguredOn,
+            optedIn = { config().zigbeeSupervisionEnabled },
+            serviceOpen = { !teardownBoundary.isStopping },
+        )
         zigbeeHealth = ZigbeeHealthMonitor(
-            configuredOn = { config().zigbeeRouterConfigured && config().zigbeeRouterEnabled },
-            source = AndroidZigbeeGatewayHealthSource(profile().zigbeeGatewayDir, zigbee),
+            configuredOn = ::zigbeeRouterConfiguredOn,
+            source = AndroidZigbeeGatewayHealthSource(
+                profile().zigbeeGatewayDir,
+                zigbee,
+                containmentCurrent = { !teardownBoundary.isStopping && !zigbeeRouterConfiguredOn() },
+            ),
             onContain = {
                 config().setZigbeeRouterEnabled(false)
                 runCatching { core.publishZigbeeRouterState() }
@@ -411,6 +438,26 @@ internal class ServiceSystemControls(
             },
         )
         relay = RelayController(profile())
+        io.panelassistant.android.control.BuiltinDashboard.setOfflineRelays(
+            RelayControllerOfflineAccess(
+                profile = profile,
+                relay = relay,
+                onSwitched = { n -> if (runtimeInstalled()) runCatching { core.reconcile("relay$n") } },
+            ),
+        )
+        closeLocalRelayBinding()
+        if (profile().relayInputs.isNotEmpty()) {
+            localRelayBinding = io.panelassistant.android.input.LocalRelayBinding.attach(
+                inputs = profile().relayInputs,
+                relay = relay,
+                onChanged = { n ->
+                    if (runtimeInstalled() && !teardownBoundary.isStopping) {
+                        runCatching { core.reconcile("relay$n") }
+                    }
+                },
+                isStopped = { teardownBoundary.isStopping },
+            )
+        }
         cpu = CpuController(profile())
         adb = AdbController(service, config())
     }
@@ -439,13 +486,7 @@ internal class ServiceSystemControls(
         if (!liveSettingAuthority().discard("kiosk_lock")) {
             Log.w(TAG, "could not discard stale kiosk live-setting journal")
         }
-        if (config().kioskLock && !kiosk.isPersistentPolicyEligible()) {
-            Log.w(TAG, "kiosk lock is unavailable on this profile; clearing stale desired state")
-            if (!config().commitKioskLock(false)) {
-                Log.w(TAG, "could not durably clear unsupported kiosk setting")
-            }
-        }
-        val kioskRecoveredAtStartup = kiosk.recoverPersistentState(config().kioskLock)
+        val kioskRecoveredAtStartup = kiosk.recoverPersistentState()
         if (!kioskRecoveredAtStartup) {
             Log.w(TAG, "pending kiosk platform state could not be recovered; continuing unlocked")
         }
@@ -467,14 +508,20 @@ internal class ServiceSystemControls(
         bootChime.applyPersisted()
     }
 
+    private fun zigbeeRouterConfiguredOn(): Boolean =
+        config().zigbeeRouterConfigured && config().zigbeeRouterEnabled
+
     fun startZigbeeHealth() {
-        // On every panel, not only one with a router: an earlier build may have left the helper's native
-        // EZSP router holding the radio, and this build never starts or controls it.
-        Thread({ runCatching { zigbee.releaseNativeRouter() } }, "zigbee-native-release")
+        // On every panel, not only one with a router: remove the console output an earlier build kept on flash.
+        Thread({ runCatching { zigbee.removeOldOutput() } }, "zigbee-old-output")
             .apply { isDaemon = true }
             .start()
         if (profile().hasZigbeeRadio) zigbeeHealth.start()
+        if (profile().zigbeeGatewayDir != null) zigbeeSupervision.start()
     }
+
+    fun stopZigbeeSupervision(deadline: MonotonicDeadline): Boolean =
+        !::zigbeeSupervision.isInitialized || zigbeeSupervision.stop(deadline)
 
     fun startPolicies(kioskRecoveredAtStartup: Boolean) {
         // Start the app watchdog if enabled (off by default; self-heals a dead/abandoned dashboard).
@@ -482,6 +529,8 @@ internal class ServiceSystemControls(
         // Kiosk lock: a reboot CLEARS the runtime lock (by design — the anti-brick net), so
         // re-assert it after a delay if it was enabled. The delay leaves an unlocked window each boot so
         // an admin is never stranded; skipped if it was turned off (corner gesture / :8888 / HA) meanwhile.
+        // A lock All panels asks for waits for the same window (kioskEscapeOver).
+        kioskEscape.open()
         if (config().kioskLock || !kioskRecoveredAtStartup) scheduleKioskReassert()
         // A rootless update that gives up on its confirmation leaves Android's dead prompt in front.
         io.panelassistant.android.util.ConfirmedSelfInstaller.configuredSurface = {
@@ -490,6 +539,25 @@ internal class ServiceSystemControls(
         // Boot recovery gives a durable interrupted-OFF marker priority over the older persisted
         // ownership bit; only a marker-free ON intent may re-enable TCP. See AdbController.reassert.
         runCatching { adb.reassert() }
+    }
+
+    private val startupDashboardLaunched = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun stargateVersionName(): String? =
+        io.panelassistant.android.platform.installedPackageVersionName(
+            service,
+            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+        )
+
+    fun startupDashboardLaunch(): StartupDashboardLaunch = startupDashboardLaunchPolicy(
+        service = profile().vendorService,
+        stargateVersionName = stargateVersionName(),
+        defaultHomePackage = io.panelassistant.android.platform.AndroidSystemEnv(service).defaultHome()?.pkg,
+        homeHandedBack = config().homeHandedBack,
+    )
+
+    fun noteStartupDashboardLaunched() {
+        startupDashboardLaunched.set(true)
     }
 
     fun startVendorService() {
@@ -504,15 +572,18 @@ internal class ServiceSystemControls(
                 stopping = { teardownBoundary.isStopping },
                 onUp = { vendorUp() },
                 allowLaunch = { candidate ->
-                    effectiveVendorServiceForStartup(
-                        candidate,
-                        io.panelassistant.android.platform.installedPackageVersionName(
-                            service,
-                            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
-                        ),
-                    ) != null
+                    effectiveVendorServiceForStartup(candidate, stargateVersionName()) != null
                 },
-            ).also { it.request() }
+                openDashboardOnLockedHome = { candidate ->
+                    !startupDashboardLaunched.get() &&
+                        shouldOpenDashboardAboveLockedVendorHome(
+                            service = candidate,
+                            stargateVersionName = stargateVersionName(),
+                            defaultHomePackage = io.panelassistant.android.platform.AndroidSystemEnv(service).defaultHome()?.pkg,
+                            homeHandedBack = config().homeHandedBack,
+                        )
+                },
+            ).also { it.request(atServiceStart = true) }
     }
 
     private fun returnToConfiguredSurface(): () -> Boolean =
@@ -521,6 +592,18 @@ internal class ServiceSystemControls(
     fun warmUpRelay() {
         // Issue #93: read-only button-LED GPIO proof in its own coroutine, not queued behind prewarm().
         scope.launch(Dispatchers.IO) { relay.warmUp() }
+    }
+
+    /** Off the startup lane: root can be slow. Soon after a boot the firmware may switch it on again, so look twice. */
+    fun stopFirmwareLogRecorder() {
+        scope.launch(Dispatchers.IO) {
+            firmwareLogRecorder.applyAtStart()
+            val settling = FirmwareLogRecorder.BOOT_SETTLED_MS - android.os.SystemClock.elapsedRealtime()
+            if (settling > 0) {
+                delay(settling)
+                firmwareLogRecorder.applyAtStart()
+            }
+        }
     }
 
     /** The launcher, dashboard or URL changed: a new HOME policy generation, applied off the caller. */
@@ -575,6 +658,8 @@ internal class ServiceSystemControls(
 
     /** Finalizer: before proving external state safe, stop the kiosk reassert and drop the navbar crop. */
     fun prepareExternalBoundary() {
+        io.panelassistant.android.control.BuiltinDashboard.setOfflineRelays(null)
+        closeLocalRelayBinding()
         cancelKioskReassert()
         if (::navbar.isInitialized) {
             runCatching { navbar.cleanup() }
@@ -585,7 +670,7 @@ internal class ServiceSystemControls(
     /** Finalizer proof: kiosk policy off and its platform state recovered (true when never built). */
     fun proveKioskSafe(): Boolean {
         return if (!::kiosk.isInitialized) true else runCatching {
-            kiosk.apply(false) && kiosk.recoverPersistentState(config().kioskLock)
+            kiosk.apply(false)
         }
             .onFailure { Log.e(TAG, "kiosk policy cleanup before process restart failed", it) }
             .getOrDefault(false)
@@ -650,6 +735,31 @@ internal class ServiceSystemControls(
         kioskReassert?.stop(KIOSK_CANCEL_JOIN_MS)
     }
 
+    /** What the state core reads from this owner. */
+    fun stateInputs() = StateControlInputs(
+        led, ledEffect, volume, system, bootChime, zigbee, relay, cpu, adb,
+        zigbeeHealth = zigbeeHealth::snapshot,
+        usbDebugging = usbDebugging::observation,
+    )
+
+    /** What commands drive on this owner. */
+    fun commandInputs() = CommandControlInputs(
+        navigate, volume, system, navbar, watchdog, touchSound, bootChime, firmwareLogRecorder, zigbee, relay, cpu, adb,
+        kioskApply = kiosk::apply,
+        kioskRecover = kiosk::recoverPersistentState,
+        kioskEscapeOver = kioskEscape::over,
+        onZigbeeExplicitRetry = zigbeeHealth::explicitRetry,
+        onZigbeeSupervisionChanged = { if (::zigbeeSupervision.isInitialized) zigbeeSupervision.reconcileNow() },
+        applyUsbAdbPersist = ::applyUsbAdbPersist,
+    )
+
+    /** What the HTTP surface drives on this owner. */
+    fun serverInputs() = ServerControlInputs(
+        system, volume, tame,
+        // One-line EFR32 radio status for the Install-tab Radio card; null when this panel has no radio.
+        radioStatus = { if (profile().hasZigbeeRadio) zigbeeHealth.snapshot() else null },
+    )
+
     private companion object {
         const val TAG = PaneldService.TAG
         const val KIOSK_REASSERT_MS = 60_000L // post-boot delay before re-locking (admin escape window)
@@ -672,3 +782,40 @@ internal fun effectiveVendorServiceForStartup(
         it.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE &&
             io.panelassistant.android.platform.stargateHasHomeLockdown(stargateVersionName)
     }
+
+internal enum class StartupDashboardLaunch {
+    IMMEDIATE,
+    DEFER_TO_LOCKED_VENDOR_HOME,
+    SKIP,
+}
+
+internal fun startupDashboardLaunchPolicy(
+    service: io.panelassistant.android.device.VendorService?,
+    stargateVersionName: String?,
+    defaultHomePackage: String?,
+    homeHandedBack: Boolean,
+): StartupDashboardLaunch {
+    if (homeHandedBack) return StartupDashboardLaunch.SKIP
+    val stargateHome = service?.packageName == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE &&
+        defaultHomePackage == io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE
+    if (!stargateHome) return StartupDashboardLaunch.IMMEDIATE
+    return when {
+        io.panelassistant.android.platform.stargateConfirmedHomeLockdown(stargateVersionName) ->
+            StartupDashboardLaunch.DEFER_TO_LOCKED_VENDOR_HOME
+        io.panelassistant.android.platform.stargateHasHomeLockdown(stargateVersionName) ->
+            StartupDashboardLaunch.SKIP
+        else -> StartupDashboardLaunch.IMMEDIATE
+    }
+}
+
+internal fun shouldOpenDashboardAboveLockedVendorHome(
+    service: io.panelassistant.android.device.VendorService?,
+    stargateVersionName: String?,
+    defaultHomePackage: String?,
+    homeHandedBack: Boolean,
+): Boolean = startupDashboardLaunchPolicy(
+    service = service,
+    stargateVersionName = stargateVersionName,
+    defaultHomePackage = defaultHomePackage,
+    homeHandedBack = homeHandedBack,
+) == StartupDashboardLaunch.DEFER_TO_LOCKED_VENDOR_HOME

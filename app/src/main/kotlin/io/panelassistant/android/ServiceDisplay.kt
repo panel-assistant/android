@@ -20,6 +20,7 @@ import io.panelassistant.android.control.ScreenController
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.DeviceProfile
 import io.panelassistant.android.http.AutoSleepHttpApi
+import io.panelassistant.android.http.ServerDisplayInputs
 import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.sensors.HaAmbientLuxSubscriber
 import io.panelassistant.android.sensors.HaAmbientSourcePhase
@@ -54,8 +55,7 @@ internal fun adaptiveHaSource(enabled: Boolean, configuredEntity: String): Strin
  * checked again when it returns to the front, and its next launch compares the same signature.
  *
  * [alreadyRequested] is the resolution a rebuild was last requested for. One request per resolution:
- * a relaunch that could not rebuild (an on-panel sign-in, say) pauses and resumes the dashboard, and
- * asking again on that resume would relaunch it forever.
+ * a page that could not take it (an on-panel sign-in, say) is not asked again for the same one.
  */
 internal fun ambientThemeNeedsRebuild(
     effectivePolicy: String,
@@ -79,26 +79,11 @@ internal fun refreshAmbientSourceBinding(
     setSource(selectedSource)
 }
 
-internal fun applyAutoSleepAreaFailOff(
-    expectedEpoch: Long,
-    expectedSettingGeneration: Long,
-    epochIsCurrent: (Long) -> Boolean,
-    persistOff: (Long) -> AutoSleepWriteResult?,
-    refreshController: () -> Unit,
-    applyBridge: () -> LiveSettingApplyResult,
-): LiveSettingApplyResult {
-    if (!epochIsCurrent(expectedEpoch)) return LiveSettingApplyResult.APPLIED
-    return when (persistOff(expectedSettingGeneration)) {
-        null -> LiveSettingApplyResult.APPLIED
-        AutoSleepWriteResult.FAILED -> LiveSettingApplyResult.FAILED
-        AutoSleepWriteResult.COMMITTED -> {
-            refreshController()
-            applyBridge()
-        }
-        AutoSleepWriteResult.UNCHANGED -> applyBridge()
-    }
-}
-
+/**
+ * Finishes the turn-off that version 1.0.0 and earlier queued when their panel lost its Area; an update keeps
+ * the queue. No later version queues one. Remove with [LiveSettingAuthority.Pending.fence] once a direct update
+ * from those versions is no longer supported.
+ */
 internal fun applyAutoSleepFencedReplay(
     fence: Long,
     currentGeneration: Long,
@@ -209,9 +194,20 @@ internal class ServiceDisplay(
                 ),
             )
         }
-        vendorScreen = profile().vendorService
-            ?.let { io.panelassistant.android.platform.LocalRpcVendorScreen(it.port, config().vendorBrightnessCustody()) }
-            ?: io.panelassistant.android.platform.NoVendorScreen
+        vendorScreen = profile().vendorService?.let {
+            io.panelassistant.android.platform.LocalRpcVendorScreen(
+                it.port,
+                config().vendorBrightnessCustody(),
+                isLockedFirmware = {
+                    io.panelassistant.android.platform.stargateConfirmedHomeLockdown(
+                        io.panelassistant.android.platform.installedPackageVersionName(
+                            service,
+                            io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE,
+                        ),
+                    )
+                },
+            )
+        } ?: io.panelassistant.android.platform.NoVendorScreen
         screen = ScreenController(
             brightness,
             AndroidScreenPower(service),
@@ -269,6 +265,11 @@ internal class ServiceDisplay(
         }
     }
 
+    /** Somebody is watching the screen: the sleep delay starts again, as after a wake. It never lights a dark screen. */
+    fun noteWatched() {
+        if (!screen.isIntendedOff() && ::autoSleep.isInitialized) autoSleep.noteScreenWoken()
+    }
+
     /** Power locks, the power-safety controller and auto-sleep. */
     fun buildPowerAndSleep() {
         power = PowerController(service)
@@ -294,44 +295,6 @@ internal class ServiceDisplay(
             onProjectionChanged = {
                 if (runtimeInstalled() && !teardownBoundary.isStopping) {
                     runCatching { runtime().observe()?.value?.core?.publishAutoSleepActivity() }
-                }
-            },
-            onNoArea = { expectedEpoch ->
-                if (runtimeInstalled() && !teardownBoundary.isStopping) {
-                    val expectedSettingGeneration = config().autoSleepGeneration
-                    val admitted = liveSettingAuthority().applyOrQueueIf(
-                        key = "auto_sleep",
-                        value = "false",
-                        previousValue = "true",
-                        fence = expectedSettingGeneration + 1L,
-                        expected = {
-                            config().autoSleep && config().autoSleepGeneration == expectedSettingGeneration &&
-                                autoSleep.isCurrentConfigurationEpoch(expectedEpoch)
-                        },
-                    ) { _, _, _ ->
-                        applyAutoSleepAreaFailOff(
-                            expectedEpoch = expectedEpoch,
-                            expectedSettingGeneration = expectedSettingGeneration,
-                            epochIsCurrent = autoSleep::isCurrentConfigurationEpoch,
-                            persistOff = { generation ->
-                                config().setAutoSleepIf(
-                                    expected = true,
-                                    expectedGeneration = generation,
-                                    on = false,
-                                )
-                            },
-                            refreshController = { refreshAutoSleepPresence() },
-                            applyBridge = {
-                                runtime().observe()?.value?.commands?.convergeAutoSleep(
-                                    expectedGeneration = expectedSettingGeneration + 1L,
-                                    expectedValue = false,
-                                ) ?: LiveSettingApplyResult.DEFERRED
-                            },
-                        )
-                    }
-                    if (!admitted) {
-                        Log.w(TAG, "stale or failed auto-sleep Area-removal fail-off was not admitted")
-                    }
                 }
             },
             sourceManagerFactory = { offerAggregate ->
@@ -454,7 +417,7 @@ internal class ServiceDisplay(
     fun autoSleepHttpApi(): AutoSleepHttpApi = object : AutoSleepHttpApi {
         override fun statusJson(): String = autoSleep.statusJson()
         override suspend fun historyJson(hours: Int): String = autoSleep.historyJson(hours)
-        override suspend fun prerequisite() = autoSleep.prerequisite()
+        override suspend fun prerequisite(chosenArea: String?) = autoSleep.prerequisite(chosenArea)
         override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) =
             autoSleep.setSourceIncluded(areaKey, sourceKey, included)
         override suspend fun presenceSources() = presenceSourceManager?.sourceCatalog()
@@ -495,9 +458,7 @@ internal class ServiceDisplay(
     fun refreshAutoSleepPresence(): Boolean {
         val accepted = autoSleep.refresh()
         if (accepted && sensorsReady()) {
-            autoSleep.noteProximityState(
-                sensors().proximityPresenceNear().takeIf { sensors().proximityPresenceReady() },
-            )
+            autoSleep.noteProximityState(sensors().reportedPresence())
         }
         return accepted
     }
@@ -519,6 +480,7 @@ internal class ServiceDisplay(
             background = { task -> scope.launch(brightnessObserverLane) { task() } },
             captureOffGeneration = screen::currentOffGeneration,
             handleWhileOff = screen::noteBrightnessWhileOff,
+            onLevel = controls().navbar::updateBrightLabel,
         )
         service.contentResolver.registerContentObserver(
             Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS),
@@ -629,9 +591,8 @@ internal class ServiceDisplay(
     private val ambientRebuildLock = Any()
 
     /**
-     * Take an Ambient panel's dashboard to the theme its room now resolves to, through the same
-     * rebuild a Dashboard theme change uses: the renderer compares signatures on the relaunch and
-     * bakes the matching document-start script.
+     * Take an Ambient panel's dashboard to the theme its room now resolves to: the renderer compares
+     * signatures, then flips the page in place or, where it cannot, rebuilds it.
      */
     private fun reconcileAmbientTheme(): Unit = synchronized(ambientRebuildLock) {
         if (teardownBoundary.isStopping) return
@@ -649,9 +610,8 @@ internal class ServiceDisplay(
             )
         ) return
         ambientRebuildRequestedFor = effective
-        Log.i(TAG, "Ambient theme now resolves to $effective — rebuilding the dashboard")
-        runCatching { system.launchHome(SystemController.BUILTIN_DASHBOARD) }
-            .onFailure { Log.w(TAG, "Ambient theme rebuild failed", it) }
+        Log.i(TAG, "Ambient theme now resolves to $effective — updating the dashboard")
+        BuiltinDashboard.reconcile(android.os.SystemClock.elapsedRealtime())
     }
 
     /** Explicit power-safety repair. This is referenced by the HTTP server during startup but can execute
@@ -712,6 +672,40 @@ internal class ServiceDisplay(
             screen.refreshRoute()
         }
     }
+
+    /** What the state core reads from this owner. */
+    fun stateInputs() = StateDisplayInputs(
+        brightness, screen,
+        autoSleepActivity = { autoSleep.activitySnapshot() },
+    )
+
+    /** What commands drive on this owner. */
+    fun commandInputs() = CommandDisplayInputs(
+        brightness, screen, autoBright,
+        onAutoBrightnessConfigChanged = { refreshAdaptiveBrightnessInputs() },
+        onAutoSleepConfigChanged = {
+            acceptCommittedAutoSleepSetting(liveSettingAuthority()) { refreshAutoSleepPresence() }
+        },
+        onAutoSleepInputsChanged = { refreshAutoSleepPresence() },
+        // Bounded like the presence picker's own interactive read; no answer counts as no Area.
+        haAreaAssigned = {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(HaPresenceSourceManager.PICKER_READ_TIMEOUT_MS) { autoSleepHttpApi().prerequisite() }
+            }?.eligible == true
+        },
+    )
+
+    /** What the HTTP surface drives on this owner. */
+    fun serverInputs() = ServerDisplayInputs(
+        effectiveBrightness = { brightness.getBrightness() },
+        screenOff = { screen.isIntendedOff() || !screen.isOn() },
+        displayAsleep = { !screen.isOn() },
+        powerSafety = { powerSafety.assess(config().keepAwake, config().preventIdleDim) },
+        freshPowerSafetyRepairCapability = powerSafety::repairCapabilityFresh,
+        onRepairPowerSafety = ::repairPowerSafety,
+        autoBrightnessHttpApi = autoBrightnessHttpApi(),
+        autoSleepHttpApi = autoSleepHttpApi(),
+    )
 
     private companion object {
         const val TAG = PaneldService.TAG

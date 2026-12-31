@@ -14,12 +14,16 @@ import io.panelassistant.android.metrics.FeatureCostOutcome
 import io.panelassistant.android.metrics.FeatureCosts
 import io.panelassistant.android.persistence.AppState
 import io.panelassistant.android.persistence.commitWithDurableVisibility
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.SystemProps
 import java.io.File
 import java.security.SecureRandom
 
 private const val EMERGENCY_PROFILE_VERSION = "capability-empty-emergency-v1"
 private val EMERGENCY_PROFILE_REF = ProfileRef("generic", ProfileYaml.sha256(EMERGENCY_PROFILE_VERSION))
+
+internal data class StagedWebViewLaunchOptions(val options: ProfileWebViewLaunchOptions?)
 
 internal fun interface EvdevDeviceInspector {
     /** True/false when capabilities are readable; null when the target cannot be classified safely. */
@@ -105,7 +109,7 @@ class RuntimeProfileRegistry internal constructor(
     private val facts: DeviceFacts,
     coreVersion: String,
     clock: () -> Long,
-    revisionPersistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+    revisionPersistence: DurableFiles = DeviceFiles,
     private val evdevInspector: EvdevDeviceInspector = SysfsEvdevDeviceInspector,
     catalogFileReader: ((File) -> String)? = null,
 ) : ProfileAdmin, ProfileResolver {
@@ -243,14 +247,23 @@ class RuntimeProfileRegistry internal constructor(
             selection.issues.firstOrNull()?.presentation?.code ?: "profile-selection-failed")
         selection as ProfileMutation.Success
         if (!selection.restartRequired) {
-            val healthy = readActivation().phase == ProfileActivationPhase.ACTIVE && readActiveRef() == ref
-            receipt = receipt.copy(state = if (healthy) "applied" else "rejected", generation = readActivation().generation,
+            // Selection already refused a pending or applying switch, so only startup health is left to prove.
+            val activation = readActivation()
+            val healthy = readActiveRef() == ref
+            receipt = receipt.copy(state = if (healthy) "applied" else "rejected", generation = activation.generation,
                 error = if (healthy) null else "profile-not-healthy")
-            if (!preferences.put(KEY_MANAGED to receipt.stored())) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
+            // Choosing the proven revision a rollback restored ends that rollback, with its explanation.
+            val settled = if (healthy && activation.phase == ProfileActivationPhase.ROLLED_BACK) arrayOf<Pair<String, Any?>>(
+                KEY_PHASE to ProfileActivationPhase.ACTIVE.name,
+                KEY_MESSAGE to null,
+                *presentationState(null),
+                KEY_CATALOG_REVISION to catalogRevision() + 1,
+            ) else emptyArray()
+            if (!preferences.put(KEY_MANAGED to receipt.stored(), *settled)) return ManagedProfileResult(statusLocked(), receipt, "receipt-persist-failed")
             return settleManagedImport(receipt)
         }
         if (!admit() || !restartAllowed() || !runCatching(requestRestart).getOrDefault(false)) {
-            if (!abortPendingActivation("Managed profile restart was not admitted.")) return ManagedProfileResult(statusLocked(), receipt, "activation-abort-persist-failed")
+            if (!abortPendingActivation("This panel could not restart to switch profiles, so it kept the profile it was using. To change it, choose a profile for this panel under Your panels.")) return ManagedProfileResult(statusLocked(), receipt, "activation-abort-persist-failed")
             return managedStatus()
         }
         return managedStatus()
@@ -322,7 +335,7 @@ class RuntimeProfileRegistry internal constructor(
         if (document == null || issues.any { it.severity == ProfileIssueSeverity.ERROR }) return ProfileMutation.Rejected(statusLocked(), issues)
         val ref = ProfileRef(document.id, hash)
         if (superseded == null && !settleBeforeLocalImport(listOf(ref))) {
-            return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
+            return rejected("$", "This panel could not save the profile, so it is still using the same one as before. Try again.", "profile-store-failed")
         }
         if (entries[ref] == null) {
             val rawBytes = rawYaml.toByteArray(Charsets.UTF_8).size.toLong()
@@ -331,12 +344,12 @@ class RuntimeProfileRegistry internal constructor(
             val reclaimable = superseded.orEmpty()
             val quotaIssue = when {
                 catalog.importedDiskCount - reclaimable.size >= ProfileMetadata.MAX_IMPORTED_REVISIONS ->
-                    "Imported catalog is limited to ${ProfileMetadata.MAX_IMPORTED_REVISIONS} revisions." to ProfilePresentation(
+                    "This profile was not saved because the panel already holds ${ProfileMetadata.MAX_IMPORTED_REVISIONS} imported profiles, the most it can keep. Choose one that is already on the panel." to ProfilePresentation(
                         "imported-catalog-revision-limit",
                         mapOf("max" to ProfileMetadata.MAX_IMPORTED_REVISIONS.toString()),
                     )
                 catalog.importedDiskCountById.getOrDefault(document.id, 0) - reclaimable.size >= ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID ->
-                    "Profile '${document.id}' is limited to ${ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID} revisions." to ProfilePresentation(
+                    "This version was not saved because the panel already holds ${ProfileMetadata.MAX_IMPORTED_REVISIONS_PER_ID} versions of profile '${document.id}', the most it can keep. Choose one that is already on the panel." to ProfilePresentation(
                         "imported-profile-revision-limit",
                         mapOf(
                             "id" to document.id,
@@ -344,7 +357,7 @@ class RuntimeProfileRegistry internal constructor(
                         ),
                     )
                 catalog.importedDiskBytes - reclaimable.sumOf { it.length() } > ProfileMetadata.MAX_IMPORTED_BYTES - rawBytes ->
-                    "Imported catalog is limited to ${ProfileMetadata.MAX_IMPORTED_BYTES} bytes." to ProfilePresentation(
+                    "This profile was not saved because the panel has no room for more imported profiles. Choose one that is already on the panel. Limit: ${ProfileMetadata.MAX_IMPORTED_BYTES} bytes" to ProfilePresentation(
                         "imported-catalog-byte-limit",
                         mapOf("max" to ProfileMetadata.MAX_IMPORTED_BYTES.toString()),
                     )
@@ -354,8 +367,8 @@ class RuntimeProfileRegistry internal constructor(
             // Reserve the optimistic-concurrency revision before touching disk. A crash or write failure
             // may conservatively make clients refresh, but can no longer change the catalog while leaving
             // its revision unchanged.
-            if (!bumpCatalogRevision()) return rejected("catalog_revision", "Could not reserve the catalog change.", "catalog-reservation-failed")
-            if (!store.writeImported(ref, rawYaml)) return rejected("$", "Could not store the immutable profile revision.", "profile-store-failed")
+            if (!bumpCatalogRevision()) return rejected("catalog_revision", "This panel could not save a change to its profiles, so the change was not made. Try again.", "catalog-reservation-failed")
+            if (!store.writeImported(ref, rawYaml)) return rejected("$", "This panel could not save the profile, so it is still using the same one as before. Try again.", "profile-store-failed")
             if (superseded.isNullOrEmpty()) reload() else reload(ref)
         }
         return ProfileMutation.Success(
@@ -390,6 +403,23 @@ class RuntimeProfileRegistry internal constructor(
             active = status.active?.ref,
             lastKnownGood = status.lastKnownGood,
         )
+    }
+
+    /**
+     * A hand-picked profile that does not fit this panel gives way to automatic matching. A bundled one is
+     * kept when no bundled profile fits: the owner may have picked it for exactly that reason.
+     */
+    @Synchronized
+    override fun backupFromAnotherPanel(payload: ProfileBackup): ProfileBackup {
+        ensureHydrated()
+        val pinned = payload.selection as? ProfileSelection.Pinned ?: return payload
+        val carried = payload.revisions.firstOrNull { it.ref == pinned.ref }
+        val entry = entries[pinned.ref] ?: currentBundledAsset(pinned).takeIf { carried == null }
+        val document = entry?.document ?: carried?.let { catalog.measuredParse(it.rawYaml).document } ?: return payload
+        if (document.matches(facts)) return payload
+        val imported = carried != null || entry?.origin == ProfileOrigin.IMPORTED
+        if (!imported && autoResolve().entry?.document?.matches(facts) != true) return payload
+        return payload.copy(selection = ProfileSelection.Auto)
     }
 
     @Synchronized
@@ -552,7 +582,12 @@ class RuntimeProfileRegistry internal constructor(
                     "Profile revisions were imported inertly, but selection could not be staged."
                 },
                 presentation = ProfilePresentation(
-                    if (imported.isEmpty()) "backup-selection-restore-failed" else "backup-import-selection-stage-failed",
+                    when {
+                        // Without an "activation" issue the revision itself was refused, so a retry cannot help.
+                        selected.issues.none { it.path == "activation" } -> "backup-selection-profile-unusable"
+                        imported.isEmpty() -> "backup-selection-restore-failed"
+                        else -> "backup-import-selection-stage-failed"
+                    },
                 ),
             )
         }
@@ -566,7 +601,7 @@ class RuntimeProfileRegistry internal constructor(
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
         if (selection is ProfileSelection.Pinned) {
-            val entry = entries[selection.ref] ?: return rejected("selection", "Profile revision does not exist.", "profile-revision-not-found")
+            val entry = entries[selection.ref] ?: return rejected("selection", "That profile is not on this panel, so nothing was changed. Choose a profile for this panel under Your panels.", "profile-revision-not-found")
             if (!entry.compatible) return ProfileMutation.Rejected(
                 statusLocked(),
                 entry.issues.ifEmpty {
@@ -586,7 +621,7 @@ class RuntimeProfileRegistry internal constructor(
         }
         val state = readActivation()
         if (state.phase == ProfileActivationPhase.PENDING || state.phase == ProfileActivationPhase.APPLYING) {
-            return rejected("activation", "A profile activation is already in progress.", "activation-in-progress")
+            return rejected("activation", "This panel is already switching profiles, so this request changed nothing. Wait for the switch to finish, then try again.", "activation-in-progress")
         }
         val current = readSelection()
         if (selection == current) return ProfileMutation.Success(
@@ -615,7 +650,7 @@ class RuntimeProfileRegistry internal constructor(
                 KEY_PRESENTATION_CODE to "activation-pending",
                 *if (managed != null) arrayOf(KEY_MANAGED to managed.stored()) else emptyArray(),
                 KEY_CATALOG_REVISION to catalogRevision() + 1,
-            )) return rejected("activation", "Could not persist the staged selection.", "selection-persist-failed")
+            )) return rejected("activation", "This panel could not save the profile change, so it is still using the same profile. Try again.", "selection-persist-failed")
         return ProfileMutation.Success(
             statusLocked(),
             true,
@@ -636,7 +671,7 @@ class RuntimeProfileRegistry internal constructor(
     override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long): ProfileMutation {
         ensureHydrated()
         if (expectedCatalogRevision != catalogRevision()) return staleCatalog()
-        val entry = entries[ref] ?: return rejected("profile", "Profile revision does not exist.", "profile-revision-not-found")
+        val entry = entries[ref] ?: return rejected("profile", "That profile is not on this panel, so nothing was changed. Choose a profile for this panel under Your panels.", "profile-revision-not-found")
         if (entry.origin != ProfileOrigin.IMPORTED) return rejected("profile", "Bundled profile revisions cannot be deleted.", "bundled-profile-delete-forbidden")
         val state = readActivation()
         val referenced = listOfNotNull(readSelection(), state.previous, state.desired, readLastKnownGood())
@@ -646,7 +681,7 @@ class RuntimeProfileRegistry internal constructor(
         val file = store.importedFile(ref)
         // As with import, advance the CAS token first. A failed delete can cause only a harmless extra
         // refresh; a successful delete can never be published under the old catalog revision.
-        if (!bumpCatalogRevision()) return rejected("catalog_revision", "Could not reserve the catalog change.", "catalog-reservation-failed")
+        if (!bumpCatalogRevision()) return rejected("catalog_revision", "This panel could not save a change to its profiles, so the change was not made. Try again.", "catalog-reservation-failed")
         if (!store.deleteImmutable(file)) {
             reload()
             return rejected("profile", "Could not durably delete the imported revision.", "profile-delete-failed")
@@ -705,7 +740,12 @@ class RuntimeProfileRegistry internal constructor(
                 val rollback = compatibleRollbackTarget(state.previous, excluding = failed)
                 val persisted = persistRollback(
                     rollback,
-                    "Previous activation did not report healthy; rolled back to ${describe(rollback)}.",
+                    when (rollback) {
+                        ProfileSelection.Auto ->
+                            "This panel restarted before its new profile was confirmed as working, so it went back to choosing one automatically. To use the new profile, choose it for this panel under Your panels."
+                        is ProfileSelection.Pinned ->
+                            "This panel restarted before its new profile was confirmed as working, so it is using a different one. To use the new profile, choose it for this panel under Your panels. Now using: ${describe(rollback)}"
+                    },
                     rollbackPresentation("activation-rolled-back-unhealthy", rollback),
                 )
                 val issue = if (persisted) {
@@ -752,10 +792,6 @@ class RuntimeProfileRegistry internal constructor(
             }
             }.also { resolved ->
                 resolvedStartupRef = resolved.summary.ref.takeIf { it in entries }
-                // After the activation decision, so it cannot displace a write that decision makes or
-                // consume its failure; every path that does write a selection has already recorded the
-                // origin through selectionState, which leaves this to the steady-state legacy case.
-                backfillLegacySelectionOrigin()
             }
         } catch (error: Throwable) {
             cost.outcome(FeatureCostOutcome.FAILURE)
@@ -815,6 +851,22 @@ class RuntimeProfileRegistry internal constructor(
     fun markResolvedStartupHealthy(): Boolean {
         val ref = resolvedStartupRef ?: return false
         return markStartupHealthy(ref)
+    }
+
+    /**
+     * When a profile activation is staged ([ProfileActivationPhase.PENDING]), returns the desired
+     * profile's typed WebView launch options (possibly null) so the process boundary can reconcile
+     * `/data/local/tmp/webview-command-line` before exit. Returns null when no switch is pending.
+     */
+    @Synchronized
+    internal fun stagedWebViewLaunchOptions(): StagedWebViewLaunchOptions? {
+        ensureHydrated()
+        val state = readActivation()
+        if (state.phase != ProfileActivationPhase.PENDING) return null
+        val staged = state.desired ?: readSelection()
+        val successor = (staged as? ProfileSelection.Pinned)?.let(::retiredBundledSuccessor)
+        val entry = successor ?: resolveSelection(staged).entry ?: return null
+        return StagedWebViewLaunchOptions(entry.document?.provisioning?.software?.webView?.launchOptions)
     }
 
     /** Cancels a staged restart when teardown could not release every restart-critical owner. */
@@ -960,7 +1012,7 @@ class RuntimeProfileRegistry internal constructor(
         }
         val activation = readActivation()
         if (activation.phase == ProfileActivationPhase.PENDING || activation.phase == ProfileActivationPhase.APPLYING) {
-            issues += profileIssue(ProfileIssueSeverity.ERROR, "profiles.activation", "A profile activation is already in progress.", "activation-in-progress")
+            issues += profileIssue(ProfileIssueSeverity.ERROR, "profiles.activation", "This panel is already switching profiles, so this request changed nothing. Wait for the switch to finish, then try again.", "activation-in-progress")
         }
         return ProfileBackupRestorePlan(
             status = status,
@@ -1121,12 +1173,14 @@ class RuntimeProfileRegistry internal constructor(
                 ),
             )
         }
+        val document = requireNotNull(entry.document)
         return ResolvedProfile(
             profile = DataDeviceProfile(
-                requireNotNull(entry.document),
+                document,
                 facts.productVersion,
                 revision = entry.ref.revision,
                 trustedBundledContent = entry.origin == ProfileOrigin.BUNDLED,
+                matchesThisDevice = document.matches(facts),
             ),
             summary = summary(entry, active = true, selected = true),
             activationGeneration = generation,
@@ -1149,7 +1203,7 @@ class RuntimeProfileRegistry internal constructor(
         val rollback = compatibleRollbackTarget(preferred, excluding = excluding)
         val persisted = persistRollback(
             rollback,
-            "Selected profile could not be resolved; rolled back.",
+            "This panel could not switch to the chosen profile, so it is using a different one. To change it, choose a profile for this panel under Your panels.",
             ProfilePresentation("activation-rolled-back-unresolved"),
         )
         return resolved(
@@ -1174,7 +1228,7 @@ class RuntimeProfileRegistry internal constructor(
         val keepLkg = lkg?.takeIf { resolveSelection(it).entry != null }
         val persisted = persistRollback(
             rollback,
-            "Active profile became incompatible after a core change; restored the last known good selection.",
+            "This panel can no longer use the profile chosen for it, so it is using a different one. To change it, choose a profile for this panel under Your panels.",
             ProfilePresentation("activation-rolled-back-incompatible"),
             LastKnownGoodRollbackMutation.Set(keepLkg),
         )
@@ -1197,31 +1251,12 @@ class RuntimeProfileRegistry internal constructor(
 
     /**
      * The origin of a pinned selection. The preference store records it whenever a selection is staged,
-     * proven healthy or rolled back, and that record wins in both directions. State written by an older
-     * build has no record: a stored entry then answers for itself (a retained rollback snapshot is
+     * proven healthy or rolled back, and that record wins in both directions. Without a
+     * readable record a stored entry answers for itself (a retained rollback snapshot is
      * bundled, an imported file is imported), and a revision stored nowhere counts as imported when an
      * imported store for its id exists, so a lost imported override of a bundled id is never mistaken
      * for a bundled pin.
      */
-    /**
-     * Writes the inferred origin of a pin carried over from a build that did not record one, once, at
-     * the first startup that can still see the evidence. The imported store or the retained snapshot the
-     * inference reads can disappear later, and an inference that changes answer between two starts would
-     * let a lost imported override become the stock profile. This is a deliberate one-time migration
-     * write on the startup path, not a read-path side effect: [pinnedOrigin] itself stays pure. A failed
-     * write is harmless and simply retried next start, because the inference still answers meanwhile.
-     *
-     * The already-recorded check saves a preference write on every subsequent boot; it is not a
-     * correctness barrier, because [pinnedOrigin] returns the record when there is one and rewriting it
-     * would store the same value. A mutation battery removing the check leaves every test green, which
-     * is the evidence for that claim rather than an untested assumption.
-     */
-    private fun backfillLegacySelectionOrigin() {
-        if (readSelectionOrigin() != null) return
-        val pinned = readSelection() as? ProfileSelection.Pinned ?: return
-        preferences.put(KEY_SELECTION_ORIGIN to encodeOrigin(pinnedOrigin(pinned)))
-    }
-
     private fun pinnedOrigin(pinned: ProfileSelection.Pinned): ProfileOrigin =
         readSelectionOrigin()
             ?: entries[pinned.ref]?.origin
@@ -1306,8 +1341,8 @@ class RuntimeProfileRegistry internal constructor(
     private fun repinIssue(retired: ProfileSelection.Pinned, successor: StoredProfile) = ProfileIssue(
         ProfileIssueSeverity.WARNING,
         "selection",
-        "Pinned profile '${retired.ref.id}' revision ${retired.ref.revision.take(12)} was retired by this release; " +
-            "following its current bundled revision ${successor.ref.revision.take(12)}.",
+        "Pinned profile '${retired.ref.id}' revision ${retired.ref.revision.take(12)} is not included in this version of Panel Assistant; " +
+            "its replacement is bundled revision ${successor.ref.revision.take(12)}.",
         ProfilePresentation(
             "pinned-revision-retired",
             mapOf(
@@ -1637,7 +1672,7 @@ class RuntimeProfileRegistry internal constructor(
     private fun activationDeviceMismatch(path: String): ProfileIssue = profileIssue(
         ProfileIssueSeverity.ERROR,
         path,
-        "Profile does not match this device's immutable build identity.",
+        "This profile's match rules do not fit this panel, so the panel cannot use it. Choose another profile, or correct the rules in a custom one.",
         "activation-device-mismatch",
     )
 
@@ -1652,7 +1687,7 @@ class RuntimeProfileRegistry internal constructor(
                 ProfileIssue(
                     ProfileIssueSeverity.ERROR,
                     "input.evdev_buttons[$index].grab",
-                    "Imported profiles cannot exclusively grab a touchscreen input device.",
+                    "This button reads an input device that looks like the touchscreen, and grab: true could stop touch working. Set grab to false, or use the button's own input device.",
                     ProfilePresentation("activation-touchscreen-grab-forbidden"),
                 )
             } else {
@@ -1752,7 +1787,7 @@ class RuntimeProfileRegistry internal constructor(
 
     private fun bumpCatalogRevision(): Boolean = preferences.put(KEY_CATALOG_REVISION to catalogRevision() + 1)
 
-    private fun staleCatalog() = rejected("catalog_revision", "Catalog changed; reload and retry with the current revision.", "catalog-stale")
+    private fun staleCatalog() = rejected("catalog_revision", "This panel's profile information changed since it was last read, so this request changed nothing. Select Refresh, then try again.", "catalog-stale")
 
     private fun rejected(path: String, message: String, presentationCode: String) =
         rejected(path, message, ProfilePresentation(presentationCode))

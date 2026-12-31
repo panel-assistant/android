@@ -129,11 +129,10 @@ class AdbHelperReadBehaviorTest {
                 ServiceSystemControls::class.java.getDeclaredField(name).apply { isAccessible = true }.set(controls, value)
             }
             PaneldService::class.java.getDeclaredField("config").apply { isAccessible = true }.set(service, config)
-            val observation = PaneldService::class.java.getDeclaredMethod("observeManagementControllers", PrivilegedRouteObservation::class.java).apply { isAccessible = true }
-                .invoke(service, PrivilegedRouteObservation(false, true))
+            val projection = PaneldService::class.java.getDeclaredField("projection").apply { isAccessible = true }.get(service) as ServiceStatusProjection
+            val observation = projection.observeManagementControllers(PrivilegedRouteObservation(false, true))
             reads?.markFirstObservation()
-            val active = observation.javaClass.getDeclaredMethod("getNetworkAdbActive").apply { isAccessible = true }.invoke(observation)
-            check(active, wire)
+            check(observation.networkAdbActive, wire)
             assertTrue(root.ran.isEmpty()); assertTrue(root.outputRan.isEmpty()); assertTrue(root.isolatedOutputRan.isEmpty()); assertEquals(0, root.availabilityChecks)
         } finally {
             ManagedNetworkAdb.managed = previous

@@ -17,6 +17,7 @@ import io.panelassistant.android.util.InstalledApkReadback
 import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.guardDbAppStaging
 import io.ktor.server.application.Application
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.io.File
 import java.lang.reflect.Proxy
 import java.nio.file.Files
@@ -134,6 +135,8 @@ internal class PaneldServerHttpFixture(
         field("goneCounts", GoneCounts())
         field("stubBlobs", stubBlobs)
         field("config", config)
+        field("configLiveValues", { emptyMap<String, String>() })
+        field("pendingLiveSettings", { emptyMap<String, String>() })
         field("scope", scope)
         field("storageUsage", PanelStorageUsage(scope, { true }, { error("Storage observation was not enabled") }))
         field("webViewUpdate\$delegate", lazy {
@@ -148,6 +151,11 @@ internal class PaneldServerHttpFixture(
                 override fun deleteReceipt() = error("Unexpected WebView mutation")
                 override fun download(spec: io.panelassistant.android.device.WebViewSpec, destination: File): String? = error("Unexpected WebView download")
                 override fun installedReadback(spec: io.panelassistant.android.device.WebViewSpec) = InstalledApkReadback.DIFFERENT
+                override fun readOwnership(): org.json.JSONObject? = null
+                override fun writeOwnership(record: org.json.JSONObject) = error("Unexpected WebView ownership mutation")
+                override fun currentBinding(): io.panelassistant.android.util.WebViewOwnershipBinding? = null
+                override fun captureOwnershipPreSubmit(pkg: String): io.panelassistant.android.util.WebViewPreSubmitCapture? = null
+                override fun readInstalledPackageSnapshot(pkg: String): io.panelassistant.android.util.WebViewInstalledSnapshot? = null
                 override suspend fun install(file: File, beforeSubmit: () -> io.panelassistant.android.util.InstallOutcome.Failure?): io.panelassistant.android.util.InstallOutcome = error("Unexpected WebView installation")
             })
         })
@@ -187,6 +195,7 @@ internal class PaneldServerHttpFixture(
         })
         field("panelFontBundled", { panelFont })
         field("ownHostNames", ownHostNames)
+        field("wifiSetup", io.panelassistant.android.control.WifiSetupController.android(context))
         field("pendingApks", pending)
         field("guardDbStaging", guardDbAppStaging(context))
         wakeWords?.let { field("wakeWords", it) }
@@ -198,7 +207,7 @@ internal class PaneldServerHttpFixture(
         field("onInstallComponent", installComponent)
         field("haOAuth", HaOAuthRuntime(
             config,
-            { CatalogueLoader { name -> File("src/main/assets", name).readText() } },
+            { packagedCatalogues() },
             { _, _, _ -> error("Unexpected OAuth exchange") },
             AutoBrightnessHttpApi.UNAVAILABLE,
             { _, _, _, _ -> error("Unexpected OAuth commit") },
@@ -227,6 +236,7 @@ internal class PaneldServerHttpFixture(
         observations.densityCache.set(io.panelassistant.android.control.DisplaySizingObservation(240, 320, 1.0f))
         field("managementObservations", observations)
         field("storageHealth", { io.panelassistant.android.storage.StorageHealthSnapshot.UNCHECKED })
+        field("screenOff", { false })
         val refreshStorage: suspend () -> io.panelassistant.android.storage.StorageHealthSnapshot? = { null }
         field("refreshStorageHealth", refreshStorage)
         field("stopping", stopping)
@@ -246,6 +256,8 @@ internal class PaneldServerHttpFixture(
     fun mount(application: Application) = server.mount(application)
 
     fun useDoor(door: io.panelassistant.android.ManageDoor) = server.field("door", { door })
+
+    fun useWifiSetup(controller: io.panelassistant.android.control.WifiSetupController) = server.field("wifiSetup", controller)
 
     fun useVoice(
         hasMicrophone: Boolean,
@@ -349,6 +361,9 @@ internal class PaneldServerHttpFixture(
         server.field("camera", io.panelassistant.android.camera.AbsentCameraSurface)
     }
 
+    fun useRadioStatus(status: () -> io.panelassistant.android.control.ZigbeeHealthSnapshot?) =
+        server.field("radioStatus", status)
+
     fun useWarmDiagnostics(report: String, stopping: Boolean = false) {
         val observations = ManagementObservations(
             context,
@@ -429,9 +444,21 @@ internal class PaneldServerHttpFixture(
                 builtinPackage = "builtin", state = { error("Unexpected renderer preparation") },
                 borrow = { null }, persist = { error("Unexpected renderer persistence") },
             ),
+            { false },
         ))
     }
 
+
+    fun setProximitySensor(present: Boolean) {
+        val sensor = PaneldServer::class.java.getDeclaredField("sensors").run {
+            isAccessible = true
+            get(server)
+        }
+        SensorReporter::class.java.getDeclaredField("proximityAcquisition").apply {
+            isAccessible = true
+        }.set(sensor, if (present) io.panelassistant.android.sensors.ProximityAcquisition.ANDROID_HAL
+            else io.panelassistant.android.sensors.ProximityAcquisition.ABSENT)
+    }
 
     /** Cached management observations keep Configure on the real banner path without Android probes. */
     fun enableConfigurePage(proximity: Boolean = false, root: Boolean = false) {
@@ -439,14 +466,7 @@ internal class PaneldServerHttpFixture(
         config.setDashboardPackage(io.panelassistant.android.control.SystemController.BUILTIN_DASHBOARD)
         server.field("pendingLiveSettings", { emptyMap<String, String>() })
         server.field("stalledLiveSettings", { emptySet<String>() })
-        val sensor = PaneldServer::class.java.getDeclaredField("sensors").run {
-            isAccessible = true
-            get(server)
-        }
-        SensorReporter::class.java.getDeclaredField("proximityAcquisition").apply {
-            isAccessible = true
-        }.set(sensor, if (proximity) io.panelassistant.android.sensors.ProximityAcquisition.ANDROID_HAL
-            else io.panelassistant.android.sensors.ProximityAcquisition.ABSENT)
+        setProximitySensor(proximity)
         val privilege = io.panelassistant.android.control.PrivilegedRouteObservation(
             directSuReady = root,
             helperRootReady = false,
@@ -585,12 +605,14 @@ internal class PaneldServerHttpFixture(
     }
 }
 
+/** A backup file as a panel writes it: [manifest] and its [entries] in one archive. */
+internal fun backupArchive(manifest: String, vararg entries: Pair<String, ByteArray>): ByteArray =
+    java.io.ByteArrayOutputStream().also {
+        io.panelassistant.android.backup.PanelBackup.writeArchiveBytes(it, manifest, entries.toList())
+    }.toByteArray()
+
 /**
  * Make the process-wide catalogue loader, which the server's routes and the dashboard share, read the shipped
  * catalogues from disk instead of Android's AssetManager. A test that installed its own loader first keeps it.
  */
-internal fun installAssetCatalogue(): CatalogueLoader = CatalogueLoader.shared(create = {
-    // Source-text reason: load runtime catalogues as the app does, so full-mount requests
-    // exercise locale negotiation and translated responses without Android's AssetManager.
-    CatalogueLoader { File("src/main/assets", it).readText() }
-})
+internal fun installAssetCatalogue(): CatalogueLoader = CatalogueLoader.shared(create = ::packagedCatalogues)

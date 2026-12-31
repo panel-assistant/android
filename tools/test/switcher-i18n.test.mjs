@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import vm from 'node:vm';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { browserTest, chrome, json, startHarness } from './fixtures/browser-harness.mjs';
 import { i18nBridge, i18nHelper, installTransport } from './fixtures/i18n-bridge.mjs';
 
@@ -127,4 +127,36 @@ browserTest('untrusted translated title and peer names remain inert text in the 
   assert.deepEqual(await page.locator('#pswitch option').allTextContents(), [payload, 'Alpha panel']);
   assert.equal(await page.locator('#pswitch img').count(), 0);
   assert.equal(await page.evaluate(() => globalThis.peerExecuted), undefined);
+});
+
+for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) browserTest(`a key on the closed panel switcher does not leave for another panel, and a choice does, in ${engine}`, async t => {
+  const peers = [
+    { panel_id: 'alpha', name: 'Alpha panel', ip: '192.168.1.10', port: 8080, self: true },
+    { panel_id: 'beta', name: 'Beta panel', ip: '192.168.1.20', port: 8080 },
+  ];
+  const harness = await startHarness(path => path === '/api/v1/peers' ? json(peers) : undefined,
+    () => `<!doctype html><html><head>${i18nBridge()}</head><body><small id="pswitch" data-self-id="alpha" data-self-name="Alpha panel"></small><script src="/assets/switcher.js"></script></body></html>`);
+  let browser;
+  t.after(async () => { await browser?.close(); harness.server.closeAllConnections?.(); await new Promise(done => harness.server.close(done)); });
+  browser = await launcher.launch(engine === 'Chromium' ? { executablePath: chrome, headless: true } : { headless: true });
+  const page = await browser.newPage();
+  const left = [];
+  await page.route('http://192.168.1.20:8080/**', route => { left.push(route.request().url()); return route.fulfill({ contentType: 'text/html', body: 'Beta' }); });
+  await page.goto(harness.url);
+  const select = page.locator('#pswitch select');
+  await select.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(300);
+  assert.deepEqual(left, [], 'one arrow key does not leave this panel');
+  if (engine === 'Chromium') {              // the key opened the list
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+  } else {                                  // the page cannot open it: no other key leaves either, a choice does
+    for (const key of ['End', 'b', 'Tab']) await page.keyboard.press(key);
+    await page.waitForTimeout(300);
+    assert.deepEqual(left, [], 'no key on the closed list leaves this panel');
+    assert.equal(await select.evaluate(node => node.selectedOptions[0].textContent), 'Alpha panel');
+    await select.selectOption('beta');
+  }
+  await page.waitForURL('http://192.168.1.20:8080/**', { timeout: 5_000 });
 });

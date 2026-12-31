@@ -31,7 +31,7 @@ public:
     void start() override;
     void disconnect(SendspinGoodbyeReason reason) override;
     void close_transport_now() override;
-    SsErr send_text_message(const std::string& message) override;
+    SsErr send_text_message(const char* text, size_t len) override;
     SsErr send_binary_message(const uint8_t* data, size_t len) override;
     void set_task_config(unsigned /*priority*/, size_t /*stack_size*/) {}
     bool is_connected() const override { return this->connected_; }

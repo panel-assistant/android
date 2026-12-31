@@ -26,7 +26,7 @@ import org.junit.Test
  *    `docs/`, `scripts/`, `helper/`, `tools/`, `gradle/`, the two build scripts; the browser-harness
  *    fixtures moved under `tools/test/` and are covered by `tools/`, while the legacy `test/fixtures/`
  *    prefix stays recognised so a stray pre-move reference is reported rather than silently ignored) and
- *    the `TestSources.kotlin/asset/assetDir` helpers; an interpolated literal is checked as a prefix;
+ *    the `TestSources.asset/assetDir` helpers; an interpolated literal is checked as a prefix;
  *  - constructed reads: a bare name after `parentFile,` or `resolveSibling(`, resolved against the
  *    directory of every path literal in the same file; and a `../`-relative literal given to
  *    `File(...)` or `resolve(...)`, resolved against those directories and every declared directory.
@@ -81,7 +81,7 @@ class RuntimeReadInputsContractTest {
         try {
             File(root, "SiblingRead.kt").writeText(
                 """
-                val manifest = File("../tools/profile-editor/package.json")
+                val manifest = File("../tools/test/package.json")
                 val lock = File(manifest.parentFile, "package-lock.json")
                 """.trimIndent(),
             )
@@ -89,7 +89,7 @@ class RuntimeReadInputsContractTest {
             val scan = scanTestSources(root)
 
             assertEquals(
-                setOf("tools/profile-editor/package.json", "tools/profile-editor/package-lock.json"),
+                setOf("tools/test/package.json", "tools/test/package-lock.json"),
                 scan.reads,
             )
             assertEquals(emptyList<String>(), scan.unresolved)
@@ -140,9 +140,6 @@ class RuntimeReadInputsContractTest {
                 val line = raw.trim()
                 if (line.startsWith("//") || line.startsWith("*") || line.startsWith("/*")) return@forEach
                 PATH_LITERAL.findAll(line).forEach { fileReads += normalize(it.groupValues[1]) }
-                TEST_SOURCES_KOTLIN.findAll(line).forEach {
-                    fileReads += normalize("src/main/kotlin/io/panelassistant/android/" + it.groupValues[1])
-                }
                 TEST_SOURCES_ASSET.findAll(line).forEach { fileReads += normalize("src/main/assets/" + it.groupValues[1]) }
                 if (line.contains("TestSources.assetDir()")) fileReads += "app/src/main/assets"
                 SIBLING_NAME.findAll(line).forEach { constructed += Constructed(it.groupValues[1], sibling = true) }
@@ -217,7 +214,6 @@ class RuntimeReadInputsContractTest {
             "\"((?:\\.\\./)*(?:app/)?(?:src/(?:main|test)/[^\"\\s]*|docs/[^\"\\s]+|scripts/[^\"\\s]+|helper/[^\"\\s]+|" +
                 "test/fixtures/[^\"\\s]+|tools/[^\"\\s]+|gradle/[^\"\\s]+|build\\.gradle\\.kts|settings\\.gradle\\.kts))\"",
         )
-        val TEST_SOURCES_KOTLIN = Regex("TestSources\\.kotlin\\(\"([^\"]*)\"")
         val TEST_SOURCES_ASSET = Regex("TestSources\\.asset\\(\"([^\"]*)\"")
         /** `File(x.parentFile, "name")` and `x.resolveSibling("name")`: a bare name beside a known file. */
         val SIBLING_NAME = Regex("(?:parentFile\\s*,\\s*|resolveSibling\\()\"([^\"/$]+)\"")

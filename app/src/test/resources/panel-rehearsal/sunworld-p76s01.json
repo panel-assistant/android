@@ -1,0 +1,87 @@
+{
+  "id": "sunworld-p76s01",
+  "evidence": "spec",
+  "source": "Firmware analysis (Sunworld P76S01 V0.02 RK3576S Android 14)",
+  "facts": {
+    "model": "rk3576s_u",
+    "device": "rk3576s_u",
+    "productVersion": "1.0.0",
+    "buildDisplay": "P76S01-A14-55P-MIPI-720x1280-20260722-V0.02",
+    "board": "rk30sdk",
+    "product": "rk3576s_u",
+    "hardware": "rk30board"
+  },
+  "privileges": {
+    "root": false,
+    "helper": true,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": false,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/ex_ctl/human",
+      "initial": "1\n\u0000",
+      "access": "app_ro"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": false,
+    "hasTemperature": true,
+    "hasHumidity": true,
+    "lightLux": 280.0,
+    "proximity": {
+      "kind": "ex_ctl_human",
+      "clearText": "1\n\u0000",
+      "nearText": "0\n\u0000"
+    },
+    "climate": {
+      "kind": "android_sensor",
+      "androidTempC": 23.6,
+      "androidHumidityPct": 44.0
+    }
+  },
+  "expect": {
+    "screenOffRoute": "daemon-blpower",
+    "screenOffMechanism": "helper_blpower",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 10,
+    "brightnessRequest": 155,
+    "brightnessSettingWritten": 155,
+    "brightnessMinSettingWritten": 10,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 0,
+      "kind": "none",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 280,
+    "proximity": {
+      "present": true,
+      "kind": "ex_ctl_human",
+      "polarity": "near_is_lower"
+    },
+    "climate": {
+      "kind": "android_sensor",
+      "androidTempReported": "23.6",
+      "androidHumidityReported": "44"
+    }
+  }
+}

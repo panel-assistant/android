@@ -46,14 +46,16 @@ internal class SatelliteTurnRunner(
         playback: AssistPlayback,
         onReply: (String) -> Unit,
     ): AssistOutcome {
-        val turn = voice.begin(request.wakeWordId, request.continued, request.pipelineId)
+        val turn = request.verificationTurn ?: voice.begin(
+            request.wakeWordId, request.continued, request.pipelineId, claim = request.claim,
+        )
             ?: return AssistOutcome(
                 error = AssistError(CODE_UNAVAILABLE, "Panel Assistant is not connected"),
                 turn = VoiceTurnRecord(null, null, VoiceTurnRecord.ERROR, CODE_UNAVAILABLE, null),
             )
         val listenStartNs = nanoTime()
         var listenMs: Long? = null
-        var attachment: AutoCloseable? = attachAudio(measured(withoutChime(turn), request.heardAtNs))
+        var attachment: AutoCloseable? = null
         fun stopListening() {
             if (attachment != null && listenMs == null) listenMs = (nanoTime() - listenStartNs) / 1_000_000L
             attachment?.close()
@@ -65,14 +67,29 @@ internal class SatelliteTurnRunner(
         var reply: String? = null
         var replyFinal = false
         var ended: VoiceTurnEvent.End? = null
+        // Nothing of a turn that ends this way is shown or sounded.
+        var rejected = false
         var continueConversation = false
         var error: AssistError? = null
         // Whether Home Assistant has heard that the panel is done speaking for this turn.
         var reported = false
         try {
+            attachment = attachAudio(measured(withoutChime(turn), request.heardAtNs))
             withTimeout(maxTurnMs) {
+                if (request.claim != null) {
+                    // Heard here too, so silent until Panel Assistant says which panel answers. With no word
+                    // from it the panel answers by itself; a turn lost meanwhile only reports its failure, below.
+                    val lost = withTimeoutOrNull(MAX_CLAIM_MS) { turn.awaitStart() } == false
+                    val elsewhere = turn.failure == AssistError.DUPLICATE_WAKE_UP
+                    if (elsewhere) log("wake word left to another panel in the room")
+                    if (elsewhere || !lost && !request.answer()) {
+                        rejected = true
+                        return@withTimeout
+                    }
+                    turn.release()
+                }
                 var listenDeadline: Long? = nanoTime() + maxListenMs * 1_000_000L
-                if (!withinStart(turn)) {
+                if (!withinStart(turn, (nanoTime() - listenStartNs) / 1_000_000L)) {
                     error = AssistError(CODE_NOT_STARTED, "Home Assistant did not start the voice turn")
                     return@withTimeout
                 }
@@ -82,6 +99,11 @@ internal class SatelliteTurnRunner(
                         turn.events.receive()
                     } else {
                         withTimeoutOrNull(remainingMs.coerceAtLeast(0L)) { turn.events.receive() }
+                    }
+                    // A rejected detection was never a command. Don't show a completed exchange.
+                    if (event is VoiceTurnEvent.End && event.outcome == "wake_word_rejected") {
+                        rejected = true
+                        break
                     }
                     event?.let(onEvent)
                     when (event) {
@@ -145,6 +167,7 @@ internal class SatelliteTurnRunner(
             turn.close()
         }
         val failure = error
+        if (rejected && failure == null) return AssistOutcome()
         val record = VoiceTurnRecord(
             heard = heard,
             reply = reply,
@@ -159,11 +182,17 @@ internal class SatelliteTurnRunner(
             code = if (failure != null && ended?.outcome != VoiceTurnRecord.ERROR) failure.code else ended?.code ?: failure?.code,
             listenMs = listenMs ?: if (attachment == null) null else (nanoTime() - listenStartNs) / 1_000_000L,
         )
-        return AssistOutcome(continueConversation = continueConversation && failure == null, error = failure, turn = record)
+        return AssistOutcome(
+            continueConversation = continueConversation && failure == null, error = failure, turn = record, audio = turn.takeSentAudio(),
+        )
     }
 
-    /** False when Home Assistant has not started [turn] within [maxStartMs]; a turn it refused counts as started. */
-    private suspend fun withinStart(turn: VoiceTurn): Boolean = withTimeoutOrNull(maxStartMs) { turn.awaitStart() } != null
+    /**
+     * False when Home Assistant has not started [turn] within [maxStartMs] of the microphone opening, [waitedMs] of
+     * which have gone: no longer than the turn keeps sound for. A turn it refused counts as started.
+     */
+    private suspend fun withinStart(turn: VoiceTurn, waitedMs: Long): Boolean =
+        withTimeoutOrNull(maxStartMs - waitedMs) { turn.awaitStart() } != null
 
     private fun withoutChime(consumer: PcmConsumer): PcmConsumer = object : PcmConsumer {
         override fun onFrame(frame: PcmFrame) {
@@ -199,6 +228,9 @@ internal class SatelliteTurnRunner(
         const val CODE_TIMEOUT = "timeout"
         const val CODE_NOT_STARTED = "not_started"
         const val MAX_START_MS = 4_000L
+
+        /** Panel Assistant decides within 250 ms of the first panel's claim; the rest is the network's. */
+        const val MAX_CLAIM_MS = 1_000L
         const val MAX_LISTEN_MS = 15_000L
         const val MAX_TURN_MS = 120_000L
     }

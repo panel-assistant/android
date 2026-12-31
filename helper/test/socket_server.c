@@ -101,20 +101,21 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (setenv("HAPANELD_GUARD_TEST_PARENT", argv[2], 1) != 0) return 2;
+    if (setenv("HAPANELD_TEST_WEBVIEW_DIR", argv[2], 1) != 0) return 2;
 
     sysexec_stub_reset();
     sysexec_stub_add_popen("screencap -p", "PNG\nfixture\n", 0);
     const char *verify_mode = getenv("HAPANELD_TEST_VERIFY_APK");
     if (!verify_mode || strcmp(verify_mode, "allow") == 0)
-        sysexec_stub_add_popen("verify-apk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
+        sysexec_stub_add_popen("io.panelassistant.android.helper.VerifyApk", "HAPANELD_APK_VERIFIED ALLOW\n", 0);
     else if (strcmp(verify_mode, "companion") == 0)
-        sysexec_stub_add_popen("verify-apk", "HAPANELD_APK_VERIFIED COMPANION\n", 11 << 8);
+        sysexec_stub_add_popen("io.panelassistant.android.helper.VerifyApk", "HAPANELD_APK_VERIFIED COMPANION\n", 11 << 8);
     else if (strcmp(verify_mode, "rejected") == 0)
-        sysexec_stub_add_popen("verify-apk", "", 10 << 8);
+        sysexec_stub_add_popen("io.panelassistant.android.helper.VerifyApk", "", 10 << 8);
     else if (strcmp(verify_mode, "silent") == 0)
-        sysexec_stub_add_popen("verify-apk", "", 0);
+        sysexec_stub_add_popen("io.panelassistant.android.helper.VerifyApk", "", 0);
     else if (strcmp(verify_mode, "unavailable") == 0)
-        sysexec_stub_add_popen("verify-apk", "", 20 << 8);
+        sysexec_stub_add_popen("io.panelassistant.android.helper.VerifyApk", "", 20 << 8);
     else
         return 2;
     const char *role = getenv("HAPANELD_TEST_ZIGBEE_ROLE");

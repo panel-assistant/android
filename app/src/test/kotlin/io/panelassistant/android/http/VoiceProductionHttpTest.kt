@@ -206,13 +206,13 @@ class VoiceProductionHttpTest {
         mount(catalog())
         val initial = client.get("/api/v1/voice/wake-words")
         assertEquals(HttpStatusCode.OK, initial.status)
-        assertEquals("""{"wake_words":[{"id":"okay_nabu","wake_word":"Okay Nabu","imported":false}],"downloads":[]}""", initial.bodyAsText())
+        assertEquals("""{"wake_words":[{"id":"okay_nabu","wake_word":"Okay Nabu","imported":false,"speech_check":true}],"downloads":[]}""", initial.bodyAsText())
         val imported = client.post("/api/v1/voice/wake-words") { setBody(importBody()) }
         assertEquals(HttpStatusCode.OK, imported.status)
         assertEquals("""{"id":"porch","wake_word":"Porch"}""", imported.bodyAsText())
         assertEquals(1, changed)
         val listed = client.get("/api/v1/voice/wake-words")
-        assertEquals("""{"wake_words":[{"id":"okay_nabu","wake_word":"Okay Nabu","imported":false},{"id":"porch","wake_word":"Porch","imported":true}],"downloads":[]}""", listed.bodyAsText())
+        assertEquals("""{"wake_words":[{"id":"okay_nabu","wake_word":"Okay Nabu","imported":false,"speech_check":true},{"id":"porch","wake_word":"Porch","imported":true,"speech_check":false}],"downloads":[]}""", listed.bodyAsText())
     }
 
     @Test fun `malformed and engine refused imports never announce a change`() = testApplication {
@@ -223,7 +223,7 @@ class VoiceProductionHttpTest {
         engineAccepts = false
         val rejected = client.post("/api/v1/voice/wake-words") { setBody(importBody()) }
         assertEquals(HttpStatusCode.UnprocessableEntity, rejected.status)
-        assertEquals("""{"error":"the model was not accepted by the wake-word engine"}""", rejected.bodyAsText())
+        assertEquals("""{"error":"the model was not accepted by the wake-word engine","code":"files"}""", rejected.bodyAsText())
         assertEquals(0, changed)
     }
 
@@ -267,7 +267,7 @@ class VoiceProductionHttpTest {
         val failed = client.post("/api/v1/voice/wake-words") { setBody("""{"download":"hey_donut"}""") }
 
         assertEquals(HttpStatusCode.BadGateway, failed.status)
-        assertEquals("""{"error":"the download did not complete"}""", failed.bodyAsText())
+        assertEquals("""{"error":"the download did not complete","code":"incomplete"}""", failed.bodyAsText())
         assertEquals(0, changed)
     }
 

@@ -1,5 +1,6 @@
 package io.panelassistant.android.assist
 
+import io.panelassistant.android.panelassistant.VoiceTurnEvent
 import io.panelassistant.android.assist.wakeword.LoadedWakeWordModel
 import io.panelassistant.android.assist.wakeword.MicroWakeWordModelConfig
 import io.panelassistant.android.assist.wakeword.WakeWordDetector
@@ -32,8 +33,10 @@ import io.panelassistant.android.panelassistant.PanelAssistantTransportConnectio
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -196,6 +199,7 @@ class VoiceAssistantCoordinatorTest {
         wakeEngineFactory: WakeWordEngineFactory = engineFactory,
         platformAecArmed: () -> Boolean = { false },
         playbackActive: () -> Boolean = { false },
+        voice: PanelAssistantVoice? = null,
     ) = VoiceAssistantCoordinator(
         scope = on,
         settings = { settings },
@@ -208,7 +212,7 @@ class VoiceAssistantCoordinatorTest {
         state = state,
         foregroundRetryMs = retryMs,
         maxConversationTurns = maxTurns,
-        attention = { wakeWordId -> cues += wakeWordId to state.current(); conversation.begin() },
+        attention = { wakeWordId, _ -> cues += wakeWordId to state.current(); conversation.begin() },
         onMicrophoneStatus = { statusChanges += 1 },
         checkTimeoutMs = checkTimeoutMs,
         muted = { ownerMute || (muteReader?.muted ?: muted) },
@@ -218,6 +222,7 @@ class VoiceAssistantCoordinatorTest {
         clock = { 1_700_000_000_000L },
         platformAecArmed = platformAecArmed,
         playbackActive = playbackActive,
+        voice = voice,
     )
 
     @Test
@@ -346,7 +351,7 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(listOf(MicPurpose.WAKE_WORD), heldLeases())
         assertTrue(c.listening)
         c.resumeAfterPage()
-        settleUntil { heldLeases().size > 1 }
+        staysQuiet { heldLeases().size > 1 }
         assertEquals("a second resume arms nothing more", listOf(MicPurpose.WAKE_WORD), heldLeases())
     }
 
@@ -357,7 +362,7 @@ class VoiceAssistantCoordinatorTest {
         assertTrue(c.yieldToPage())
         assertTrue("a replaced dashboard's page and the new one", c.yieldToPage())
         c.resumeAfterPage()
-        settleUntil { c.listening }
+        staysQuiet { c.listening }
         assertEquals("one page still records", emptyList<MicPurpose>(), heldLeases())
         c.resumeAfterPage()
         settleUntil { c.listening }
@@ -422,6 +427,11 @@ class VoiceAssistantCoordinatorTest {
     /** Waits for a condition but never fails on it, so the assertion that follows reports the defect. */
     private fun settleUntil(condition: () -> Boolean) = runBlocking {
         withTimeoutOrNull(2_000) { while (!condition()) kotlinx.coroutines.delay(5) }
+    }
+
+    /** As [settleUntil], for something that must not happen: long enough for it to show, not to be waited out. */
+    private fun staysQuiet(unwanted: () -> Boolean) = runBlocking {
+        withTimeoutOrNull(300) { while (!unwanted()) kotlinx.coroutines.delay(5) }
     }
 
     /** Waits for the in-flight run to unwind, so a phase can be asserted rather than waited for. */
@@ -496,11 +506,11 @@ class VoiceAssistantCoordinatorTest {
             sounding?.complete(Unit)
             awaitRunFinished(c)
         }
-        settleUntil { c.listening }
+        if (live) settleUntil { c.listening } else staysQuiet { c.listening }
         val listening = c.listening
         // With no other start event, the owner saying the wake word is what has to start a turn.
         engines.lastOrNull()?.fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
-        settleUntil { runners.isNotEmpty() }
+        if (live) settleUntil { runners.isNotEmpty() } else staysQuiet { runners.isNotEmpty() }
         return listening to runners.isNotEmpty()
     }
 
@@ -519,6 +529,7 @@ class VoiceAssistantCoordinatorTest {
             volume = { error("no volume is read for an announcement") },
             mainHandler = { error("no handler is read for an announcement") },
             reconfigure = {},
+            ownSound = { error("no call is answered by an announcement") },
         )
         io.panelassistant.android.ServiceVoiceAudio::class.java.getDeclaredField("voice").apply { isAccessible = true }.set(service, c)
         service.buildAnnouncements()
@@ -698,6 +709,24 @@ class VoiceAssistantCoordinatorTest {
         mic.speakForCheck(live = true)
         settleUntil { engines.isNotEmpty() }
         assertEquals(MicrophoneStatus(MicrophonePresence.UNPROVEN, MicrophoneCheck.PASSED), c.microphoneStatus())
+    }
+
+    @Test
+    fun `a panel muted again before an announcement ends is not checked`() {
+        presence = MicrophonePresence.UNPROVEN
+        muted = true
+        sounding = CompletableDeferred()
+        val c = coordinator()
+        c.start()
+        c.announce(VoiceAnnouncement("message.mp3", null, listenAfter = false) {})
+        settleUntil { "message.mp3" in played }
+        muted = false
+        c.microphoneMuteChanged()
+        muted = true
+        c.microphoneMuteChanged()
+        sounding?.complete(Unit)
+        awaitRunFinished(c)
+        assertTrue(mic.leases.isEmpty())
     }
 
     @Test
@@ -1178,7 +1207,7 @@ class VoiceAssistantCoordinatorTest {
         }
         val c = coordinator(wakeEngineFactory = MicroWakeWordEngineFactory(load = { id ->
             if (id == model.id) LoadedWakeWordModel(model, scorer) else null
-        }))
+        }, speechHolds = { emptySet() }))
         val frameNs = 10_000_000L
         fun sayPhrase(atNs: Long) {
             mic.pushFrame(phrase, timestampNs = atNs)
@@ -1209,6 +1238,51 @@ class VoiceAssistantCoordinatorTest {
         val second = awaitRunner(1)
         assertEquals(VoiceTurnRequest(model.id, heardAtNs = secondPhraseNs + frameNs), second.requests.single())
         second.release.complete(AssistOutcome())
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a wake word set to require speech starts no turn on noise, starts one when spoken, and follows the setting`() {
+        class Scripted(var next: Int = 0) : WakeWordScorer {
+            override fun score(samples: ShortArray, count: Int) = next
+            override fun reset() = Unit
+            override fun close() = Unit
+        }
+        val wake = Scripted()
+        val speech = Scripted()
+        var requireSpeech = setOf("hey_jarvis")
+        val c = coordinator(wakeEngineFactory = MicroWakeWordEngineFactory(
+            load = { id -> LoadedWakeWordModel(model(id, id, window = 2), wake) },
+            speechModel = { LoadedWakeWordModel(model("vad", "vad", window = 2).copy(probabilityCutoff = 0.5f), speech) },
+            speechHolds = { requireSpeech },
+        ))
+        settings = settings.copy(wakeWords = listOf("hey_jarvis"))
+        var frame = 0L
+        fun hear(frames: Int, wakeScore: Int, speechScore: Int) {
+            wake.next = wakeScore
+            speech.next = speechScore
+            repeat(frames) { mic.pushFrame(timestampNs = frame++ * 10_000_000L) }
+        }
+
+        c.start()
+        hear(frames = 150, wakeScore = 0, speechScore = 0)
+        hear(frames = 20, wakeScore = 255, speechScore = 0)
+        assertFalse("noise nobody speaks starts no turn", c.running)
+        hear(frames = 20, wakeScore = 0, speechScore = 0)
+
+        hear(frames = 5, wakeScore = 0, speechScore = 255)
+        hear(frames = 2, wakeScore = 255, speechScore = 255)
+        assertEquals("hey_jarvis", awaitRunner(0).requests.single().wakeWordId)
+        runners[0].release.complete(AssistOutcome())
+        awaitRunFinished(c)
+
+        // The owner clears the setting: the service starts the listener afresh, and noise wakes it again.
+        requireSpeech = emptySet()
+        c.start()
+        hear(frames = 150, wakeScore = 0, speechScore = 0)
+        hear(frames = 2, wakeScore = 255, speechScore = 0)
+        assertEquals("hey_jarvis", awaitRunner(1).requests.single().wakeWordId)
+        runners[1].release.complete(AssistOutcome())
         awaitRunFinished(c)
     }
 
@@ -1319,6 +1393,21 @@ class VoiceAssistantCoordinatorTest {
         assertEquals(VoiceConversation.Phase.MISSED, card?.phase)
         assertEquals("a failed exchange has no step under way", null, card?.current)
         assertEquals(VoiceConversation.LEAVE_MIN_MS, card?.leaveAtMs)
+
+        conversation.begin()
+        conversation.event(VoiceTurnEvent.Transcript("open the door"))
+        conversation.state(VoiceState.ERROR)
+        assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
+        assertEquals("a hint stands in for the missing answer, with time to read it",
+            VoiceConversation.FAILED_HINT_MS, conversation.card?.leaveAtMs)
+
+        conversation.begin()
+        conversation.event(VoiceTurnEvent.Transcript("open the door"))
+        conversation.event(VoiceTurnEvent.Play("http://ha.invalid/reply.mp3", continueConversation = false))
+        conversation.state(VoiceState.ERROR)
+        assertEquals(VoiceConversation.Phase.FAILED, conversation.card?.phase)
+        assertEquals("an answer came back, so the card must not say none did", false, conversation.card?.unanswered)
+        assertEquals(VoiceConversation.LEAVE_MIN_MS, conversation.card?.leaveAtMs)
     }
 
     /** Panel Assistant's end of the voice link, played from the test thread as the session loop plays it. */
@@ -1330,8 +1419,12 @@ class VoiceAssistantCoordinatorTest {
             override suspend fun send(text: String) = Unit
             override suspend fun receive(timeoutMs: Long): String? = null
             override suspend fun close() = Unit
-            override suspend fun sendBinary(bytes: ByteArray) = Unit
+            override suspend fun sendBinary(bytes: ByteArray) {
+                heard += bytes
+            }
         }
+        /** Every audio frame Home Assistant received, each behind its one-byte handler. */
+        val heard = java.util.concurrent.CopyOnWriteArrayList<ByteArray>()
 
         init {
             voice.open(connection, "session", "https://ha.example")
@@ -1341,21 +1434,36 @@ class VoiceAssistantCoordinatorTest {
             while (true) add(JSONObject(voice.next(nextId++) ?: return@buildList))
         }
 
-        /** Wait for the panel to ask for a turn, give it a handler, and return the turn's id. */
-        fun turn(): Long = runBlocking {
+        /** Wait for the panel to ask for a turn. */
+        fun asked(): JSONObject = runBlocking {
             withTimeout(2_000) {
-                var id: Long? = null
-                while (id == null) {
-                    id = drain().lastOrNull { it.optString("type") == PanelAssistantVoice.COMMAND_VOICE_RUN }?.getLong("id")
-                    if (id == null) kotlinx.coroutines.delay(5)
+                var run: JSONObject? = null
+                while (run == null) {
+                    run = drain().lastOrNull { it.optString("type") == PanelAssistantVoice.COMMAND_VOICE_RUN }
+                    if (run == null) kotlinx.coroutines.delay(5)
                 }
-                voice.onFrame(
-                    JSONObject().put("id", id).put("type", "result").put("success", true)
-                        .put("result", JSONObject().put("handler_id", 5)),
-                    helloId,
-                )
-                id
+                run
             }
+        }
+
+        /** Let the panel take the turn, or say that another panel answers it. */
+        fun answer(id: Long, elsewhere: Boolean = false) {
+            val result = JSONObject().put("id", id).put("type", "result").put("success", !elsewhere)
+            if (elsewhere) {
+                result.put("error", JSONObject().put("code", "duplicate_wake_up_detected").put("message", "Another panel answers."))
+            } else {
+                result.put("result", JSONObject().put("handler_id", 5))
+            }
+            voice.onFrame(result, helloId)
+        }
+
+        /** Wait for the panel to ask for a turn, give it a handler, and return the turn's id. */
+        fun turn(): Long = asked().getLong("id").also { answer(it) }
+
+        /** Panel Assistant names the wake words another panel in the room listens for. */
+        fun share(vararg words: String) {
+            val event = JSONObject().put("kind", "voice_shared_wake_words").put("wake_words", org.json.JSONArray(words.toList()))
+            voice.onFrame(JSONObject().put("id", helloId).put("type", "event").put("event", event), helloId)
         }
 
         fun event(id: Long, kind: String, vararg fields: Pair<String, Any>) {
@@ -1368,7 +1476,96 @@ class VoiceAssistantCoordinatorTest {
     /** A coordinator running the service's own turn runner against [side], with the card following it. */
     private fun shownCoordinator(side: PanelAssistantSide): VoiceAssistantCoordinator {
         state.setChangeListener { conversation.state(state.current()) }
-        return coordinator(runner = { satelliteTurnRunner(side.voice, {}, conversation) }).also { it.start() }
+        return coordinator(runner = { satelliteTurnRunner(side.voice, {}, conversation) }, voice = side.voice).also { it.start() }
+    }
+
+    private val sharedWake = WakeWordActivation("okay_nabu", "okay nabu", probability = 0.98f, aboveFloorDb = 24.53f)
+
+    @Test
+    fun `a wake word another panel in the room listens for is answered only once this panel is picked`() {
+        val side = PanelAssistantSide()
+        val phases = CopyOnWriteArrayList<VoiceState>()
+        val c = shownCoordinator(side)
+        state.setChangeListener { phases += state.current() }
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+
+        val run = side.asked()
+        assertEquals(24.5, run.getJSONObject("wake_claim").getDouble("level"), 0.0)
+        assertEquals(0.98, run.getJSONObject("wake_claim").getDouble("score"), 0.0)
+        assertTrue("the panel sounds nothing while it waits: $cues", cues.isEmpty())
+        assertTrue("and shows nothing: $phases", phases.isEmpty())
+
+        side.answer(run.getLong("id"))
+        awaitState(VoiceState.LISTENING)
+        assertEquals(listOf("okay_nabu"), cues.map { it.first })
+        side.event(run.getLong("id"), "end")
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a panel that is not picked goes back to listening without a sign of it`() {
+        val side = PanelAssistantSide()
+        val phases = CopyOnWriteArrayList<VoiceState>()
+        val c = shownCoordinator(side)
+        state.setChangeListener { phases += state.current() }
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+        side.answer(side.asked().getLong("id"), elsewhere = true)
+        awaitRunFinished(c)
+
+        assertTrue("it sounded: $cues", cues.isEmpty())
+        assertTrue("it showed: $phases", phases.isEmpty())
+        assertNull("another panel's command is not this panel's last", c.diagnostics().lastCommand)
+        assertTrue("none of the room's sound left the panel", side.heard.isEmpty())
+
+        // The next one is this panel's: it is listening again.
+        engines.single().fireAfterTurn(sharedWake)
+        side.answer(side.asked().getLong("id"))
+        awaitState(VoiceState.LISTENING)
+    }
+
+    @Test
+    fun `a wake word no other panel shares is answered at once`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        side.share("hey_jarvis")
+        engines.single().onActivation(sharedWake)
+        awaitState(VoiceState.LISTENING)
+        assertEquals(1, cues.size)
+        val run = side.asked()
+        assertFalse(run.has("wake_claim"))
+        side.answer(run.getLong("id"))
+        side.event(run.getLong("id"), "end")
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a panel muted while it waits leaves the wake word to the others`() {
+        val side = PanelAssistantSide()
+        val c = coordinator(voice = side.voice)
+        c.start()
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+        val waiting = awaitRunner(0)
+        ownerMute = true
+        c.microphoneMuteChanged()
+        assertNotNull("its turn ends at once", runBlocking { withTimeoutOrNull(2_000) { waiting.finished.await() } })
+    }
+
+    @Test
+    fun `a panel picked just as it is muted does not start listening`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        side.share("okay_nabu")
+        engines.single().onActivation(sharedWake)
+        val run = side.asked()
+        // The pick arrives before the coordinator has been told of the mute.
+        ownerMute = true
+        side.answer(run.getLong("id"))
+        awaitRunFinished(c)
+        assertTrue("it cued a listen that does not come", cues.isEmpty())
+        assertEquals(VoiceState.IDLE, state.current())
     }
 
     /**
@@ -1402,6 +1599,50 @@ class VoiceAssistantCoordinatorTest {
         settings = settings.copy(enabled = false)
         c.start()
         assertNull("voice off forgets what was heard", c.diagnostics().lastCommand)
+    }
+
+    @Test
+    fun `the last command plays back exactly as Home Assistant got it, until the next command starts or voice goes off`() {
+        val side = PanelAssistantSide()
+        settings = settings.copy(micGainDb = 6)
+        val c = shownCoordinator(side)
+        fun command(level: Short): ByteArray {
+            engines.last().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu", probability = 0.99f))
+            val id = side.turn()
+            settleUntil { state.current() == VoiceState.LISTENING }
+            assertNull("the command before it is gone as this one starts", c.commandAudio())
+            assertEquals(false, c.diagnostics().lastCommandAudio)
+            side.heard.clear()
+            repeat(3) { mic.pushFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { level }) }
+            settleUntil { side.heard.size == 3 }
+            side.event(id, "listen_end")
+            // An empty payload ends the audio; nothing said after it is part of the command.
+            settleUntil { side.heard.any { it.size == 1 } }
+            mic.pushFrame(ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { 77 })
+            side.event(id, "end", "outcome" to "action_done")
+            awaitRunFinished(c)
+            return requireNotNull(c.commandAudio()).pcm
+        }
+
+        val first = command(100)
+        val sent = side.heard.filter { it.size > 1 }.map { it.drop(1) }.flatten().toByteArray()
+        assertEquals(3 * MicrophoneSource.SAMPLES_PER_FRAME * 2, first.size)
+        assertArrayEquals("what is kept is what was sent, the gain included", sent, first)
+        assertTrue(first[0].toInt() and 0xff > 100)
+        assertEquals(c.diagnostics().lastCommand?.at, c.commandAudio()?.at)
+        assertEquals(true, c.diagnostics().lastCommandAudio)
+
+        side.share("okay_nabu")
+        engines.last().fireAfterTurn(sharedWake)
+        side.answer(side.asked().getLong("id"), elsewhere = true)
+        awaitRunFinished(c)
+        assertArrayEquals("a command another panel answered replaces nothing", first, c.commandAudio()?.pcm)
+        side.share()
+
+        assertFalse("the next command replaces it", command(50).contentEquals(first))
+        settings = settings.copy(enabled = false)
+        c.start()
+        assertNull("voice off forgets it", c.commandAudio())
     }
 
     @Test
@@ -1592,6 +1833,105 @@ class VoiceAssistantCoordinatorTest {
         awaitRunFinished(c)
     }
 
+    /** What the card's touch does, on the service's own turn runner: [VoiceOverlays] calls exactly this. */
+    private fun tapCard(c: VoiceAssistantCoordinator) {
+        if (conversation.close()) c.endTurn()()
+    }
+
+    @Test
+    fun `a tap on the card ends the turn while it listens, thinks or replies, and the wake word hears again`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        val phases = listOf(VoiceState.LISTENING, VoiceState.PROCESSING, VoiceState.RESPONDING)
+        for ((index, phase) in phases.withIndex()) {
+            if (index > 0) engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
+            val turn = side.turn()
+            if (phase != VoiceState.LISTENING) {
+                side.event(turn, "listen_end")
+                side.event(turn, "transcript", "text" to "What is the weather")
+            }
+            if (phase == VoiceState.RESPONDING) {
+                sounding = CompletableDeferred()
+                side.event(turn, "play", "url" to "/api/tts_proxy/x.mp3", "continue_conversation" to true)
+            }
+            awaitState(phase)
+            tapCard(c)
+            settleUntil { !c.running }
+            assertFalse("$phase: the turn ended", c.running)
+            assertEquals("$phase", VoiceState.IDLE, state.current())
+            assertNull("$phase: the card went with it", conversation.card)
+            assertTrue("$phase: no capture is left for the turn", mic.leases.none { it.purpose == MicPurpose.ASSIST && !it.closed })
+            assertTrue("$phase: the wake word hears again", c.listening && !mic.leases.first().paused)
+        }
+        assertEquals("the question's follow-up never listened", phases.size, cues.size)
+    }
+
+    /** The tap's work runs a moment later, off the main thread: a message that arrives in between is not its business. */
+    @Test
+    fun `a tap ends only the exchange it was on, whenever its work runs`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        for (playing in listOf(false, true)) {
+            if (playing) engines.single().fireAfterTurn(WakeWordActivation("okay_nabu", "okay nabu"))
+            side.turn()
+            awaitState(VoiceState.LISTENING)
+            assertTrue(conversation.close())
+            val endTapped = c.endTurn()
+            sounding = CompletableDeferred()
+            val stopped = CompletableDeferred<Boolean>()
+            c.announce(VoiceAnnouncement("notice-$playing.mp3", null, listenAfter = false) { stopped.complete(it) })
+            if (playing) settleUntil { "notice-true.mp3" in played }
+            endTapped()
+            settleUntil { "notice-$playing.mp3" in played }
+            assertTrue("the message plays on", c.running && !stopped.isCompleted)
+            sounding?.complete(Unit)
+            assertFalse("and is reported as heard", runBlocking { withTimeout(2_000) { stopped.await() } })
+            awaitRunFinished(c)
+        }
+    }
+
+    @Test
+    fun `the Stop Assist gesture ends a turn, and an announcement too`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        side.turn()
+        awaitState(VoiceState.LISTENING)
+        c.stopAssist()
+        awaitRunFinished(c)
+        assertTrue("the wake word hears again", c.listening && !mic.leases.first().paused)
+        sounding = CompletableDeferred()
+        val stopped = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("notice.mp3", null, listenAfter = false) { stopped.complete(it) })
+        settleUntil { "notice.mp3" in played }
+        c.stopAssist()
+        assertTrue("reported as stopped", runBlocking { withTimeout(2_000) { stopped.await() } })
+        awaitRunFinished(c)
+    }
+
+    @Test
+    fun `a tap on a card whose exchange is over only closes it`() {
+        val side = PanelAssistantSide()
+        val c = shownCoordinator(side)
+        engines.single().onActivation(WakeWordActivation("okay_nabu", "okay nabu"))
+        val turn = side.turn()
+        side.event(turn, "transcript", "text" to "Turn on the lights")
+        side.event(turn, "end")
+        awaitRunFinished(c)
+        // An announcement plays under the finished card: the tap is not for it.
+        sounding = CompletableDeferred()
+        val stopped = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("notice.mp3", null, listenAfter = false) { stopped.complete(it) })
+        settleUntil { "notice.mp3" in played }
+        tapCard(c)
+        assertNull(conversation.card)
+        assertTrue("the announcement plays on", c.running)
+        sounding?.complete(Unit)
+        assertFalse(runBlocking { withTimeout(2_000) { stopped.await() } })
+    }
+
     @Test
     fun `an error outside a conversation, such as a failed microphone check, shows no card`() {
         state.setChangeListener { conversation.state(state.current()) }
@@ -1610,7 +1950,7 @@ class VoiceAssistantCoordinatorTest {
         var ripples = 0
         try {
             VoiceAttention.ripple = { ripples++ }
-            VoiceAttention.cue("okay_nabu", playChime = false)
+            VoiceAttention.cue("okay_nabu", chimeEnabled = false)
             assertTrue(VoiceAttention.chime.isEmpty())
             assertEquals(1, ripples)
             assertEquals(VoiceConversation.Phase.LISTENING, VoiceAttention.conversation.card?.phase)
@@ -1623,14 +1963,17 @@ class VoiceAssistantCoordinatorTest {
 
     @Test
     fun `only a successfully played sound masks its duration and room tail`() {
-        var plays = 0
-        fun window(enabled: Boolean, success: Boolean) =
-            VoiceAttention.wakeChimeWindow(enabled, 946_000_000L, { 10L }) { plays++; success }
-        assertEquals(10L..1_046_000_010L, window(true, true))
-        assertTrue(window(false, true).isEmpty())
-        assertEquals(1, plays)
-        assertTrue(window(true, false).isEmpty())
-        assertEquals(2, plays)
+        WakeSoundRig(durationNs = 946_000_000L).use { rig ->
+            fun cued(enabled: Boolean, audible: Boolean): LongRange {
+                rig.audible(audible)
+                VoiceAttention.cue("okay_nabu", chimeEnabled = enabled)
+                return rig.takeChime()
+            }
+            val window = cued(enabled = true, audible = true)
+            assertEquals(1_046_000_000L, window.last - window.first)
+            assertTrue("switched off", cued(enabled = false, audible = true).isEmpty())
+            assertTrue("refused by the panel", cued(enabled = true, audible = false).isEmpty())
+        }
     }
 
     @Test
@@ -2101,6 +2444,23 @@ class VoiceAssistantCoordinatorTest {
     }
 
     @Test
+    fun `a conversation whose question could not be played does not listen for an answer`() {
+        sounding = CompletableDeferred<Unit>().apply {
+            completeExceptionally(AssistPlaybackException(message = "audio download failed"))
+        }
+        val c = coordinator()
+        c.start()
+        val done = CompletableDeferred<Boolean>()
+        c.announce(VoiceAnnouncement("question.mp3", null, listenAfter = true) { done.complete(it) })
+        runBlocking { withTimeout(2_000) { done.await() } }
+        settleUntil { !c.running || runners.isNotEmpty() }
+        assertEquals(listOf("question.mp3"), played)
+        assertTrue("nobody heard a question, so nothing listens", runners.isEmpty())
+        assertEquals("only the wake word holds the microphone", listOf(MicPurpose.WAKE_WORD), heldLeases())
+        assertEquals(VoiceState.IDLE, state.current())
+    }
+
+    @Test
     fun `start conversation listens after the announcement, with no wake word`() {
         val c = coordinator()
         c.start()
@@ -2271,7 +2631,7 @@ class VoiceAssistantCoordinatorTest {
             settings = { settings },
             microphone = { MicrophonePresence.PROVEN },
             source = { fanout },
-            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }),
+            engineFactory = MicroWakeWordEngineFactory(load = { id -> if (id == wake.id) LoadedWakeWordModel(wake, scorer) else null }, log = { logs += it }, speechHolds = { emptySet() }),
             runnerFactory = { ScriptedRunner().also(runners::add) },
             playback = playback,
             foregroundMicrophone = { true },
@@ -2376,7 +2736,7 @@ class VoiceAssistantCoordinatorTest {
     }
 
     /** How a turn ends; every ending hands the microphone back to the wake word the same way. */
-    private enum class TurnEnding { ANSWERED, NOT_UNDERSTOOD, FAILED, DUPLICATE, REPLACED_BY_ANNOUNCEMENT, STOP_WORD }
+    private enum class TurnEnding { ANSWERED, NOT_UNDERSTOOD, FAILED, DUPLICATE, REPLACED_BY_ANNOUNCEMENT, STOP_WORD, TAPPED }
 
     private fun ListenerRig.end(turn: ScriptedRunner, ending: TurnEnding) {
         when (ending) {
@@ -2389,6 +2749,7 @@ class VoiceAssistantCoordinatorTest {
                 c.announce(VoiceAnnouncement("notice.mp3", null, listenAfter = false) { announced.complete(Unit) })
                 runBlocking { withTimeout(2_000) { announced.await() } }
             }
+            TurnEnding.TAPPED -> c.endTurn()()
             TurnEnding.STOP_WORD -> {
                 // The reply plays until something stops it; the owner says the stop word over it.
                 sounding = CompletableDeferred()
@@ -2432,6 +2793,7 @@ class VoiceAssistantCoordinatorTest {
     @Test fun `a duplicate wake turn leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.DUPLICATE)
     @Test fun `a turn an announcement replaced leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.REPLACED_BY_ANNOUNCEMENT)
     @Test fun `a turn the stop word ended leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.STOP_WORD)
+    @Test fun `a turn a tap ended leaves the wake word nothing to fire on`() = quietAfter(TurnEnding.TAPPED)
 
     /** Clearing what the listener held must not make it deaf: the phrase said as a reply ends still wakes it. */
     @Test

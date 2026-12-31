@@ -1,14 +1,18 @@
 package io.panelassistant.android.control
 
+import android.util.Log
 import android.view.KeyEvent
 import io.panelassistant.android.input.PanelAccessibilityService
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.AccessibilityTapResult
 import io.panelassistant.android.platform.BuiltinDashboardSnapshot
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DashboardSnapshotCapture
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.HelperClient
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 
 /**
@@ -31,10 +35,16 @@ internal class InteractiveController(
     private val accessibility: AccessibilityActions = PanelAccessibilityService,
     private val dashboardSnapshot: DashboardSnapshotCapture = BuiltinDashboardSnapshot(),
     private val allowSuFallback: Boolean = true,
+    /** Android's own display sleeps. A capture then succeeds with a blank picture, so it counts as none. */
+    private val displayAsleep: () -> Boolean = { false },
+    private val log: (String) -> Unit = { Log.w(TAG, it) },
 ) {
     private val screenshotLock = ReentrantLock(true)
 
-    fun screenshot(): ByteArray? = screenshotWithRoute()?.value
+    /** Causes of a missing picture already logged; a picture that succeeds clears them. */
+    private val loggedFailures = ConcurrentHashMap.newKeySet<String>()
+
+    fun screenshot(waitForInFlightMs: Long = 0L): ByteArray? = screenshotWithRoute(waitForInFlightMs)?.value
 
     /**
      * Capture one screenshot and retain the route that supplied it. Ordinary screenshot requests keep
@@ -54,15 +64,38 @@ internal class InteractiveController(
             }
             val accessibility = accessibilityCapture()
             val snapshot = dashboardSnapshotCapture()
-            if (canSu) ShortOperationRouter.value(su, helper, accessibility, snapshot)
-            else if (allowSuFallback) ShortOperationRouter.value(helper, su, accessibility, snapshot)
-            else ShortOperationRouter.value(helper, accessibility, snapshot)
+            if (canSu) capture(su, helper, accessibility, snapshot)
+            else if (allowSuFallback) capture(helper, su, accessibility, snapshot)
+            else capture(helper, accessibility, snapshot)
         }
     }
 
-    /** Whether any capture route can serve a screenshot on this panel; root routes are [rootReady]'s to say. */
+    /** Try [attempts] in order. When none gives a picture, log the routes and how long each took, once for
+     * each set of routes until a picture succeeds, so a polling reader cannot fill the log. */
+    private fun capture(vararg attempts: ValueAttempt<ByteArray>): RoutedValue<ByteArray>? {
+        if (displayAsleep()) return null
+        val tried = mutableListOf<String>()
+        val timed = attempts.map { attempt ->
+            ValueAttempt(attempt.route) {
+                val startedNs = System.nanoTime()
+                attempt.execute().also { tried += "${attempt.route} ${(System.nanoTime() - startedNs) / 1_000_000} ms" }
+            }
+        }
+        val picture = ShortOperationRouter.value(*timed.toTypedArray())
+        if (displayAsleep()) return null
+        if (picture != null) loggedFailures.clear()
+        else logFailure(cause = attempts.joinToString { it.route.name }, detail = tried.joinToString())
+        return picture
+    }
+
+    private fun logFailure(cause: String, detail: String = cause) {
+        if (loggedFailures.add(cause)) log("no picture of the screen: $detail")
+    }
+
+    /** Whether any capture route can serve a screenshot on this panel. [rootReady] is only what this process
+     * has already seen, so after an app start a profile known to have su is asked rather than ruled out. */
     fun screenshotReady(rootReady: Boolean): Boolean =
-        rootReady || accessibility.canScreenshot() || dashboardSnapshot.canOffer()
+        rootReady || canSu || accessibility.canScreenshot() || dashboardSnapshot.canOffer()
 
     private fun accessibilityCapture() = ValueAttempt(PrivilegeRoute.ACCESSIBILITY) {
         accessibility.screenshot(ACCESSIBILITY_CAPTURE_TIMEOUT_MS)?.takeUnless { it.isEmpty() }
@@ -94,7 +127,7 @@ internal class InteractiveController(
                         ?.takeUnless { it.isEmpty() }
                 }
             }
-            ShortOperationRouter.value(attempt)
+            capture(attempt)
         }
 
     private inline fun <T> withScreenshotLock(waitForInFlightMs: Long, block: () -> T): T? {
@@ -104,7 +137,10 @@ internal class InteractiveController(
             Thread.currentThread().interrupt()
             false
         }
-        if (!acquired) return null
+        if (!acquired) {
+            logFailure("an earlier picture is still being taken")
+            return null
+        }
         return try {
             block()
         } finally {
@@ -117,7 +153,13 @@ internal class InteractiveController(
     /** Whether a screenshot route is available on this panel: root, the helper, accessibility capture,
      *  or stable in-app dashboard snapshot support (actual PixelCopy capture stays foreground-gated). */
     fun canView(builtinDashboard: Boolean): Boolean =
-        (suAllowed() && root.observedUsable()) || accessibility.canScreenshot() || daemon.available() || dashboardSnapshot.canOffer(builtinDashboard)
+        displayCaptureReady() || dashboardSnapshot.canOffer(builtinDashboard)
+
+    /** [canView] as of now: a panel that can only copy its own dashboard window needs that window in front. */
+    fun canCapture(): Boolean = displayCaptureReady() || dashboardSnapshot.canCapture()
+
+    private fun displayCaptureReady(): Boolean =
+        (suAllowed() && root.observedUsable()) || accessibility.canScreenshot() || daemon.available()
 
     /** Whether the one route [tapOnceWithRoute] uses is live: su on a su profile, otherwise the accessibility service. */
     fun canControl(): Boolean = if (canSu) root.observedUsable() else accessibility.connected()
@@ -142,10 +184,12 @@ internal class InteractiveController(
         if (!validCoordinates(x, y)) return null
         val xi = x.toInt()
         val yi = y.toInt()
-        return routeInput(
-            su = { root.run("input tap $xi $yi") },
-            accessibility = { accessibility.tap(xi, yi) },
-        )
+        return issuingTap {
+            routeInput(
+                su = { root.run("input tap $xi $yi") },
+                accessibility = { accessibility.tap(xi, yi) },
+            )
+        }
     }
 
     /** Select one input transport and make one side-effecting attempt. This deliberately gives up
@@ -159,7 +203,34 @@ internal class InteractiveController(
         } else {
             EffectAttempt(PrivilegeRoute.ACCESSIBILITY) { accessibility.tap(xi, yi) }
         }
-        return ShortOperationRouter.effect(attempt)
+        return issuingTap { ShortOperationRouter.effect(attempt) }
+    }
+
+    /**
+     * Replay one tap from the bottom overlay strip over another app. Uses the accessibility service
+     * first whenever it is connected, falling back to a single root attempt only when accessibility is
+     * disconnected or refused the gesture before dispatch. An accepted-but-unconfirmed accessibility
+     * gesture never falls through to root, so a replayed tap can never be sent twice.
+     */
+    fun replayStripTapWithRoute(x: Float, y: Float): PrivilegeRoute? {
+        if (!validCoordinates(x, y)) return null
+        val xi = x.toInt()
+        val yi = y.toInt()
+        return issuingTap {
+            if (accessibility.connected()) {
+                when (accessibility.tapDispatch(xi, yi)) {
+                    AccessibilityTapResult.COMPLETED -> return@issuingTap PrivilegeRoute.ACCESSIBILITY
+                    AccessibilityTapResult.SUBMITTED_UNCONFIRMED -> return@issuingTap null
+                    AccessibilityTapResult.NOT_DISPATCHED -> Unit
+                }
+            }
+            if (suAllowed() && root.runSingleAttempt("input tap $xi $yi")) PrivilegeRoute.SU else null
+        }
+    }
+
+    private inline fun <T> issuingTap(tap: () -> T): T {
+        tapsInFlight.incrementAndGet()
+        return try { tap() } finally { tapsInFlight.decrementAndGet() }
     }
 
     private fun validCoordinates(x: Float, y: Float): Boolean =
@@ -182,8 +253,13 @@ internal class InteractiveController(
         else ShortOperationRouter.effect(accessibilityAttempt)
     }
 
-    private companion object {
-        const val MAX_SCREENSHOT_BYTES = 32L * 1024 * 1024
-        const val ACCESSIBILITY_CAPTURE_TIMEOUT_MS = 3_000L
+    companion object {
+        private const val TAG = "ha-paneld/screenshot"
+        private const val MAX_SCREENSHOT_BYTES = 32L * 1024 * 1024
+        private const val ACCESSIBILITY_CAPTURE_TIMEOUT_MS = 3_000L
+        private val tapsInFlight = AtomicInteger()
+
+        /** A tap this app issued, for Home Assistant or a navigation bar, is on its way: a touch now may be no person's. */
+        val tapping: Boolean get() = tapsInFlight.get() > 0
     }
 }

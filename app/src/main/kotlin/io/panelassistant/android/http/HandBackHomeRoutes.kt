@@ -34,6 +34,8 @@ internal data class HandBackHomeRouteDependencies(
     /** Record that something outside the app disabled `pkg`, so hand-back can reverse it later. */
     val recordTamed: (pkg: String) -> HandBackHomePolicy.RecordOutcome,
     val restoreVendorBrightness: () -> String = { "untouched" },
+    /** Clear PA-managed WebView launch options after confirmed handover; returns false if cleanup failed. */
+    val clearWebViewLaunchOptions: () -> Boolean = { true },
 )
 
 
@@ -68,6 +70,19 @@ internal fun Route.handBackHomeRoutes(dependencies: HandBackHomeRouteDependencie
                         return@post
                     }
                     val outcome = result.outcome
+                    if (outcome.homeHandedTo != null) {
+                        val cleared = withContext(Dispatchers.IO) {
+                            runCatching { dependencies.clearWebViewLaunchOptions() }.getOrDefault(false)
+                        }
+                        if (!cleared) {
+                            call.respondText(
+                                """{"ok":false,"error":"webview-launch-options-unrestored"}""",
+                                ContentType.Application.Json,
+                                HttpStatusCode.Conflict,
+                            )
+                            return@post
+                        }
+                    }
                     call.respondText(
                         buildString {
                             append("""{"ok":""").append(outcome.complete)
@@ -157,6 +172,7 @@ internal fun handBackHomeDependencies(
     setHome: (String) -> Boolean,
     ownPackage: () -> String,
     restorePort: (io.panelassistant.android.device.DeviceProfile?) -> Int? = ::vendorBrightnessRestorePort,
+    clearWebViewLaunchOptions: () -> Boolean = { true },
 ): HandBackHomeRouteDependencies =
     HandBackHomeRouteDependencies(
         profileKnownPackages = profileKnownPackages,
@@ -169,6 +185,7 @@ internal fun handBackHomeDependencies(
                 ownPackage = ownPackage(),
             ).handBack(profileKnown)
         },
+        clearWebViewLaunchOptions = clearWebViewLaunchOptions,
         restoreVendorBrightness = {
             synchronized(io.panelassistant.android.platform.LocalRpcVendorScreen.CUSTODY_LOCK) {
                 restorePort(config.profile)?.let { port ->
@@ -176,16 +193,21 @@ internal fun handBackHomeDependencies(
                         .restoreBrightness()
                 } ?: config.vendorBrightnessCustody().let { custody ->
                     val state = custody.read()
-                    val autoDimState = custody.readAutoDim()
-                    val autoDimHasActive = autoDimState != null &&
-                        autoDimState !in listOf("pending", "untouched", "restored:untouched")
-                    if (autoDimHasActive) {
+                    val optionalStates = listOf(custody.readAutoDim(), custody.readScreenSaver(), custody.readAutoOff())
+                    val optionalHasActive = optionalStates.any { saved ->
+                        saved != null && saved !in listOf("pending", "untouched", "restored:untouched")
+                    }
+                    fun fenceOptional(): Boolean =
+                        custody.writeAutoDim("restored:untouched") &&
+                            custody.writeScreenSaver("restored:untouched") &&
+                            custody.writeAutoOff("restored:untouched")
+                    if (optionalHasActive) {
                         "unrestored"
                     } else when (state) {
                         null, "pending", "restored:untouched" ->
-                            if (custody.write("restored:untouched") && custody.writeAutoDim("restored:untouched")) "untouched" else "unrestored"
+                            if (custody.write("restored:untouched") && fenceOptional()) "untouched" else "unrestored"
                         "unknown", "restoring:unknown" ->
-                            if (custody.write("restoring:unknown") && custody.writeAutoDim("restored:untouched")) "unknown" else "unrestored"
+                            if (custody.write("restoring:unknown") && fenceOptional()) "unknown" else "unrestored"
                         else -> "unrestored"
                     }
                 }

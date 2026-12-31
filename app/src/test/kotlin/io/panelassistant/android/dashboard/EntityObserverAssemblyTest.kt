@@ -265,6 +265,24 @@ class EntityObserverAssemblyTest {
         """.trimIndent())
     }
 
+    @Test fun aDashboardSavedWhileItsOldCardsStillDrawKeepsReportingWithoutAPageReload() {
+        val assembly = JSONObject.quote(script(accessOnly = true))
+        node("""
+            const f=fixture();vm.runInContext($assembly,f.context);
+            const port=f.host.__panelAssistantStartEntityObserver(f.options);
+            assert.equal(await f.panel._fetchConfig(),f.config);
+            const capture=f.native.capture;
+            f.native.capture=input=>{assert.equal(f.root.hass.states['light.one'],f.value);return capture(input)};
+            f.nextConfig();assert.equal(await f.panel._fetchConfig(),f.config);
+            for(let batch=0;batch<2;batch++){assert.equal('sensor.absent' in f.root.hass.states,false);f.flush();await port.settled()}
+            assert.equal(port.active,true);
+            assert.deepEqual(f.callbacks.map(({handle,raw})=>[handle,JSON.parse(raw).payload]),
+              Array(2).fill(['entity-load-2',{accessed:{},missing:['sensor.absent']}]));
+            assert.equal(port.losses.callbacks,1);assert.deepEqual(JSON.parse(port.losses.last.raw).payload,{accessed:{'light.one':1},missing:[]});
+            f.listeners.get('pagehide')({});
+        """.trimIndent())
+    }
+
     @Test fun mixedOldAndCurrentReadsRetireOnlyTheCurrentLoadAndLeaveAFutureFreshLoadReachable() {
         val assembly = JSONObject.quote(script())
         node("""

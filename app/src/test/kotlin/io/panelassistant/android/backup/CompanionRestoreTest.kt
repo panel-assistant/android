@@ -2,7 +2,6 @@ package io.panelassistant.android.backup
 
 import java.io.File
 import java.io.RandomAccessFile
-import java.util.Base64
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -14,18 +13,18 @@ class CompanionRestoreTest {
     @get:Rule val temporary = TemporaryFolder()
     private val pkg = "io.homeassistant.companion.android.minimal"
 
-    private fun encoded(rel: String, value: ByteArray = "data".toByteArray()) =
-        CompanionRestore.EncodedFile(rel, Base64.getEncoder().encodeToString(value))
+    private fun staged(rel: String, value: ByteArray = "data".toByteArray()) = CompanionRestore.FilePayload(
+        rel, File.createTempFile("companion-restore-", ".payload", temporary.root).apply { writeBytes(value) },
+    )
 
-    @Test fun completePlanIsDecodedToFilesAndOrderedBeforeExecution() {
-        val result = CompanionRestore.plan(
+    @Test fun aCompletePlanIsOrderedBeforeExecution() {
+        val result = CompanionRestore.planFiles(
             pkg,
             listOf(
-                encoded("shared_prefs/session_0.xml", "session".toByteArray()),
-                encoded("databases/HomeAssistantDB", "database".toByteArray()),
+                staged("shared_prefs/session_0.xml", "session".toByteArray()),
+                staged("databases/HomeAssistantDB", "database".toByteArray()),
             ),
             setOf(pkg),
-            temporary.root,
         ) as CompanionRestore.PlanResult.Valid
         result.plan.use { plan ->
             assertEquals(
@@ -37,75 +36,61 @@ class CompanionRestoreTest {
         assertEquals(emptyList<File>(), temporary.root.listFiles()?.filter { it.exists() }.orEmpty())
     }
 
-    @Test fun packageAndFileMetadataMustBeSafeSupportedUniqueAndDecodable() {
-        val unsafePackage = CompanionRestore.plan(
+    @Test fun packageAndFileMetadataMustBeSafeSupportedAndUnique() {
+        val unsafePackage = CompanionRestore.planFiles(
                 "bad;pkg",
-                listOf(encoded(CompanionRestore.DATABASE_FILE)),
+                listOf(staged(CompanionRestore.DATABASE_FILE)),
                 setOf("bad;pkg"),
-                temporary.root,
             )
         assertTrue("unsafe package must be refused", unsafePackage is CompanionRestore.PlanResult.Invalid)
         assertEquals("companion-unsupported-package", (unsafePackage as CompanionRestore.PlanResult.Invalid).presentation?.code)
-        assertTrue(CompanionRestore.plan(pkg, emptyList(), setOf(pkg), temporary.root) is CompanionRestore.PlanResult.Invalid)
-        val unsafeFile = CompanionRestore.plan(
+        assertTrue(CompanionRestore.planFiles(pkg, emptyList(), setOf(pkg)) is CompanionRestore.PlanResult.Invalid)
+        val unsafeFile = CompanionRestore.planFiles(
             pkg,
-            listOf(encoded("../x")),
+            listOf(staged("../x")),
             setOf(pkg),
-            temporary.root,
         )
         assertTrue("unlisted path must be refused", unsafeFile is CompanionRestore.PlanResult.Invalid)
         assertEquals("companion-payload-invalid", (unsafeFile as CompanionRestore.PlanResult.Invalid).presentation?.code)
         assertTrue(
-            CompanionRestore.plan(
+            CompanionRestore.planFiles(
                 pkg,
-                listOf(encoded(CompanionRestore.DATABASE_FILE), encoded(CompanionRestore.DATABASE_FILE)),
+                listOf(staged(CompanionRestore.DATABASE_FILE), staged(CompanionRestore.DATABASE_FILE)),
                 setOf(pkg),
-                temporary.root,
-            ) is CompanionRestore.PlanResult.Invalid,
-        )
-        assertTrue(
-            CompanionRestore.plan(
-                pkg,
-                listOf(CompanionRestore.EncodedFile(CompanionRestore.DATABASE_FILE, "%%%")),
-                setOf(pkg),
-                temporary.root,
             ) is CompanionRestore.PlanResult.Invalid,
         )
         assertEquals(emptyList<File>(), temporary.root.listFiles()?.filter { it.exists() }.orEmpty())
     }
 
     @Test fun aWellFormedPackageThatIsNotInstalledIsRefused() {
-        val result = CompanionRestore.plan(
+        val result = CompanionRestore.planFiles(
             "io.example.other",
-            listOf(encoded(CompanionRestore.DATABASE_FILE)),
+            listOf(staged(CompanionRestore.DATABASE_FILE)),
             setOf(pkg),
-            temporary.root,
         )
         assertTrue("an uninstalled package must be refused, got $result", result is CompanionRestore.PlanResult.Invalid)
         assertEquals("companion-unsupported-package", (result as CompanionRestore.PlanResult.Invalid).presentation?.code)
         assertEquals(emptyList<File>(), temporary.root.listFiles()?.filter { it.exists() }.orEmpty())
     }
 
-    @Test fun decodedLimitsAreInclusiveAndFailureCleansEveryStagedFile() {
+    @Test fun limitsAreInclusiveAndFailureCleansEveryStagedFile() {
         val atLimit = ByteArray(CompanionRestore.MAX_PREFERENCE_BYTES.toInt()) { 7 }
-        val valid = CompanionRestore.plan(
+        val valid = CompanionRestore.planFiles(
             pkg,
-            listOf(encoded("shared_prefs/session_0.xml", atLimit)),
+            listOf(staged("shared_prefs/session_0.xml", atLimit)),
             setOf(pkg),
-            temporary.root,
         ) as CompanionRestore.PlanResult.Valid
         valid.plan.use { assertEquals(CompanionRestore.MAX_PREFERENCE_BYTES, it.files.single().size) }
 
         val oversized = ByteArray((CompanionRestore.MAX_PREFERENCE_BYTES + 1L).toInt()) { 9 }
         assertTrue(
-            CompanionRestore.plan(
+            CompanionRestore.planFiles(
                 pkg,
                 listOf(
-                    encoded("shared_prefs/session_0.xml", "first".toByteArray()),
-                    encoded("shared_prefs/integration_0.xml", oversized),
+                    staged("shared_prefs/session_0.xml", "first".toByteArray()),
+                    staged("shared_prefs/integration_0.xml", oversized),
                 ),
                 setOf(pkg),
-                temporary.root,
             ) is CompanionRestore.PlanResult.Invalid,
         )
         assertEquals(emptyList<File>(), temporary.root.listFiles()?.filter { it.exists() }.orEmpty())

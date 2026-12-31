@@ -1,6 +1,7 @@
 package io.panelassistant.android.dashboard
 
 import android.content.Context
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.nio.file.Files
@@ -33,7 +34,8 @@ internal data class DatabaseCompatibilityBoundary(
 internal sealed interface PrimaryDatabaseObservation {
     data object Missing : PrimaryDatabaseObservation
     data class Readable(val schema: Int) : PrimaryDatabaseObservation
-    data class Unreadable(val detail: String? = null) : PrimaryDatabaseObservation
+    /** [reportedCorrupt]: SQLite called the error handler, which is when Android's default one deletes the file. */
+    data class Unreadable(val detail: String? = null, val reportedCorrupt: Boolean = false) : PrimaryDatabaseObservation
 }
 
 internal enum class RecoveryDatabaseKind { PREMIGRATE, SUPERSEDED }
@@ -57,6 +59,8 @@ internal data class DatabaseCompatibilityObservation(
     val recoveries: List<RecoveryDatabaseObservation>,
     val retainedStateFiles: List<File> = emptyList(),
     val recoveryInventoryComplete: Boolean = true,
+    /** The database was put aside as damaged, and the config vault holds settings to fill a new one from. */
+    val settingsInVault: Boolean = false,
 )
 
 /** Whether a missing canonical database is sufficient proof of a legitimate fresh install. */
@@ -108,7 +112,10 @@ internal object DatabaseCompatibility {
                 DatabaseCompatibilityDecision.Refuse(
                     DatabaseCompatibilityRefusal.RECOVERY_INVENTORY_UNREADABLE,
                 )
-            } else if (observation.recoveries.isNotEmpty() || observation.retainedStateFiles.isNotEmpty()) {
+            } else if (
+                (observation.recoveries.isNotEmpty() && !observation.settingsInVault) ||
+                observation.retainedStateFiles.isNotEmpty()
+            ) {
                 DatabaseCompatibilityDecision.Refuse(
                     DatabaseCompatibilityRefusal.PRIMARY_MISSING_WITH_RECOVERY,
                 )
@@ -238,7 +245,7 @@ internal fun observeDatabaseCompatibility(
             } else if (it.integrityValid) {
                 PrimaryDatabaseObservation.Readable(it.schema)
             } else {
-                PrimaryDatabaseObservation.Unreadable("database quick_check failed")
+                PrimaryDatabaseObservation.Unreadable("database disk image is malformed", reportedCorrupt = true)
             }
         } ?: PrimaryDatabaseObservation.Unreadable("database could not be inspected read-only")
     }
@@ -257,16 +264,26 @@ internal fun observeDatabaseCompatibility(
     )
 }
 
-private fun inspectSqlite(file: File): DatabaseFileInspection? = runCatching {
+/** Only looks: without a handler of its own, Android would delete a file that it finds corrupt during the check. */
+private fun inspectSqlite(file: File): DatabaseFileInspection? {
+    var reportedCorrupt = false
+    return runCatching { readSqlite(file) { reportedCorrupt = true } }.getOrNull()
+        ?: DatabaseFileInspection(schema = 0, integrityValid = false).takeIf { reportedCorrupt }
+}
+
+private fun readSqlite(file: File, onCorruption: DatabaseErrorHandler): DatabaseFileInspection =
     SQLiteDatabase.openDatabase(
         file.path,
         null,
         SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+        onCorruption,
     ).use { database ->
-        val integrityValid = database.rawQuery("PRAGMA quick_check", emptyArray()).use { cursor ->
+        fun checkPasses() = database.rawQuery("PRAGMA quick_check", emptyArray()).use { cursor ->
             cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true) &&
                 !cursor.moveToNext()
         }
+        // SQLite also lists a page that it could not read just now, which is no damage, so a failed check runs again.
+        val integrityValid = checkPasses() || checkPasses()
         // Android's own locale table is created when the helper opens the file, before onCreate's transaction, so a
         // creation that failed or died leaves it alone at user_version 0. Only that exact table is passed over: one
         // of any other shape could hold data, and the next locale refresh would erase it.
@@ -278,7 +295,6 @@ private fun inspectSqlite(file: File): DatabaseFileInspection? = runCatching {
         }
         DatabaseFileInspection(database.version, integrityValid, hasSchemaObjects)
     }
-}.getOrNull()
 
 /** How Android's helper records its locale table in `sqlite_master` (`CREATE TABLE IF NOT EXISTS android_metadata (locale TEXT)`). */
 internal const val ANDROID_LOCALE_TABLE_SQL = "CREATE TABLE android_metadata (locale TEXT)"

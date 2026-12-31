@@ -50,6 +50,8 @@ internal class HaCurrentUserClient(
     suspend fun status(): HaCurrentUserStatus {
         var session = auth.resolve(false)
         if (session.rejected) return HaCurrentUserStatus.Rejected
+        // A saved sign-in that could not be used just now, such as while Home Assistant is away.
+        if (session.baseUrl.isNotBlank() && session.accessToken.isNullOrBlank() && session.transientDetail != null) return HaCurrentUserStatus.Unavailable
         if (session.baseUrl.isBlank() || session.accessToken.isNullOrBlank()) return HaCurrentUserStatus.NotConfigured
         val result = try {
             transport.read(session.baseUrl, checkNotNull(session.accessToken))
@@ -57,7 +59,8 @@ internal class HaCurrentUserClient(
             throw cancelled
         } catch (_: HaAuthenticationException) {
             session = auth.resolve(true)
-            if (session.rejected || session.accessToken.isNullOrBlank()) return HaCurrentUserStatus.Rejected
+            if (session.rejected) return HaCurrentUserStatus.Rejected
+            if (session.accessToken.isNullOrBlank()) return HaCurrentUserStatus.Unavailable
             try {
                 transport.read(session.baseUrl, checkNotNull(session.accessToken))
             } catch (cancelled: CancellationException) {
@@ -169,6 +172,9 @@ internal class KtorHaCurrentUserTransport(
             val protocol = KtorHaCurrentUserSocket(active)
             val user = withTimeout(TIMEOUT_MS) { readRequiredHaCurrentUser(protocol, accessToken) }
             HaCurrentUserRead(user, if (includeLanguage) readOptionalHaLanguage(protocol) else null)
+        } catch (error: Throwable) {
+            HaWebSocketClients.abandon(client)
+            throw error
         } finally {
             runCatching { socket?.close() }
             client.close()

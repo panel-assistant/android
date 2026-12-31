@@ -94,6 +94,7 @@ function(sendspin_get_sources BASE_DIR)
     )
 
     set(SENDSPIN_SOURCE_SOURCES
+        ${BASE_DIR}/src/source_encoder_flac.cpp
         ${BASE_DIR}/src/source_role.cpp
         ${BASE_DIR}/src/source_task.cpp
 
@@ -103,6 +104,13 @@ function(sendspin_get_sources BASE_DIR)
     # The source role's Opus encoder, appended when the role and SENDSPIN_ENABLE_OPUS are on
     set(SENDSPIN_SOURCE_OPUS_SOURCES
         ${BASE_DIR}/src/source_encoder_opus.cpp
+
+        PARENT_SCOPE
+    )
+
+    # The plaintext message trace, appended on host when SENDSPIN_ENABLE_MESSAGE_TRACE is on
+    set(SENDSPIN_MESSAGE_TRACE_SOURCES
+        ${BASE_DIR}/src/message_trace.cpp
 
         PARENT_SCOPE
     )

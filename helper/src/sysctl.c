@@ -1,4 +1,5 @@
 #include "sysctl.h"
+#include "zigbee_supervisor.h"
 #include "companion.h"
 #include "guard_maintenance.h"
 #include "identity.h"
@@ -13,7 +14,11 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
+#ifdef HAPANELD_TEST
+#include "test_tmp.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,7 +80,9 @@ static int reload_pkg(const char *pkg) {
 // Launch an activity by component (pkg/cls) via `am start` — root, so it's not subject to the
 // Android 10+ background-activity-launch limits that block an app's own startActivity from a service.
 static int start_component(const char *comp) {
-    if (!valid_component(comp)) return -1;
+    // A component is pkg/cls. A bare package would reach `am start -n` naming only the package,
+    // which can be the app itself or a critical system package; refuse it before any exec.
+    if (!valid_component_shape(comp)) return -1;
     const char *const argv[] = { "am", "start", "-n", comp, NULL };
     return command_ok(sysexec_run_argv_timeout("/system/bin/am", argv, 1, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL)) ? 0 : -1;
 }
@@ -363,7 +370,7 @@ static int app_state(const char *pkg, char *out, size_t outsz) {
     if (!valid_pkg(pkg)) return -1;
     const char *const pid_argv[] = { "pidof", pkg, NULL };
     char b[64];
-    int status = sysexec_capture_argv("/system/bin/pidof", pid_argv, b, sizeof b);
+    int status = sysexec_capture_argv_timeout("/system/bin/pidof", pid_argv, b, sizeof b, HAPANELD_FRAMEWORK_TIMEOUT_MS, NULL);
     int alive = b[0] != '\0' && b[0] != '\n';
     // pidof exits 1 when there is no matching process; that is a truthful DEAD result, not a probe
     // failure. Any other non-zero status means the liveness probe itself failed.
@@ -427,6 +434,175 @@ void cmd_sethome(conn_ctx *ctx, const char *args) {
     char comp[160] = "";
     sscanf(args, "%159s", comp);
     reply(ctx->fd, set_home(comp) == 0 ? "OK\n" : "ERR\n");
+}
+
+// Compile the calling app's own code from the use Android has recorded. It took 37 s on a PX30.
+#define COMPILE_TIMEOUT_MS 180000u
+
+void cmd_compile(conn_ctx *ctx, const char *args) {
+    const helper_app_package *entry = helper_app_package_for(ctx->caller);
+    if (strcmp(args, "SELF") || !entry) { reply(ctx->fd, "ERR\n"); return; }
+    const char *const argv[] = { "cmd", "package", "compile", "-m", "speed-profile", entry->package, NULL };
+    int status = sysexec_run_argv_timeout("/system/bin/cmd", argv, 1, COMPILE_TIMEOUT_MS, NULL);
+    reply(ctx->fd, command_ok(status) ? "OK\n" : "ERR\n");
+}
+
+#ifdef HAPANELD_TEST
+static const char *webviewflags_dir(void) {
+    const char *override = getenv("HAPANELD_TEST_WEBVIEW_DIR");
+    return (override && *override) ? override : HAPANELD_TEST_TMP;
+}
+#else
+static const char *webviewflags_dir(void) { return "/data/local/tmp"; }
+#endif
+#define WEBVIEW_FLAGS_FILE "webview-command-line"
+
+static int webviewflags_target_safe(int dirfd) {
+    struct stat st;
+    if (fstatat(dirfd, WEBVIEW_FLAGS_FILE, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+        return S_ISREG(st.st_mode) ? 0 : -1;
+    }
+    return errno == ENOENT ? 0 : -1;
+}
+
+static int webviewflags_clear(int dirfd) {
+    if (webviewflags_target_safe(dirfd) != 0) return -1;
+    if (unlinkat(dirfd, WEBVIEW_FLAGS_FILE, 0) != 0 && errno != ENOENT) return -1;
+    (void)fsync(dirfd);
+    return 0;
+}
+
+// Strict typed writer for /data/local/tmp/webview-command-line (protocol 1.25).
+// Never accepts raw flag strings: every Chromium switch is constructed from compile-time
+// literals and bounded canonical integers validated in C.
+void cmd_webviewflags(conn_ctx *ctx, const char *args) {
+    if (!helper_app_package_for(ctx->caller) || !args || !*args) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+
+    int clear_only = (strcmp(args, "CLEAR") == 0);
+    unsigned seen = 0;
+    uint32_t gpu_mem = 0, gpu_cache = 0, raster_threads = 1;
+    int raster_cpu = 0;
+
+    if (!clear_only) {
+        const char *p = args;
+        int tokens = 0;
+        while (*p) {
+            if (tokens >= 4) { reply(ctx->fd, "ERR\n"); return; }
+            const char *end = strchr(p, ' ');
+            size_t len = end ? (size_t)(end - p) : strlen(p);
+            if (len == 0 || len >= 64) { reply(ctx->fd, "ERR\n"); return; }
+            char tok[64];
+            memcpy(tok, p, len);
+            tok[len] = '\0';
+            if (strncmp(tok, "gpu_memory_mb=", 14) == 0) {
+                if ((seen & 1u) || parse_u32(tok + 14, 64u, 256u, &gpu_mem) != 0) {
+                    reply(ctx->fd, "ERR\n"); return;
+                }
+                seen |= 1u;
+            } else if (strncmp(tok, "gpu_program_cache_kb=", 21) == 0) {
+                if ((seen & 2u) || parse_u32(tok + 21, 4096u, 32768u, &gpu_cache) != 0) {
+                    reply(ctx->fd, "ERR\n"); return;
+                }
+                seen |= 2u;
+            } else if (strncmp(tok, "raster_mode=", 12) == 0) {
+                if (seen & 4u) { reply(ctx->fd, "ERR\n"); return; }
+                if (strcmp(tok + 12, "cpu") == 0) raster_cpu = 1;
+                else if (strcmp(tok + 12, "auto") == 0) raster_cpu = 0;
+                else { reply(ctx->fd, "ERR\n"); return; }
+                seen |= 4u;
+            } else if (strncmp(tok, "raster_threads=", 15) == 0) {
+                if ((seen & 8u) || parse_u32(tok + 15, 1u, 2u, &raster_threads) != 0) {
+                    reply(ctx->fd, "ERR\n"); return;
+                }
+                seen |= 8u;
+            } else {
+                reply(ctx->fd, "ERR\n");
+                return;
+            }
+            tokens++;
+            if (!end) break;
+            p = end + 1;
+            if (!*p) { reply(ctx->fd, "ERR\n"); return; } // reject trailing space
+        }
+        if (tokens == 0) { reply(ctx->fd, "ERR\n"); return; }
+    }
+
+    int dirfd = open(webviewflags_dir(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dirfd < 0) { reply(ctx->fd, "ERR\n"); return; }
+
+    char buf[256];
+    size_t pos = 0;
+    int any = 0;
+    if (!clear_only) {
+        int n = snprintf(buf, sizeof buf, "_");
+        if (n < 0 || (size_t)n >= sizeof buf) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+        pos = (size_t)n;
+        if (seen & 1u) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --force-gpu-mem-available-mb=%u", gpu_mem);
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if (seen & 2u) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --gpu-program-cache-size-kb=%u", gpu_cache);
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if (raster_cpu) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --disable-gpu-rasterization");
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if ((seen & 8u) && raster_threads == 2u) {
+            n = snprintf(buf + pos, sizeof buf - pos, " --num-raster-threads=2");
+            if (n < 0 || (size_t)n >= sizeof buf - pos) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+            pos += (size_t)n;
+            any = 1;
+        }
+        if (pos + 1 >= sizeof buf) { close(dirfd); reply(ctx->fd, "ERR\n"); return; }
+        buf[pos++] = '\n';
+    }
+
+    if (clear_only || !any) {
+        int ok = (webviewflags_clear(dirfd) == 0);
+        close(dirfd);
+        reply(ctx->fd, ok ? "OK\n" : "ERR\n");
+        return;
+    }
+
+    if (webviewflags_target_safe(dirfd) != 0) {
+        close(dirfd);
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+
+    static _Atomic unsigned seq = 0;
+    unsigned id = atomic_fetch_add(&seq, 1u) + 1u;
+    char tmp[96];
+    snprintf(tmp, sizeof tmp, ".webview-command-line.tmp.%ld.%u", (long)getpid(), id);
+    int fd = openat(dirfd, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        close(dirfd);
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    int ok = (fchmod(fd, 0644) == 0 &&
+              write_complete(fd, buf, pos) == 0 &&
+              fsync(fd) == 0);
+    if (close(fd) != 0) ok = 0;
+    if (ok) {
+        if (webviewflags_target_safe(dirfd) != 0) ok = 0;
+        else if (renameat(dirfd, tmp, dirfd, WEBVIEW_FLAGS_FILE) != 0) ok = 0;
+        else (void)fsync(dirfd);
+    }
+    if (!ok) (void)unlinkat(dirfd, tmp, 0);
+    close(dirfd);
+    reply(ctx->fd, ok ? "OK\n" : "ERR\n");
 }
 
 /*
@@ -606,6 +782,12 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         reply(ctx->fd, "ERR\n");
         return;
     }
+    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
+    if (!zigbee_supervisor_containment_begin(&remaining)) {
+        reply(ctx->fd, "ERR\n");
+        return;
+    }
+    const char *resp = "ERR\n";
     /*
      * Argument-free by design. Admit either:
      *   (a) Tuya TPA10 (/sys/class/gpio/zigbee_rst/value regular non-symlink; sole vendor UART
@@ -616,14 +798,14 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
      * The entire sequence shares ZIGBEE_CONTAIN_BUDGET_MS below the app's 10 s timeout, failing
      * closed with ERR on failure, timeout, or exhaustion.
      */
-    unsigned remaining = ZIGBEE_CONTAIN_BUDGET_MS;
     if (zigbee_tpa10_present()) {
         static const char *const tpa10_pkgs[] = {
             "com.smartos.xinch.hardware",
             "com.tuya.devicetest",
         };
-        reply(ctx->fd, zigbee_stop_pkgs(tpa10_pkgs, sizeof tpa10_pkgs / sizeof tpa10_pkgs[0], &remaining) == 0 ? "OK\n" : "ERR\n");
-        return;
+        if (zigbee_stop_pkgs(tpa10_pkgs, sizeof tpa10_pkgs / sizeof tpa10_pkgs[0], &remaining) == 0)
+            resp = "OK\n";
+        goto done;
     }
     if (zigbee_stock_termux_present()) {
         static const char *const termux_pkgs[] = {
@@ -631,15 +813,10 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
             "com.termux.boot",
             "com.termux",
         };
-        if (zigbee_stop_pkgs(termux_pkgs, sizeof termux_pkgs / sizeof termux_pkgs[0], &remaining) != 0) {
-            reply(ctx->fd, "ERR\n");
-            return;
-        }
+        if (zigbee_stop_pkgs(termux_pkgs, sizeof termux_pkgs / sizeof termux_pkgs[0], &remaining) != 0)
+            goto done;
     }
-    if (remaining == 0) {
-        reply(ctx->fd, "ERR\n");
-        return;
-    }
+    if (remaining == 0) goto done;
     const char *cmd =
         "d=/vendor/bin/siliconlabs_host; "
         "tb=/vendor/termux_backup.tar.gz; "
@@ -670,7 +847,12 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         "[ \"$has_legacy\" -eq 1 ] || [ \"$has_termux\" -eq 1 ] || exit 3; "
         "scan() { "
           "guards=''; rest=''; gateways=''; "
-          "for p in /proc/[0-9]*; do "
+          "for p in $(ls -l /proc/[0-9]*/exe 2>/dev/null | sed -n "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $d/zgateway\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> /system/bin/sh\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $d/mosquitto\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $tu/bin/node\\$|\\1|p\" "
+            "-e \"s|.* \\([^ ]*\\)/exe -> $tu/bin/mosquitto\\$|\\1|p\"); do "
             "[ -d \"$p\" ] || continue; "
             "pid=${p#/proc/}; exe=$(readlink \"$p/exe\" 2>/dev/null || true); "
             "args=$(tr '\\000' ' ' < \"$p/cmdline\" 2>/dev/null | sed 's/ $//'); "
@@ -717,9 +899,11 @@ void cmd_zigbeecontain(conn_ctx *ctx, const char *args) {
         "[ -z \"$guards$rest\" ] && exit 0; "
         "demote";
     int status = sysexec_run_constant_deadline(cmd, remaining, NULL);
-    if (command_ok(status)) reply(ctx->fd, "OK\n");
-    else if (command_exited_with(status, 2)) reply(ctx->fd, "PARTIAL\n");
-    else reply(ctx->fd, "ERR\n");
+    if (command_ok(status)) resp = "OK\n";
+    else if (command_exited_with(status, 2)) resp = "PARTIAL\n";
+done:
+    zigbee_supervisor_containment_end();
+    reply(ctx->fd, resp);
 }
 
 void cmd_screencap(conn_ctx *ctx, const char *args) {
@@ -1056,17 +1240,12 @@ static const char *verify_install_stage(uint64_t install_deadline, int *companio
 #endif
     if (!framework_remaining(install_deadline) || stage_install_verifier() != 0)
         return "FAIL VERIFY_UNAVAILABLE\n";
-    const char *const argv[] = {
-        "sh", "-c",
-        "CLASSPATH=" INSTALL_VERIFIER_PATH
-        " exec /system/bin/app_process /system/bin io.panelassistant.android.helper.VerifyApk \"$1\" \"$2\"",
-        "verify-apk", sdk, INSTALL_STREAM_STAGE, NULL,
-    };
     char verdict[64];
     size_t verdict_len = 0;
     unsigned remaining = framework_remaining(install_deadline);
-    int status = remaining ? sysexec_capture_argv_io_len("/system/bin/sh", argv, verdict, sizeof verdict,
-                                                         remaining, NULL, -1, 0, &verdict_len) : -2;
+    int status = remaining ? sysexec_capture_apk_verifier(INSTALL_VERIFIER_PATH, sdk,
+                                                          INSTALL_STREAM_STAGE, verdict,
+                                                          sizeof verdict, remaining, &verdict_len) : -2;
     unlink(INSTALL_VERIFIER_PATH);
     if (framework_remaining(install_deadline)) {
         if (status == 0 && verifier_verdict_matches(verdict, verdict_len, VERIFY_ALLOW_VERDICT)) {
@@ -1240,6 +1419,12 @@ static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only, in
         guard_maintenance_install_end();
         reply(ctx->fd, "BUSY\n");
         return;
+    }
+
+    int stale_dir = open_install_dir();
+    if (stale_dir >= 0) {
+        (void)unlinkat(stale_dir, INSTALL_APK_NAME, 0);
+        close(stale_dir);
     }
 
     struct statvfs space;

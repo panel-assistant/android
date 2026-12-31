@@ -104,6 +104,29 @@ internal class CommandDoorsTest : PanelRuntimeRig() {
         assertFalse(rig.config.touchSound)
     }
 
+    @Test fun pageAndPanelAssistantSetAndReportTheSameMusicStream() = kotlinx.coroutines.runBlocking {
+        val rig = doorRig()
+        val answer = kotlinx.coroutines.CompletableDeferred<JSONObject>()
+        val page = UiFrames(rig.commands, CommandOrigin.peer("192.0.2.7"), this) { frame, delivered ->
+            answer.complete(frame)
+            delivered()
+        }
+        try {
+            submitNative(rig, "volume", "40")
+            assertEquals(40, rig.audio.percent)
+            val reports = io.panelassistant.android.panelassistant.PanelAssistantStateReporter(log = {})
+            rig.core.addStateSink(reports.bindShape(rig.core::nativeChannelShape))
+            page.handle(JSONObject("""{"kind":"command","command_id":"slider","channel":"volume","value":53}"""), null)
+            assertEquals("applied", kotlinx.coroutines.withTimeout(10_000) { answer.await() }.getString("outcome"))
+            assertEquals(53, rig.audio.percent)
+            assertEquals(2, rig.audio.musicWrites.get())
+            reports.open(reports.offer().descriptors)
+            val values = JSONObject(requireNotNull(reports.next(1, "slider", 0L))).getJSONArray("observations")
+            assertEquals(53, (0 until values.length()).map(values::getJSONObject)
+                .single { it.getString("channel") == "volume" }.getInt("value"))
+        } finally { page.close() }
+    }
+
     @Test fun httpConfigValuesHaveTheEffectOfTheSamePanelAssistantCommand() {
         val rig = doorRig()
         assertTrue(rig.config.commitTouchSound(true))

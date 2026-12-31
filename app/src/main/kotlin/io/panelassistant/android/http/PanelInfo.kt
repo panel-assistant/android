@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.platform.SHELLY_STARGATE_PACKAGE
 import io.panelassistant.android.appVersion
 import android.app.ActivityManager
 import android.content.Context
@@ -40,7 +41,7 @@ object PanelInfo {
         val m = LinkedHashMap<String, String>()
         m["ha-paneld"] = appVersion()
         m["Android"] = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
-        m["Firmware"] = Build.DISPLAY
+        m["Firmware"] = firmware(profile.vendorHomePackages) { installedVersion(context, it) }.orEmpty()
         // Model + Platform promoted to lines 4-5 (panel identity up top). putAll below updates the values
         // in place without moving them (LinkedHashMap keeps first-insertion order).
         extras["Model"]?.let { m["Model"] = it }
@@ -60,6 +61,14 @@ object PanelInfo {
         m.putAll(extras)
         return m
     }
+
+    internal fun installedVersion(context: Context, packageName: String): String? =
+        runCatching { context.packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+
+    /** The vendor's own firmware number: on a Shelly the vendor app's version, as Build.DISPLAY never changes there. */
+    internal fun firmware(vendorHomePackages: Collection<String>, versionOf: (String) -> String?): String? =
+        SHELLY_STARGATE_PACKAGE.takeIf { it in vendorHomePackages }?.let(versionOf)?.takeIf(String::isNotBlank)
+            ?: Build.DISPLAY
 
     private fun cpu(): String {
         val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "?"

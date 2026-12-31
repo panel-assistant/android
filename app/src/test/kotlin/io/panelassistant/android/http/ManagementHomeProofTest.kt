@@ -40,7 +40,6 @@ class ManagementHomeProofTest {
                             managementRoutes(
                                 diagnostics = { error("Not requested") },
                                 admitActiveRead = { admitActiveRead(it) },
-                                refreshUpdates = { events += "updates" },
                                 refreshStorage = { events += "storage"; StorageHealthSnapshot.UNCHECKED },
                                 cachedStorage = { events += "cached"; StorageHealthSnapshot.UNCHECKED },
                                 status = { storage, nonce, requested, setupForeground ->
@@ -48,10 +47,9 @@ class ManagementHomeProofTest {
                                     managementStatusJson(
                                         fixture.config, snapshot, CompanionDb.ServerObservation.EMPTY, power,
                                         null, HealthAudit.storage(storage),
-                                        StatusHealth(emptyList(), emptyList(),
+                                        StatusHealth(emptyList(),
                                             { events += "recovery"; PanelStatus.DashboardRecoveryState.NONE },
-                                            { events += "mdns"; null to null },
-                                            { events += "rollback"; null }),
+                                            { events += "mdns"; null to null }),
                                         renderer = {
                                             events += "renderer"
                                             RendererAdmissionPresentation.of(RendererMode.NONE, "", "auto", null, 0, 0, null, 0)
@@ -71,7 +69,7 @@ class ManagementHomeProofTest {
                         }
                     }
                 }
-                val passive = listOf("cached", "recovery", "mdns", "rollback", "renderer", "camera")
+                val passive = listOf("cached", "recovery", "mdns", "renderer", "camera")
                 for (query in listOf("", "?home_proof=0", "?home_proof=true", "?home_proof=01", "?home_proof=")) {
                     events.clear()
                     val response = client.get("/api/v1/status$query")
@@ -85,7 +83,7 @@ class ManagementHomeProofTest {
                 val requestedBody = requested.bodyAsText()
                 assertTrue(requestedBody.contains("\"home_ui\":{\"state\":\"ready\",\"reason\":\"dashboard_foreground\",\"evidence\":\"builtin_lifecycle\"},"))
                 assertEquals(3, JSONObject(requestedBody).getJSONObject("home_ui").length())
-                assertEquals(listOf("cached", "recovery", "mdns", "rollback", "home", "renderer", "camera"), events)
+                assertEquals(listOf("cached", "recovery", "mdns", "home", "renderer", "camera"), events)
                 events.clear()
                 val setup = client.get("/api/v1/status?home_proof=1&setup_foreground=1")
                 assertTrue(JSONObject(setup.bodyAsText()).has("home_ui"))
@@ -109,8 +107,7 @@ class ManagementHomeProofTest {
                         assertEquals(nonce, JSONObject(body).getString("database_observation_nonce"))
                         assertTrue(body.indexOf("database_observation_nonce") < body.indexOf("home_ui"))
                     }
-                    assertEquals((if (query.startsWith("refresh")) listOf("updates") else emptyList()) +
-                        listOf("storage", "recovery", "mdns", "rollback", "home", "renderer", "camera"), events)
+                    assertEquals(listOf("storage", "recovery", "mdns", "home", "renderer", "camera"), events)
                 }
             }
         }

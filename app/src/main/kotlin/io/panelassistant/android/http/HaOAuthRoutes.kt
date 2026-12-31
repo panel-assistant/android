@@ -34,6 +34,7 @@ internal sealed class HaOAuthCompletion {
 
     object Stale : HaOAuthCompletion()
     object CommitFailed : HaOAuthCompletion()
+    object Busy : HaOAuthCompletion()
 }
 
 internal data class HaOAuthRouteDependencies(
@@ -66,6 +67,8 @@ internal data class HaOAuthRouteDependencies(
      *  otherwise Configure. Without it the callback dead-ends on a static "Back to Configure" page and
      *  a guided-setup user is stranded there instead of returning to their next step. */
     val successReturnPath: () -> String = { "/configure#cfg-ha_url" },
+    /** The panel opens its login before the owner is ready to type. Only its waiting period differs. */
+    val startOnPanel: (haUrl: String, panelOrigin: String, haBindingOwnerAuthorized: Boolean) -> HaOAuthStart? = start,
 )
 
 /** Browser OAuth transport. Mount beneath the guarded `/api/v1` route; credential persistence and
@@ -181,6 +184,7 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                     dependencies.allowPseudoLocale,
                 ),
                 haBindingOwnerAuthorized = true,
+                plainStart = dependencies.startOnPanel,
             )
             if (started == null) {
                 call.respondText(HA_OAUTH_OWNER_REQUIRED, ContentType.Text.Plain, HttpStatusCode.Forbidden)
@@ -198,11 +202,11 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                 is HaOAuthClaim.Claimed -> claim.attempt
                 is HaOAuthClaim.Invalid -> return@get call.respondHaOAuthPage(
                     false,
-                    "This sign-in link has expired or was already used.",
+                    "This sign-in link is no longer valid. If the panel is still not connected, start a new sign-in.",
                 )
                 HaOAuthClaim.WrongOrigin -> return@get call.respondHaOAuthPage(
                     false,
-                    "This sign-in link was opened on a different panel address.",
+                    "This sign-in was started on a different panel address, so it was not used. Nothing was changed. Start a new sign-in.",
                 )
             }
             val context = attempt.startContext
@@ -260,6 +264,7 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                     copy.commitFailed,
                     context,
                 )
+                HaOAuthCompletion.Busy -> call.respondHaOAuthPage(false, copy.busy, context)
                 is HaOAuthCompletion.Success -> {
                     val reload = if (completion.reloadMayBeNeeded) " ${copy.reloadMayBeNeeded}" else ""
                     val ambient = if (completion.ambientWarning) {
@@ -281,6 +286,7 @@ internal fun Route.haOAuthRoutes(dependencies: HaOAuthRouteDependencies) {
                         true,
                         "${copy.configured}$reload$ambient",
                         successContext,
+                        forward = !completion.reloadMayBeNeeded && !completion.ambientWarning,
                     )
                 }
             }
@@ -293,8 +299,9 @@ private fun HaOAuthRouteDependencies.startOAuth(
     panelOrigin: String,
     selection: HaOAuthStartSelection?,
     haBindingOwnerAuthorized: Boolean,
+    plainStart: (String, String, Boolean) -> HaOAuthStart? = start,
 ): HaOAuthStart? {
-    if (selection == null || startWithContext == null) return start(haUrl, panelOrigin, haBindingOwnerAuthorized)
+    if (selection == null || startWithContext == null) return plainStart(haUrl, panelOrigin, haBindingOwnerAuthorized)
     val context = runCatching { startContext(selection) }.getOrNull()
         ?.takeIf {
             it.locale == selection.locale &&
@@ -370,6 +377,7 @@ private suspend fun ApplicationCall.respondHaOAuthPage(
     success: Boolean,
     message: String,
     context: HaOAuthStartContext = HaOAuthStartContext.ENGLISH_CONFIGURE,
+    forward: Boolean = success,
 ) {
     response.headers.append(HttpHeaders.ContentLanguage, context.contentLanguages.sorted().joinToString(", "))
     val heading = if (success) context.copy.successHeading else context.copy.failureHeading
@@ -377,14 +385,14 @@ private suspend fun ApplicationCall.respondHaOAuthPage(
     // On success the browser is sent onward automatically: the wizard tab navigated here during
     // sign-in, so a still-open tab to broadcast to no longer exists — this fresh page IS the return
     // path. A short pause lets the user read the confirmation first. A failure keeps a manual link only,
-    // since auto-forwarding an error would hide it. The path is a server-chosen constant, safe to inline.
+    // since auto-forwarding an error would hide it, and so does a success with something left to do. The path is a server-chosen constant, safe to inline.
     val safeReturn = escapeHaOAuthHtml(context.returnPath())
     val link = when {
         success -> context.copy.continueAction
         context.returnSurface == HaOAuthReturnSurface.SETUP -> context.copy.backToSetupAction
         else -> context.copy.backToConfigureAction
     }
-    val forward = if (success) {
+    val forwardScript = if (forward) {
         """setTimeout(function(){location.assign("$safeReturn");},1400);"""
     } else ""
     respondText(
@@ -392,7 +400,7 @@ private suspend fun ApplicationCall.respondHaOAuthPage(
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHaOAuthHtml(heading)}</title>
 <link rel="stylesheet" href="/info.css"></head><body><div class="wrap"><div class="card">
 <h1>${escapeHaOAuthHtml(heading)}</h1><p>${escapeHaOAuthHtml(message)}</p><p><a class="pbtn" href="$safeReturn">${escapeHaOAuthHtml(link)}</a></p>
-</div></div><script>document.body.dataset.haOauthStatus="$status";history.replaceState(null,"","$HA_OAUTH_CALLBACK_PATH");if("BroadcastChannel" in window){var c=new BroadcastChannel("ha-paneld-ha-oauth");c.postMessage({status:"$status"});}$forward</script>
+</div></div><script>document.body.dataset.haOauthStatus="$status";history.replaceState(null,"","$HA_OAUTH_CALLBACK_PATH");if("BroadcastChannel" in window){var c=new BroadcastChannel("ha-paneld-ha-oauth");c.postMessage({status:"$status"});}$forwardScript</script>
 </body></html>""",
         ContentType.Text.Html,
         if (success) HttpStatusCode.OK else HttpStatusCode.BadRequest,

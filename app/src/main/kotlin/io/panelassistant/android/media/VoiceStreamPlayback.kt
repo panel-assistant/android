@@ -13,6 +13,9 @@ internal interface VoiceStreamPlayback {
      */
     suspend fun play(streamId: String): VoiceStreamEnd
 
+    /** Whether a person is speaking on stream [streamId] now, rather than Home Assistant. */
+    fun isBroadcast(streamId: String): Boolean = false
+
     /** How stream [streamId] ended, once it has. */
     fun ended(streamId: String): VoiceStreamEnd?
 
@@ -30,7 +33,8 @@ internal class StreamedSpeechRun(
     private val adaptive: Boolean = true,
 ) : AudioPlaybackRun {
     override suspend fun execute() {
-        io.panelassistant.android.audio.SpeechGain.streamAdaptive = adaptive
+        // A person speaking to the room is heard at the panel's own volume, however quiet the room is.
+        io.panelassistant.android.audio.SpeechGain.streamAdaptive = adaptive && !source.isBroadcast(streamId)
         val end = source.play(streamId)
         check(end.outcome == "played") { "Voice stream ended as ${end.outcome}" }
     }

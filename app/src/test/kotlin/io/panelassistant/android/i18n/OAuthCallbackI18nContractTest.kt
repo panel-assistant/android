@@ -26,6 +26,7 @@ class OAuthCallbackI18nContractTest {
             "oauth.callback.transient" to copy.transient,
             "oauth.callback.stale" to copy.stale,
             "oauth.callback.commit_failed" to copy.commitFailed,
+            "oauth.callback.busy" to copy.busy,
             "oauth.callback.configured" to copy.configured,
             "oauth.callback.reload_may_be_needed" to copy.reloadMayBeNeeded,
             "oauth.callback.ambient_warning" to copy.ambientWarning,

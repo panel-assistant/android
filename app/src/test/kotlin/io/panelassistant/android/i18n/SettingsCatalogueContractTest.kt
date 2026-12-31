@@ -15,15 +15,17 @@ class SettingsCatalogueContractTest {
     @Test fun `authoritative English catalogue exactly covers visible Settings copy`() {
         val catalogue = SourceCatalogue.parse(catalogueFile.readText())
         val expected = linkedMapOf<String, String>()
-        SettingsRegistry.SPECS.forEach { spec ->
+        // A hidden setting is never on a page, so it needs no text.
+        val visible = SettingsRegistry.SPECS.filterNot { it.hidden }
+        visible.forEach { spec ->
             expected[spec.labelKey] = spec.label
             if (spec.help.isNotEmpty()) expected[spec.helpKey] = spec.help
             if (spec.summary.isNotEmpty()) expected[spec.summaryKey] = spec.summary
             if (spec.promotedHelp.isNotEmpty()) expected[spec.promotedHelpKey] = spec.promotedHelp
         }
 
-        assertEquals(98, SettingsRegistry.SPECS.size)
-        assertEquals(265, expected.size)
+        assertEquals(95, visible.size)
+        assertEquals(261, expected.size)
         val settings = catalogue.strings.filterKeys { it.startsWith("settings.") }
         assertEquals("Settings must remain an exact independently-owned subset", expected.keys, settings.keys)
         expected.forEach { (key, text) ->
@@ -48,7 +50,7 @@ class SettingsCatalogueContractTest {
         val settings = source.strings.filterKeys { it.startsWith("settings.") }
 
         releaseTargetLocales.forEach { locale ->
-            val target = TargetCatalogue.parse(File("src/main/assets/i18n/$locale.json").readText(), source)
+            val target = TargetCatalogue.parse(File("src/main/assets/i18n/$locale.json").readText())
             assertEquals(
                 "$locale Settings key set must exactly match English",
                 settings.keys,

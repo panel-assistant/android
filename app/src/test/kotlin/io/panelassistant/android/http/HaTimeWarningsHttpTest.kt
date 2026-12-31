@@ -35,7 +35,7 @@ class HaTimeWarningsHttpTest {
                     suspend fun status() = JSONObject(client.get("/api/v1/status").bodyAsText())
                     val banner = banners()
                     assertTrue(banner.contains(TITLE))
-                    assertTrue(banner.contains("Clock difference: -10 min"))
+                    assertTrue(banner.contains("Home Assistant uses Pacific/Chatham"))
                     assertTrue(banner.contains("&lt;panel-zone&gt;"))
                     assertFalse(banner.contains("<panel-zone>"))
                     val install = client.get("/install?lang=en") {
@@ -48,8 +48,15 @@ class HaTimeWarningsHttpTest {
                     assertEquals(warnings.length(), severities.length())
                     val index = (0 until warnings.length()).single { warnings.getString(it).contains(TITLE) }
                     assertEquals("action_needed", severities.getString(index))
+                    assertEquals("status-ha-time-zone", json.getJSONArray("warning_presentations").getJSONObject(index).getString("code"))
                     assertEquals(-600_000L, json.getJSONObject("ha_time_sync").getLong("offset_ms"))
                     assertEquals("unavailable", json.getJSONObject("ha_time_sync").getString("time_write"))
+
+                    HaTimeSyncStatus.publish(revision, HaTimeSyncSnapshot(
+                        state = "correction_failed", offsetMs = -600_000L, warning = true,
+                        timeZone = "Pacific/Chatham", haTimeZone = "Pacific/Chatham", failure = "correction_failed",
+                    ))
+                    assertTrue(banners().contains("clock is 10 min different"))
 
                     fixture.values["ha_time_sync"] = false
                     assertFalse(banners().contains(TITLE))

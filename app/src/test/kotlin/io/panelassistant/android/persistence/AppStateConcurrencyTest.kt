@@ -6,11 +6,17 @@ import io.panelassistant.android.config.SettingsRegistry
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -295,29 +301,28 @@ class AppStateConcurrencyTest {
         }
     }
 
-    @Test fun failedAreaLiveCommitPublishesNeitherValueNorOverrideAndRetryPublishesBoth() {
+    @Test fun failedAreaCommitPublishesNeitherValueNorUnsentMarkerAndRetryPublishesBoth() {
         val persistence = RecordingPersistence(failPersistCall = 2)
         val writer = Executors.newSingleThreadExecutor()
         try {
             val preferences = SqliteStatePreferences(persistence, writer)
             val config = Config(preferences)
-            val area = requireNotNull(SettingsRegistry.spec("ha_area"))
-            assertTrue(config.commitRaw(area, "Office"))
+            assertTrue(config.commitHaArea("Office", unsent = true))
             assertEquals("Office", config.haArea)
-            assertTrue(config.haAreaUserOverride)
+            assertTrue(config.haAreaUnsent)
             val changed = Collections.synchronizedList(mutableListOf<String>())
             preferences.registerOnSharedPreferenceChangeListener(
                 SharedPreferences.OnSharedPreferenceChangeListener { _, key -> changed += key },
             )
 
-            assertFalse(config.commitRaw(area, ""))
+            assertFalse(config.commitHaArea("", unsent = false))
             assertEquals("Office", config.haArea)
-            assertTrue(config.haAreaUserOverride)
+            assertTrue(config.haAreaUnsent)
             assertTrue(changed.isEmpty())
 
-            assertTrue(config.commitRaw(area, ""))
+            assertTrue(config.commitHaArea("", unsent = false))
             assertEquals("", config.haArea)
-            assertFalse(config.haAreaUserOverride)
+            assertFalse(config.haAreaUnsent)
             assertEquals(setOf("ha_area", "device_local_ha_area_user_override"), changed.toSet())
         } finally {
             writer.shutdownNow()
@@ -387,6 +392,124 @@ class AppStateConcurrencyTest {
         }
     }
 
+    @Test fun onlyWhatChangedIsWrittenAndAnUnchangedSaveOrStopWritesNothing() {
+        val persistence = RecordingPersistence()
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            val preferences = SqliteStatePreferences(persistence, writer)
+            assertTrue(preferences.edit().putString("first", "one").putInt("second", 2).commit())
+
+            preferences.edit().putString("first", "one").apply()
+            assertTrue(preferences.edit().putInt("second", 2).remove("never_set").commit())
+            assertTrue(preferences.commitWithDurableVisibility { putString("first", "one") })
+            assertTrue(preferences.edit().clear().putString("first", "one").putInt("second", 2).commit())
+            assertTrue(preferences.edit().putString("first", "one").putInt("second", 3).commit())
+            assertTrue(preferences.edit().putLong("second", 3L).commit())
+            assertTrue(preferences.flush(5_000))
+            assertTrue(preferences.flush(5_000))
+
+            assertEquals(listOf("persist:first,second", "persist:second", "persist:second"), persistence.events)
+        } finally {
+            writer.shutdownNow()
+        }
+    }
+
+    @Test fun clearingWritesTheRemovedAndTheChangedKeysAndLeavesTheRestStored() {
+        val persistence = SnapshotPersistence()
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            val preferences = SqliteStatePreferences(persistence, writer)
+            assertTrue(preferences.edit().putInt("kept", 1).putInt("changed", 1).putInt("removed", 1).commit())
+
+            assertTrue(preferences.edit().clear().putInt("kept", 1).putInt("changed", 2).commit())
+
+            assertEquals(mapOf("kept" to 1, "changed" to 2), persistence.snapshot())
+        } finally {
+            writer.shutdownNow()
+        }
+    }
+
+    /** `verifyLegacyAutoRows` accepts the filter only if it was saved after the scan that last confirmed it. */
+    @Test fun aScanThatConfirmsTheEntityFilterStillStampsIt() {
+        val persistence = RecordingPersistence()
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            val preferences = SqliteStatePreferences(persistence, writer)
+            repeat(2) {
+                assertTrue(
+                    preferences.edit().putString("dashboard_entity_filter_ids", "light.a").putBoolean("applied", true).commit(),
+                )
+            }
+            assertTrue(preferences.edit().putBoolean("applied", false).commit())
+
+            assertEquals(
+                listOf("persist:dashboard_entity_filter_ids,applied", "persist:dashboard_entity_filter_ids", "persist:applied"),
+                persistence.events,
+            )
+        } finally {
+            writer.shutdownNow()
+        }
+    }
+
+    @Test fun aSaveTheWriterNeverAcceptedGoesWithTheNextOne() {
+        val refuse = AtomicBoolean(false)
+        val writer = object : ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue()) {
+            override fun execute(command: Runnable) {
+                if (refuse.getAndSet(false)) throw RejectedExecutionException("scripted")
+                super.execute(command)
+            }
+        }
+        val persistence = SnapshotPersistence()
+        try {
+            val preferences = SqliteStatePreferences(persistence, writer)
+            refuse.set(true)
+            assertFalse(preferences.edit().putInt("first", 1).commit())
+
+            assertTrue(preferences.edit().putInt("second", 2).commit())
+
+            assertEquals(mapOf("first" to 1, "second" to 2), persistence.snapshot())
+        } finally {
+            writer.shutdownNow()
+        }
+    }
+
+    @Test fun aStopWhoseRepairFailsSaysSoAndTheNextOneTriesAgain() {
+        val persistence = RecordingPersistence(failFirstPersist = true, failFirstReplace = true)
+        val writer = Executors.newSingleThreadExecutor()
+        try {
+            val preferences = SqliteStatePreferences(persistence, writer)
+            preferences.edit().putString("first", "one").apply()
+
+            assertFalse(preferences.flush(5_000))
+            assertTrue(preferences.flush(5_000))
+
+            assertEquals(listOf("persist:first", "replace:first", "replace:first"), persistence.events)
+        } finally {
+            writer.shutdownNow()
+        }
+    }
+
+    @Test fun aFailedSaveIsWrittenByTheNextIdenticalSaveOrByTheStop() {
+        listOf<Pair<String, (SqliteStatePreferences) -> Boolean>>(
+            "identical save" to { it.edit().putString("first", "one").commit() },
+            "stop" to { it.flush(5_000) },
+        ).forEach { (name, retry) ->
+            val persistence = RecordingPersistence(failFirstPersist = true)
+            val writer = Executors.newSingleThreadExecutor()
+            try {
+                val preferences = SqliteStatePreferences(persistence, writer)
+                assertFalse(name, preferences.edit().putString("first", "one").commit())
+
+                assertTrue(name, retry(preferences))
+                assertTrue(name, preferences.flush(5_000))
+
+                assertEquals(name, listOf("persist:first", "replace:first"), persistence.events)
+            } finally {
+                writer.shutdownNow()
+            }
+        }
+    }
+
     @Test fun shutdownDrainWaitsForBlockedApplyToBecomeDurable() {
         val persistenceStarted = CountDownLatch(1)
         val releasePersistence = CountDownLatch(1)
@@ -404,11 +527,11 @@ class AppStateConcurrencyTest {
             assertTrue(persistenceStarted.await(5, TimeUnit.SECONDS))
 
             val drained = shutdown.submit<Boolean> { preferences.flush(5_000) }
-            assertFalse(drained.isDone)
+            assertThrows(TimeoutException::class.java) { drained.get(300, TimeUnit.MILLISECONDS) }
 
             releasePersistence.countDown()
             assertTrue(drained.get(5, TimeUnit.SECONDS))
-            assertEquals(listOf("persist:mode", "replace:mode"), persistence.events)
+            assertEquals(listOf("persist:mode"), persistence.events)
         } finally {
             releasePersistence.countDown()
             shutdown.shutdownNow()
@@ -446,7 +569,7 @@ class AppStateConcurrencyTest {
             assertTrue(preferences.flush(5_000))
             assertEquals("durable", preferences.getString("racing_apply", null))
             assertEquals(listOf("racing_apply"), changed)
-            assertEquals(listOf("persist:racing_apply", "replace:racing_apply"), persistence.events)
+            assertEquals(listOf("persist:racing_apply"), persistence.events)
         } finally {
             caller.shutdownNow()
             writer.shutdownNow()
@@ -590,6 +713,7 @@ class AppStateConcurrencyTest {
         private val persistBlock: (StateMutation) -> Unit = {},
         private val failFirstPersist: Boolean = false,
         private val failPersistCall: Int? = null,
+        private val failFirstReplace: Boolean = false,
     ) : StateNamespacePersistence {
         val events = Collections.synchronizedList(mutableListOf<String>())
         @Volatile var replacedSnapshot: Map<String, Any>? = null
@@ -607,7 +731,7 @@ class AppStateConcurrencyTest {
         override fun replace(snapshot: Map<String, Any>): Boolean {
             replacedSnapshot = snapshot
             events += "replace:${snapshot.keys.joinToString(",")}"
-            return true
+            return !(failFirstReplace && events.count { it.startsWith("replace:") } == 1)
         }
     }
 
@@ -618,7 +742,6 @@ class AppStateConcurrencyTest {
 
         @Synchronized
         override fun persist(mutation: StateMutation): Boolean {
-            if (mutation.clear) values.clear()
             mutation.changes.forEach { (key, value) ->
                 if (value == null) values.remove(key) else values[key] = value
             }

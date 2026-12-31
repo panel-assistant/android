@@ -219,7 +219,11 @@ internal class StubBlobs(
             slot.discard()
             return null
         }
-        val file = slot.file ?: return null
+        val file = slot.file ?: run {
+            // Its body may be landing now; discarding waits for that, so the file is not left behind.
+            slot.discard()
+            return null
+        }
         if (ref.optLong("size", -1) != slot.size || !ref.optString("sha256").equals(slot.sha256, ignoreCase = true)) {
             slot.discard()
             return null
@@ -234,7 +238,11 @@ internal class StubBlobs(
     /** The download [token] names, spent by this read; null when there is none. */
     fun download(token: String): Pair<ByteArray, String>? {
         purge()
-        val slot = slots.remove(token)?.takeIf { !it.upload && it.expiresAt > nowMs() } ?: return null
+        val slot = slots.remove(token) ?: return null
+        if (slot.upload || slot.expiresAt <= nowMs()) {
+            slot.discard()
+            return null
+        }
         return (slot.bytes ?: return null) to slot.type
     }
 
@@ -307,6 +315,7 @@ internal fun Route.stubRoutes(
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     lanRead: (String, JSONObject) -> Boolean = { _, _ -> false },
     observeRestApi: (() -> Unit) -> AutoCloseable = { AutoCloseable {} },
+    viewerPingMs: Long = 30_000L,
 ) {
     StubEndpoints.PAGES.forEach { (path, name) -> get(path) { call.answerPage(door, "page.$name") } }
     StubEndpoints.HEALTH.forEach { path -> get(path) { call.respondText(health(call)) } }
@@ -342,7 +351,7 @@ internal fun Route.stubRoutes(
         }
     }
     route(StubEndpoints.UI, HttpMethod.Get) {
-        uiSocket(door, blobs, restApiOff, directPeer, lanRead, observeRestApi)
+        uiSocket(door, blobs, restApiOff, directPeer, lanRead, observeRestApi, viewerPingMs)
     }
 }
 
@@ -352,7 +361,10 @@ internal fun Route.stubRoutes(
  * sidebar relay embeds a page (`args.embed`), so the query never switches presentation.
  */
 private suspend fun ApplicationCall.answerPage(door: () -> ManageDoor?, op: String) {
-    val dispatcher = door() ?: return respondText("starting\n", status = HttpStatusCode.ServiceUnavailable)
+    val dispatcher = door() ?: run {
+        response.headers.append("Refresh", "3") // the browser loads the page again by itself
+        return respondText("starting\n", status = HttpStatusCode.ServiceUnavailable)
+    }
     val args = JSONObject()
     PAGE_QUERY_ARGS.forEach { name -> request.queryParameters[name]?.let { args.put(name, it) } }
     val origin = CommandOrigin.peer(request.origin.remoteAddress).withHeaders(doorHeaders(request.headers))
@@ -390,8 +402,14 @@ private fun Route.uiSocket(
     directPeer: (ApplicationCall) -> String,
     lanRead: (String, JSONObject) -> Boolean,
     observeRestApi: (() -> Unit) -> AutoCloseable,
+    viewerPingMs: Long,
 ) {
-    application.pluginOrNull(WebSockets) ?: application.install(WebSockets) { maxFrameSize = MAX_FRAME_BYTES }
+    application.pluginOrNull(WebSockets) ?: application.install(WebSockets) {
+        maxFrameSize = MAX_FRAME_BYTES
+        // A viewer that vanishes without closing (sleep, lost Wi-Fi) otherwise holds its socket and subscriptions.
+        pingPeriodMillis = viewerPingMs
+        timeoutMillis = viewerPingMs
+    }
     webSocket {
         // A cross-site page opening the socket is the WebSocket form of the cross-site write OriginGuard refuses.
         if (!OriginGuard.allowed(HttpMethod.Post.value, call.request.headers[HttpHeaders.Origin], null, call.request.headers[HttpHeaders.Host])) {
@@ -425,7 +443,11 @@ private fun Route.uiSocket(
         launch {
             for ((frame, after, live) in queued) {
                 try {
-                    if (live == null || live()) outgoing.send(Frame.Text(frame.toString()))
+                    if (live == null || live()) {
+                        outgoing.send(Frame.Text(frame.toString()))
+                        // Ktor queues without a limit, so a frame counts as sent only once the socket took it.
+                        flush()
+                    }
                     after()
                 } catch (_: ClosedSendChannelException) {
                 }
@@ -439,6 +461,8 @@ private fun Route.uiSocket(
                 if (frame !is Frame.Text) continue
                 frames.handle(runCatching { JSONObject(frame.readText()) }.getOrNull(), blobs)
             }
+        } catch (_: java.io.IOException) {
+            // The viewer answered no ping: it has gone, which is no fault of this server.
         } finally {
             authObserver?.close()
             generationEnded.close()

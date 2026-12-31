@@ -1,6 +1,6 @@
 package io.panelassistant.android.device.profile
 
-import io.panelassistant.android.hardware.TransferCurve
+import io.panelassistant.android.device.SuForm
 
 /**
  * Parsed form of the version-2 profile format. It contains data and named, core-owned strategies only:
@@ -27,12 +27,66 @@ data class ProfileDocument(
     /** Registry setting keys with typed YAML defaults; validation retains the original scalar types. */
     val settingDefaults: Map<String, Any?> = emptyMap(),
     val logging: ProfileLogging = ProfileLogging(),
-)
+) {
+    internal companion object : ProfileObject<ProfileDocument>(
+        ProfileDocument(
+            schema = 0, id = "", version = "", displayName = "", socClass = "",
+            metadata = ProfileProvenance(author = "", license = "", maturity = ProfileMaturity.DRAFT),
+            requires = ProfileRequirements(), match = ProfileMatch(), platform = ProfilePlatform("", false),
+            hardware = ProfileHardware(ProfileLed(""), ""), sensors = ProfileSensors(), identity = ProfileIdentity(),
+            input = ProfileInput(), cpu = ProfileCpu(), display = ProfileDisplay(), provisioning = ProfileProvisioning(),
+        ),
+    ) {
+        private val CONTENT_VERSION = Regex("^(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
+
+        /** The decoder applies it too, so a document of another schema is refused before it is read as this one. */
+        val SUPPORTED_SCHEMA = FieldRule<Int> {
+            if (it != ProfileMetadata.SCHEMA) reject(
+                "Unsupported schema $it; expected ${ProfileMetadata.SCHEMA}.", "unsupported-schema",
+                mapOf("actual" to it.toString(), "expected" to ProfileMetadata.SCHEMA.toString()),
+            )
+        }
+
+        init {
+            value("schema", INTEGER, ProfileDocument::schema, { copy(schema = it) }, "Profile schema version; schema 2 is the current preview.", required = true, rule = SUPPORTED_SCHEMA)
+            value("id", TEXT, ProfileDocument::id, { copy(id = it) }, "Stable lowercase letters/digits with interior dots or hyphens.", required = true, type = "slug",
+                rule = FieldRule { if (!isProfileId(it)) reject("Use 1-128 lowercase letters or digits with interior dots and hyphens; consecutive dots are not allowed.", "profile-id-invalid") })
+            value("version", TEXT, ProfileDocument::version, { copy(version = it) }, "Semantic version of this profile's content.", required = true, type = "version",
+                rule = matching(CONTENT_VERSION, "Expected semantic version MAJOR.MINOR.PATCH.", "semantic-version-required"))
+            value("display_name", TEXT, ProfileDocument::displayName, { copy(displayName = it) }, "Human-readable panel name.", required = true, rule = requiredText())
+            value("soc_class", TEXT, ProfileDocument::socClass, { copy(socClass = it) }, "Human-readable SoC family.", required = true, rule = requiredText())
+            value("setting_defaults", OBJECT, ProfileDocument::settingDefaults, { copy(settingDefaults = it) },
+                "Defaults keyed by the settings reference's persistent setting keys. Values must use the setting's YAML scalar type and declared range; unknown, retired, read-only, transient, machine-owned, owner-only, explicit opt-in and Home Assistant sign-in or credential keys are refused. Stored choices always win, including a choice equal to the app default. Profile changes affect only absent keys. Identity, migrations, owner-scoped state and live controllers retain their existing authority. An untouched vendor Zigbee gateway is never stopped by a default.",
+                omitDefault = true, refuseNull = true)
+            group("logging", ProfileLogging, ProfileDocument::logging, { copy(logging = it) }, refuseNull = true, omitEmpty = true)
+            optional("soc", ProfileSoc, ProfileDocument::soc, { copy(soc = it) })
+            group("metadata", ProfileProvenance, ProfileDocument::metadata, { copy(metadata = it) }, required = true)
+            group("requires", ProfileRequirements, ProfileDocument::requires, { copy(requires = it) }, required = true)
+            group("match", ProfileMatch, ProfileDocument::match, { copy(match = it) }, required = true)
+            group("platform", ProfilePlatform, ProfileDocument::platform, { copy(platform = it) }, required = true)
+            group("hardware", ProfileHardware, ProfileDocument::hardware, { copy(hardware = it) }, required = true)
+            group("sensors", ProfileSensors, ProfileDocument::sensors, { copy(sensors = it) })
+            group("identity", ProfileIdentity, ProfileDocument::identity, { copy(identity = it) })
+            group("input", ProfileInput, ProfileDocument::input, { copy(input = it) })
+            group("cpu", ProfileCpu, ProfileDocument::cpu, { copy(cpu = it) })
+            group("display", ProfileDisplay, ProfileDocument::display, { copy(display = it) })
+            group("provisioning", ProfileProvisioning, ProfileDocument::provisioning, { copy(provisioning = it) }, required = true)
+        }
+    }
+}
 
 /** Profiles select bounded core-owned rules, never arbitrary patterns or executable filters. */
 data class ProfileLogging(val knownNoise: List<String> = emptyList()) {
-    companion object {
+    internal companion object : ProfileObject<ProfileLogging>(ProfileLogging()) {
         val KNOWN_RULES: Set<String> = setOf("selinux-permissive")
+
+        init {
+            value("known_noise", TEXTS, ProfileLogging::knownNoise, { copy(knownNoise = it) },
+                "Core-owned vendor log-noise rule IDs. Rules must be unique; profiles cannot supply patterns. Empty or absent applies no rules.",
+                omitDefault = true, refuseNull = true,
+                rule = atMost<String>(KNOWN_RULES.size, "At most ${KNOWN_RULES.size} known noise rules are allowed.") +
+                    eachOnce(oneOf(KNOWN_RULES.sorted()) { "Unknown log noise rule '$it'." }, reportBoth = true) { "Log noise rules must be unique." })
+        }
     }
 }
 
@@ -44,7 +98,30 @@ data class ProfileProvenance(
     val testedFirmware: List<String> = emptyList(),
     val limitations: List<String> = emptyList(),
     val links: List<ProfileLink> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileProvenance>(ProfileProvenance(author = "", license = "", maturity = ProfileMaturity.DRAFT)) {
+        private val LICENSE = Regex("^[A-Za-z0-9][A-Za-z0-9.+-]{0,63}(?: (?:AND|OR) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$")
+
+        private fun entries(length: Int, code: String) = FieldRule<List<String>>(limits = ProfileFieldLimits(maximumItems = 32)) { list ->
+            if (list.size > 32 || list.any { it.isBlank() || it.length > length }) reject("Use at most 32 non-empty entries of at most $length characters.", code)
+        }
+
+        init {
+            value("author", TEXT, ProfileProvenance::author, { copy(author = it) }, "Profile author or organization.", required = true, rule = requiredText())
+            value("source", TEXT, ProfileProvenance::source, { copy(source = it) }, "Canonical source page for this profile.", type = "https-url", rule = HTTPS_URL)
+            value("license", TEXT, ProfileProvenance::license, { copy(license = it) }, "SPDX-style license expression.", required = true, type = "spdx-expression",
+                rule = matching(LICENSE, "Use an SPDX license name such as MIT or Apache-2.0; join several with AND or OR.", "license-expression-invalid"))
+            value("maturity", oneOfEntries(ProfileMaturity.entries) { it.name.lowercase() }, ProfileProvenance::maturity, { copy(maturity = it) },
+                "Author-declared evidence maturity; not a provenance or trust signal.", refuseNull = true)
+            value("tested_firmware", TEXTS, ProfileProvenance::testedFirmware, { copy(testedFirmware = it) },
+                "Firmware builds against which this revision was tested.", rule = entries(120, "tested-firmware-bounds"))
+            value("limitations", TEXTS, ProfileProvenance::limitations, { copy(limitations = it) },
+                "Known profile limitations shown during review.", rule = entries(500, "limitations-bounds"))
+            objects("links", ProfileLink, ProfileProvenance::links, { copy(links = it) }, omitDefault = true,
+                rule = atMost(8, "At most 8 display links are allowed.", "profile-link-count-limit"))
+        }
+    }
+}
 
 /** Offline, author-evidenced SoC facts. These values are descriptive and never runtime-probed. */
 data class ProfileSoc(
@@ -59,36 +136,102 @@ data class ProfileSoc(
         }
         introducedYear?.let { add("introduced $it") }
     }.joinToString(" · ")
+
+    internal companion object : ProfileObject<ProfileSoc>(ProfileSoc("")) {
+        init {
+            value("model", TEXT, ProfileSoc::model, { copy(model = it) }, "Profile-evidenced SoC model; never runtime-fetched.",
+                required = true, rule = text())
+            value("introduced_year", INTEGER, ProfileSoc::introducedYear, { copy(introducedYear = it) }, "Public introduction year when evidenced.",
+                rule = within(1970..2100, "Must be between 1970 and 2100.", "introduced-year-range"))
+            objects("cpu_cores", ProfileCpuCoreCluster, ProfileSoc::cpuCores, { copy(cpuCores = it) }, omitDefault = true,
+                rule = atMost(8, "At most 8 CPU core clusters are allowed.", "cpu-cluster-count-limit"))
+        }
+    }
 }
 
 data class ProfileCpuCoreCluster(
     val architecture: String,
     val count: Int,
-)
+) {
+    internal companion object : ProfileObject<ProfileCpuCoreCluster>(ProfileCpuCoreCluster("", 0)) {
+        init {
+            value("architecture", TEXT, ProfileCpuCoreCluster::architecture, { copy(architecture = it) },
+                "CPU core architecture, for example Arm Cortex-A55.", required = true, rule = text(64))
+            value("count", INTEGER, ProfileCpuCoreCluster::count, { copy(count = it) }, "Number of cores using this architecture.", required = true,
+                rule = within(1..128, "Must be between 1 and 128 cores.", "cpu-core-count-range"))
+        }
+    }
+}
 
 /** Display-only reference. Profile links are never fetched by the service or used for provisioning. */
 data class ProfileLink(
     val label: String,
     val url: String,
-)
+) {
+    internal companion object : ProfileObject<ProfileLink>(ProfileLink("", "")) {
+        private val NO_FORMAT_CONTROLS = FieldRule<String> { label ->
+            if (label.codePoints().anyMatch { Character.getType(it) == Character.FORMAT.toInt() }) {
+                reject("Contains a hidden formatting character. Delete this label and type it again as plain text, without emoji.", "unicode-format-controls-forbidden")
+            }
+        }
+
+        init {
+            value("label", TEXT, ProfileLink::label, { copy(label = it) }, "Short display label for a product or reference page.", required = true,
+                rule = text(48) + NO_FORMAT_CONTROLS)
+            value("url", TEXT, ProfileLink::url, { copy(url = it) }, "Display-only external HTTPS link; never fetched by ha-paneld.", required = true,
+                type = "https-url", rule = HTTPS_URL)
+        }
+    }
+}
 
 data class ProfileRequirements(
     val minCoreVersion: String? = null,
     val drivers: Set<String> = emptySet(),
-)
+) {
+    internal companion object : ProfileObject<ProfileRequirements>(ProfileRequirements()) {
+        init {
+            value("min_core_version", TEXT, ProfileRequirements::minCoreVersion, { copy(minCoreVersion = it) }, "Oldest compatible ha-paneld core.",
+                type = "version", rule = RELEASE_VERSION)
+            value("drivers", TEXTS, { it.drivers.sorted() }, { copy(drivers = it.toSet()) }, "Core-owned driver ids used by the profile.", required = true)
+        }
+    }
+}
 
 data class ProfileMatch(
     val priority: Int = 0,
     val fallback: Boolean = false,
     /** OR across groups, AND across predicates within one group. */
     val any: List<ProfileMatchGroup> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileMatch>(ProfileMatch()) {
+        init {
+            value("priority", INTEGER, ProfileMatch::priority, { copy(priority = it) }, "Automatic-match priority from 0 to 1000.", required = true, rule = MATCH_PRIORITY)
+            value("fallback", BOOLEAN, ProfileMatch::fallback, { copy(fallback = it) }, "True only for the bundled generic fallback.", required = true)
+            objects("any", ProfileMatchGroup, ProfileMatch::any, { copy(any = it) }, required = true,
+                rule = atMost(64, "At most 64 match groups are allowed.", "match-group-count-limit"))
+        }
+    }
+}
 
 data class ProfileMatchGroup(
     /** Specificity of this OR branch; exact product identities must outrank broad SoC fallbacks. */
     val priority: Int,
     val all: List<ProfilePredicate>,
-)
+) {
+    internal companion object : ProfileObject<ProfileMatchGroup>(ProfileMatchGroup(0, emptyList())) {
+        init {
+            value("priority", INTEGER, ProfileMatchGroup::priority, { copy(priority = it) },
+                "Branch specificity from 0 to 1000; exact identities outrank broad SoC matches.", required = true, rule = MATCH_PRIORITY)
+            objects("all", ProfilePredicate, ProfileMatchGroup::all, { copy(all = it) }, required = true,
+                rule = atMost<ProfilePredicate>(8, "At most 8 predicates are allowed per group.", "match-predicate-count-limit") + FieldRule {
+                    if (it.isEmpty()) reject("A group must contain at least one predicate.", "match-predicate-required")
+                    else if (it.all { predicate -> predicate.op == ProfileMatchOp.NOT_EQUALS }) {
+                        reject("A group must contain at least one positive match predicate.", "match-positive-predicate-required")
+                    }
+                })
+        }
+    }
+}
 
 enum class ProfileFact(val yamlName: String) {
     MODEL("model"),
@@ -118,7 +261,25 @@ data class ProfilePredicate(
     val field: ProfileFact,
     val op: ProfileMatchOp,
     val values: List<String>,
-)
+) {
+    internal companion object : ProfileObject<ProfilePredicate>(ProfilePredicate(ProfileFact.MODEL, ProfileMatchOp.EQUALS, emptyList())) {
+        init {
+            value("field", oneOfEntries(ProfileFact.entries, ProfileFact::yamlName), ProfilePredicate::field, { copy(field = it) },
+                "Immutable build fact.", refuseNull = true)
+            value("op", oneOfEntries(ProfileMatchOp.entries, ProfileMatchOp::yamlName), ProfilePredicate::op, { copy(op = it) },
+                "Bounded string comparison.", refuseNull = true)
+            value("values", TEXTS, ProfilePredicate::values, { copy(values = it) }, "Lowercase comparison values.", required = true,
+                rule = FieldRule(limits = ProfileFieldLimits(maximumItems = 32)) { list ->
+                    if (list.size !in 1..32) reject("Provide 1-32 values.", "match-values-count-range")
+                    list.forEach {
+                        if (it.isBlank() || it.length > 100 || it != it.lowercase() || it.any { char -> char.code < 0x20 || char.code == 0x7f }) {
+                            reject("Values must be non-empty lowercase strings without controls, at most 100 characters.", "match-value-invalid")
+                        }
+                    }
+                })
+        }
+    }
+}
 
 data class ProfilePlatform(
     val suForm: String,
@@ -131,7 +292,30 @@ data class ProfilePlatform(
      * (`ShellyWallDisplay-*._shelly._tcp`), so Panel Assistant can find the panel when the app is not announcing.
      */
     val vendorMdns: List<String> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfilePlatform>(ProfilePlatform("", false)) {
+        // An instance name glob (letters, digits, hyphens and *) then a DNS-SD service: ShellyWallDisplay-*._shelly._tcp.
+        private val VENDOR_MDNS = matching(
+            Regex("^[A-Za-z0-9*-]{1,63}\\._[a-z0-9-]{1,15}\\._(?:tcp|udp)$"),
+            "Expected an instance glob and service, such as Vendor-*._vendor._tcp.", "vendor-mdns-invalid",
+        )
+
+        init {
+            value("su_form", TEXT, ProfilePlatform::suForm, { copy(suForm = it) }, "Supported su calling convention.", required = true,
+                rule = oneOf(SuForm.entries.map { it.yamlName }, "unknown-su-form") { "Unknown su form '$it'." })
+            value("app_can_su", BOOLEAN, ProfilePlatform::appCanSu, { copy(appCanSu = it) }, "Whether an ordinary app can attempt su.", required = true)
+            value("has_recents", BOOLEAN, ProfilePlatform::hasRecents, { copy(hasRecents = it) }, "Whether Android Recents is functional.")
+            value("has_native_navbar", BOOLEAN, ProfilePlatform::hasNativeNavbar, { copy(hasNativeNavbar = it) },
+                "Usable Android navigation bar: true or false overrides probing; omit to probe firmware visibility.")
+            group("launcher", ProfileLauncher, ProfilePlatform::launcher, { copy(launcher = it) }, omitEmpty = true)
+            value("vendor_mdns", TEXTS, ProfilePlatform::vendorMdns, { copy(vendorMdns = it) },
+                "DNS-SD instances the vendor's own software announces, as instance-glob.service (ShellyWallDisplay-*._shelly._tcp); Panel Assistant browses them to find the panel.",
+                omitDefault = true,
+                rule = atMost<String>(8, "At most 8 vendor mDNS names are allowed.", "vendor-mdns-count-limit") +
+                    eachOnce(VENDOR_MDNS, "duplicate-vendor-mdns", reportBoth = true) { "Duplicate vendor mDNS name." })
+        }
+    }
+}
 
 /** How the navbar Launcher button treats this firmware's HOME apps. */
 data class ProfileLauncher(
@@ -139,7 +323,19 @@ data class ProfileLauncher(
     val vendorHomePackages: List<String> = emptyList(),
     /** A vendor activity whose creation starts a local service (`platform.launcher.vendor_service`). */
     val vendorService: ProfileVendorService? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileLauncher>(ProfileLauncher()) {
+        init {
+            value("vendor_home_packages", TEXTS, ProfileLauncher::vendorHomePackages, { copy(vendorHomePackages = it) },
+                "Vendor apps that register as Home but are not app drawers; the navbar Launcher button skips them.",
+                type = "package-name[]", omitDefault = true,
+                rule = atMost<String>(8, "At most 8 vendor home packages are allowed.", "vendor-home-package-count-limit") +
+                    eachOnce(PACKAGE_NAME, "duplicate-vendor-home-package", reportBoth = true) { "Duplicate vendor home package." })
+            optional("vendor_service", ProfileVendorService, ProfileLauncher::vendorService, { copy(vendorService = it) },
+                "A vendor activity whose creation starts a local service; the app starts it once per boot, hidden under a cover, and leaves it running.")
+        }
+    }
+}
 
 /**
  * A vendor activity whose creation starts a local service: the app starts it once per boot, hidden
@@ -149,132 +345,20 @@ data class ProfileLauncher(
 data class ProfileVendorService(
     val activity: String,
     val port: Int,
-)
-
-data class ProfileHardware(
-    val led: ProfileLed,
-    val screenOff: String,
-    val hasButtonBacklight: Boolean = false,
-    /**
-     * How a fully dark panel wakes locally (`hardware.local_wake`): values from touch, proximity and
-     * button. Null (the key absent) is undeclared and unknown; an empty list declares that only Home
-     * Assistant wakes it. A platform property, declared rather than probed.
-     */
-    val localWake: List<String>? = null,
-    val zigbeeGatewayDir: String? = null,
-    /** Allowlisted serial mode for the helper-backed zero-flash EZSP Zigbee router (`hardware.ezsp_mode`). */
-    val ezspMode: String? = null,
-    val relayBase: String? = null,
-    val relayBaseFallbacks: List<String> = emptyList(),
-    /**
-     * How many relays the board physically carries (`hardware.relay_count`). The relay class may hold
-     * more `relayN` nodes than relays (the NSPanel Pro 120P exposes four with none behind them), so a
-     * profile that knows the count pins it and the controller never offers a node above it. Null leaves
-     * the count to discovery.
-     */
-    val relayCount: Int? = null,
-    /** Logic level for on-board relays (`hardware.relay_polarity`): `normal` (1 = on) or `inverted` (0 = on). Null defaults to normal. */
-    val relayPolarity: String? = null,
-    /**
-     * GPIO numbers of relays switched through the vendor `/dev/gpio_control` ioctl
-     * (`hardware.relay_gpio_control`), one per relay in order: relay 1 is the first entry. Used where a
-     * board has no relay sysfs class (the Electron SMT97T). Empty when the board has none.
-     */
-    val relayGpioControl: List<Int> = emptyList(),
-    /**
-     * GPIO numbers of low-voltage digital outputs switched through the same `/dev/gpio_control` ioctl
-     * (`hardware.output_gpio_control`), output 1 first: the ZX-SMT156 IO-1/IO-2 terminals. They are not relays
-     * and not inputs. Empty when the board has none.
-     */
-    val outputGpioControl: List<Int> = emptyList(),
-    val buttonLedGpioBase: Int? = null,
-    val touchClickGain: Float? = null,
-    /**
-     * Whether the board is declared to carry a usable camera, as three states rather than two.
-     *
-     * `true` forces the capability on, `false` suppresses it even where Android enumerates a camera,
-     * and null leaves the answer to runtime enumeration. Null is the common case and the reason this is
-     * not a plain boolean: an owner whose panel has a camera Android can already see should not have to
-     * author a profile before the panel will offer it.
-     */
-    val cameraDeclared: Boolean? = null,
-    /**
-     * Whether the board has a working microphone, as three states. Declared independently of the camera
-     * because some hardware has one without the other. `true` records capture proven on this hardware,
-     * `false` records one shown not to work, and null (the common case) leaves it to what Android reports,
-     * checked by the panel's own capture: present hardware is offered and the panel proves it.
-     */
-    val microphoneDeclared: Boolean? = null,
-    /**
-     * How the microphone is opened (`hardware.microphone_capture`): source, rate, channels, downmix,
-     * preferred input device, warm-up discard and platform echo canceller. Null (the block absent) opens
-     * the default route exactly as before routes existed.
-     */
-    val microphoneCapture: io.panelassistant.android.audio.MicrophoneCaptureDeclaration? = null,
-    // Whether the panel has a loudspeaker. True unless a profile says otherwise: present hardware is offered.
-    val hasSpeaker: Boolean = true,
-    /** Whether the board carries a real battery (`hardware.battery`): true trusts Android battery telemetry,
-     *  false suppresses battery entities, and null falls back to the runtime plausibility check. */
-    val batteryDeclared: Boolean? = null,
-    /**
-     * How far the camera lens centre sits above the top of the active display area, in screen pixels.
-     *
-     * A bezel measurement, so it belongs to the board rather than to the app: the camera-in-use light is
-     * drawn as an arc centred on the lens, and without this it can only be centred on a guess. Measured
-     * from photographs of the two camera panels on 2026-08-30 — 63 px on the TPA10 and 43 px on the
-     * WF1589T, about 7.0 mm and 5.2 mm — which is why it cannot be one shared constant.
-     *
-     * Null means unmeasured; the indicator then falls back to its own default rather than refusing.
-     */
-    val cameraLensOffsetPx: Int? = null,
-    /** Backlight transfer curve; null (the key absent) is the identity passthrough. */
-    val backlight: ProfileBacklight? = null,
-    /** Hardware minimum visible backlight level on the 0..255 scale (`hardware.min_brightness`), 1 through 127; null keeps the core default. */
-    val minBrightness: Int? = null,
-    /** Key-backlight transfer curve (`hardware.button_backlight`); null is the identity passthrough. */
-    val buttonBacklight: ProfileLightCurve? = null,
-)
-
-/**
- * One light's transfer curve declaration, shared by the backlight, the LED and the key backlight.
- * [transfer] is `identity`, `perceptual`, `gamma` (with [gamma]) or `points` (with [points], `[request,
- * hardware]` pairs on 0..255 from `[0, 0]` to `[255, 255]`); [floor] (0..255) is the hardware level the
- * lowest non-zero request lands on, and is refused with `points`, which encode their own. Built by
- * [toTransferCurve]; the validator reports its refusal.
- */
-data class ProfileLightCurve(
-    val transfer: String = "identity",
-    val gamma: Double? = null,
-    val points: List<Pair<Int, Int>>? = null,
-    val floor: Int? = null,
 ) {
-    fun toTransferCurve(): TransferCurve = TransferCurve.from(transfer, gamma, points, floor)
-}
+    internal companion object : ProfileObject<ProfileVendorService>(ProfileVendorService("", 0)) {
+        /** `pkg/.Relative.Name` or `pkg/a.b.Name`. */
+        private val COMPONENT = Regex("^$PACKAGE_PATTERN/(?:\\.?[A-Za-z_][A-Za-z0-9_$]*)(?:\\.[A-Za-z_][A-Za-z0-9_$]*)*$")
 
-/**
- * `hardware.backlight`: the backlight's [curve] and the [route] it is applied through. `setting` writes the
- * curved value into Android's brightness setting, for firmware that pushes that setting to the node itself
- * (NSPanel 86, TPA10, WF1589T), and leaves a changed level to that push rather than also writing the node;
- * with the identity curve it declares only that. `node` writes it to the node, for panels where ha-paneld is
- * the node's only writer. A declared curve must name its route; the identity curve needs none.
- */
-data class ProfileBacklight(
-    val curve: ProfileLightCurve,
-    val route: String? = null,
-)
-
-/** `hardware.led`: the LED [mechanism] and its curve. [transfer] also accepts the ioctl-only
- *  `rk3576-four-bit` stub, which takes no [gamma], [points] or [floor]. [count] applies to WS2812 strip
- *  frames only. */
-data class ProfileLed(
-    val mechanism: String,
-    val transfer: String = "identity",
-    val gamma: Double? = null,
-    val points: List<Pair<Int, Int>>? = null,
-    val floor: Int? = null,
-    val count: Int? = null,
-) {
-    val curve: ProfileLightCurve get() = ProfileLightCurve(transfer, gamma, points, floor)
+        init {
+            value("activity", TEXT, ProfileVendorService::activity, { copy(activity = it) },
+                "Activity component, pkg/.Class or pkg/fully.qualified.Class.", required = true,
+                rule = matching(COMPONENT, "Expected an activity component, pkg/.Class or pkg/fully.qualified.Class."))
+            value("port", INTEGER, ProfileVendorService::port, { copy(port = it) },
+                "Local TCP port, 1 through 65535, the service listens on once the activity has been created.", required = true,
+                rule = within(1..65535, "Port must be 1 through 65535."))
+        }
+    }
 }
 
 data class ProfileSensors(
@@ -297,7 +381,34 @@ data class ProfileSensors(
     /** Board may expose `/sys/ex_ctl/human` active-low digital presence input; probed dynamically at runtime. */
     val exCtlHuman: Boolean = false,
     val roomTempOffsetC: Float = 0f,
-)
+) {
+    internal companion object : ProfileObject<ProfileSensors>(ProfileSensors()) {
+        init {
+            value("proximity", BOOLEAN, ProfileSensors::proximityDeclared, { copy(proximityDeclared = it) },
+                "Board carries a proximity sensor; false suppresses proximity even when Android enumerates a stub HAL sensor.")
+            value("proximity_technology", TEXT, ProfileSensors::proximityTechnology, { copy(proximityTechnology = it) },
+                "Author-declared proximity technology.", rule = text())
+            value("proximity_gpio", INTEGER, ProfileSensors::proximityGpio, { copy(proximityGpio = it) },
+                "Supported raw binary proximity GPIO.",
+                rule = within(0..4095, "GPIO must be between 0 and 4095.", "gpio-range"))
+            optional("proximity_calibration", ProfileProximityCalibration, ProfileSensors::proximityCalibration, { copy(proximityCalibration = it) })
+            value("light_technology", TEXT, ProfileSensors::lightTechnology, { copy(lightTechnology = it) },
+                "Author-declared ambient light technology.", rule = text())
+            value("cht8305", BOOLEAN, ProfileSensors::cht8305, { copy(cht8305 = it) },
+                "Expose a supported authenticated room-climate input layout.")
+            value("cht8305_android_fallback", BOOLEAN, ProfileSensors::cht8305AndroidFallback, { copy(cht8305AndroidFallback = it) },
+                "Fall back to Android SensorManager ambient temperature/humidity for room climate when the helper is absent.", omitDefault = true)
+            value("vi530x", BOOLEAN, ProfileSensors::vi530x, { copy(vi530x = it) },
+                "Expose a helper-started VI530x time-of-flight range source.")
+            value("ex_ctl_human", BOOLEAN, ProfileSensors::exCtlHuman, { copy(exCtlHuman = it) },
+                "Probe /sys/ex_ctl/human active-low digital presence input when present.", omitDefault = true)
+            value("room_temp_offset_c", NUMBER, ProfileSensors::roomTempOffsetC, { copy(roomTempOffsetC = it) },
+                "Profile baseline temperature correction.",
+                rule = within(-30f..30f, "Offset must be between -30 and 30 °C.", "room-temperature-offset-range"))
+            retired("proximity_near_below", "proximity_near_raw", "proximity_far_raw", "proximity_graded_strategy")
+        }
+    }
+}
 
 /** Explicit, versioned hardware observations; never inferred from advertised sensor range or model.
  * Runtime acquisition must corroborate this baseline before it may actuate a wake. */
@@ -320,7 +431,45 @@ data class ProfileProximityCalibration(
     val wave: ProfileWaveCalibration? = null,
     /** False only for a verified wave-only source; no ordinary-presence publication. */
     val presenceSupported: Boolean = true,
-)
+) {
+    internal companion object : ProfileObject<ProfileProximityCalibration>(ProfileProximityCalibration(0, "", 0f, 0f, "")) {
+        init {
+            value("format_version", INTEGER, ProfileProximityCalibration::formatVersion, { copy(formatVersion = it) },
+                "Calibration format: 1 retains legacy wave behavior; 2 separates presence and optional wave.", omitDefault = true,
+                rule = within(1..2, "Expected calibration format 1 or 2."))
+            value("presence_supported", BOOLEAN, ProfileProximityCalibration::presenceSupported, { copy(presenceSupported = it) },
+                "Defaults true. False requires format 2 with verified wave capability and suppresses ordinary presence.", omitDefault = true)
+            optional("wave", ProfileWaveCalibration, ProfileProximityCalibration::wave, { copy(wave = it) },
+                "Optional independently validated wave capability, format 2 only.")
+            value("revision", INTEGER, ProfileProximityCalibration::revision, { copy(revision = it) },
+                "Positive revision of measured defaults.", required = true,
+                rule = within(1..Int.MAX_VALUE, "Calibration revision must be positive."))
+            value("mode", TEXT, ProfileProximityCalibration::mode, { copy(mode = it) },
+                "Observed representation; runtime samples must corroborate it.", required = true,
+                rule = oneOf(listOf("binary", "ranged")) { "Expected binary or ranged." })
+            value("clear_raw", NUMBER, ProfileProximityCalibration::clearRaw, { copy(clearRaw = it) },
+                "Finite clear observation.", required = true, rule = finite("Clear observation must be finite."))
+            value("near_raw", NUMBER, ProfileProximityCalibration::nearRaw, { copy(nearRaw = it) },
+                "Distinct finite near observation.", required = true, rule = finite("Near observation must be finite."))
+            value("verification", TEXT, ProfileProximityCalibration::verification, { copy(verification = it) },
+                "Required public evidence description or reference; never fetched.", required = true, rule = text(500))
+            value("near_enter", NUMBER, ProfileProximityCalibration::nearEnter, { copy(nearEnter = it) },
+                "Normalized near threshold; default 0.65.")
+            value("clear_exit", NUMBER, ProfileProximityCalibration::clearExit, { copy(clearExit = it) },
+                "Normalized clear threshold below near_enter; default 0.30.")
+            value("debounce_ms", INTEGER, ProfileProximityCalibration::debounceMs, { copy(debounceMs = it) },
+                "Stable transition interval, 50-1000 ms; default 150.", rule = DEBOUNCE)
+            value("clear_arm_ms", INTEGER, ProfileProximityCalibration::clearArmMs, { copy(clearArmMs = it) },
+                "Clear arming interval, 200-10000 ms; default 700.")
+            value("minimum_near_ms", INTEGER, ProfileProximityCalibration::minimumNearMs, { copy(minimumNearMs = it) },
+                "Minimum gesture interval, 50-2000 ms; default 200.")
+            value("maximum_near_ms", INTEGER, ProfileProximityCalibration::maximumNearMs, { copy(maximumNearMs = it) },
+                "Maximum gesture interval, 200-10000 ms; default 4000.")
+            value("cooldown_ms", INTEGER, ProfileProximityCalibration::cooldownMs, { copy(cooldownMs = it) },
+                "Completed gesture cooldown, 200-10000 ms; default 1000.", rule = COOLDOWN)
+        }
+    }
+}
 
 /** Optional independently measured and validated wave capability; absence in format 2 means presence only. */
 data class ProfileWaveCalibration(
@@ -335,23 +484,109 @@ data class ProfileWaveCalibration(
     val maximumNearMs: Int = 4000,
     val cooldownMs: Int = 1000,
     val maxInterWaveGapMs: Int = 1800,
-)
+) {
+    internal companion object : ProfileObject<ProfileWaveCalibration>(ProfileWaveCalibration("", 0f, 0f)) {
+        init {
+            value("pattern", TEXT, ProfileWaveCalibration::pattern, { copy(pattern = it) },
+                "Single or double wave sequence.", required = true,
+                rule = oneOf(listOf("single", "double")) { "Expected single or double." })
+            value("clear_raw", NUMBER, ProfileWaveCalibration::clearRaw, { copy(clearRaw = it) },
+                "Finite independently measured wave clear observation.", required = true, rule = finite("Clear observation must be finite."))
+            value("near_raw", NUMBER, ProfileWaveCalibration::nearRaw, { copy(nearRaw = it) },
+                "Finite distinct wave near observation.", required = true, rule = finite("Near observation must be finite."))
+            value("near_enter", NUMBER, ProfileWaveCalibration::nearEnter, { copy(nearEnter = it) },
+                "Wave near threshold; default 0.65.")
+            value("clear_exit", NUMBER, ProfileWaveCalibration::clearExit, { copy(clearExit = it) },
+                "Wave clear threshold; default 0.30.")
+            value("debounce_ms", INTEGER, ProfileWaveCalibration::debounceMs, { copy(debounceMs = it) },
+                "Wave stable transition interval; default 150 ms.", rule = DEBOUNCE)
+            value("clear_arm_ms", INTEGER, ProfileWaveCalibration::clearArmMs, { copy(clearArmMs = it) },
+                "Wave clear arming interval; default 700 ms.")
+            value("minimum_near_ms", INTEGER, ProfileWaveCalibration::minimumNearMs, { copy(minimumNearMs = it) },
+                "Minimum wave near interval; default 200 ms.")
+            value("maximum_near_ms", INTEGER, ProfileWaveCalibration::maximumNearMs, { copy(maximumNearMs = it) },
+                "Maximum wave near interval; default 4000 ms.")
+            value("cooldown_ms", INTEGER, ProfileWaveCalibration::cooldownMs, { copy(cooldownMs = it) },
+                "Accepted wave cooldown; default 1000 ms.", rule = COOLDOWN)
+            value("max_inter_wave_gap_ms", INTEGER, ProfileWaveCalibration::maxInterWaveGapMs, { copy(maxInterWaveGapMs = it) },
+                "Maximum gap between double waves, 300-10000 ms; default 1800.",
+                rule = within(300..10000, "Inter-wave gap must be 300-10000 ms."))
+        }
+    }
+}
+
+private val DEBOUNCE = within(50..1000, "Debounce must be 50-1000 ms.")
+private val COOLDOWN = within(200..10000, "Cooldown must be 200-10000 ms.")
 
 data class ProfileIdentity(
     val manufacturer: String? = null,
     val model: String? = null,
     val modelLabelStrategy: String = "display-name",
-)
+) {
+    internal companion object : ProfileObject<ProfileIdentity>(ProfileIdentity()) {
+        init {
+            value("manufacturer", TEXT, ProfileIdentity::manufacturer, { copy(manufacturer = it) }, "Default HA manufacturer; null means infer.", rule = text())
+            value("model", TEXT, ProfileIdentity::model, { copy(model = it) }, "Default HA model; null means infer.", rule = text())
+            value("model_label_strategy", TEXT, ProfileIdentity::modelLabelStrategy, { copy(modelLabelStrategy = it) }, "Core-owned local label strategy.",
+                rule = oneOf(listOf("display-name", "nspanel-product-version"), "unknown-core-strategy") { "Unknown value; use display-name or nspanel-product-version." })
+        }
+    }
+}
 
 data class ProfileInput(
     val evdevButtons: List<ProfileEvdevButton> = emptyList(),
     /** False declares a panel with no physical keys; null (the key absent) is unknown. */
     val hasPhysicalButtons: Boolean? = null,
     val proximityKeys: ProfileProximityKeys? = null,
-)
+    val relayInputs: List<ProfileRelayInput> = emptyList(),
+) {
+    internal companion object : ProfileObject<ProfileInput>(ProfileInput()) {
+        init {
+            objects("evdev_buttons", ProfileEvdevButton, ProfileInput::evdevButtons, { copy(evdevButtons = it) },
+                "Linux key mappings: node selects the helper; device_name selects Android accessibility without root.",
+                rule = atMost(32, "At most 32 evdev mappings are allowed.", "evdev-mapping-count-limit"))
+            value("has_physical_buttons", BOOLEAN, ProfileInput::hasPhysicalButtons, { copy(hasPhysicalButtons = it) },
+                "False for a panel with no physical keys: no button event is offered to Home Assistant. Omit when unknown.")
+            optional("proximity_keys", ProfileProximityKeys, ProfileInput::proximityKeys, { copy(proximityKeys = it) },
+                "Binary proximity from named Android input key pulses; requires accessibility.", explainWrongType = true)
+            objects("relay_inputs", ProfileRelayInput, ProfileInput::relayInputs, { copy(relayInputs = it) },
+                "Named Android input keys that toggle on-board relays locally, even while Home Assistant is unreachable.",
+                omitDefault = true,
+                rule = atMost(16, "At most 16 local relay input mappings are allowed.", "relay-input-count-limit"))
+        }
+    }
+}
+
+/** Named Android input key that toggles an on-board relay locally without Home Assistant. */
+data class ProfileRelayInput(val deviceName: String, val code: Int, val relay: Int) {
+    internal companion object : ProfileObject<ProfileRelayInput>(ProfileRelayInput("", 0, 0)) {
+        init {
+            value("device_name", TEXT, ProfileRelayInput::deviceName, { copy(deviceName = it) },
+                "Exact Android input device name.", required = true,
+                rule = FieldRule { if (!isInputDeviceName(it)) reject("Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid") })
+            value("code", INTEGER, ProfileRelayInput::code, { copy(code = it) },
+                "Linux input code, 1 through 767.", required = true,
+                rule = within(1..767, "Linux input code must be between 1 and 767.", "linux-input-code-range"))
+            value("relay", INTEGER, ProfileRelayInput::relay, { copy(relay = it) },
+                "1-based on-board relay toggled locally on press.", required = true,
+                rule = within(1..16, "Relay index must be between 1 and 16.", "relay-index-range"))
+        }
+    }
+}
 
 /** Linux key pulses surfaced by Android's accessibility input filter. */
-data class ProfileProximityKeys(val deviceName: String, val nearCode: Int, val farCode: Int)
+data class ProfileProximityKeys(val deviceName: String, val nearCode: Int, val farCode: Int) {
+    internal companion object : ProfileObject<ProfileProximityKeys>(ProfileProximityKeys("", 0, 0)) {
+        init {
+            value("device_name", TEXT, ProfileProximityKeys::deviceName, { copy(deviceName = it) },
+                "Exact Android input device name.", required = true)
+            value("near_code", INTEGER, ProfileProximityKeys::nearCode, { copy(nearCode = it) },
+                "Linux scan code for the near pulse.", required = true)
+            value("far_code", INTEGER, ProfileProximityKeys::farCode, { copy(farCode = it) },
+                "Linux scan code for the far pulse.", required = true)
+        }
+    }
+}
 
 data class ProfileEvdevButton(
     val node: String,
@@ -364,9 +599,48 @@ data class ProfileEvdevButton(
     val release: Boolean = false,
     /** Exact Android InputDevice name; selects the rootless route instead of a fixed node. */
     val deviceName: String? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileEvdevButton>(ProfileEvdevButton("", 0, false, "")) {
+        init {
+            value("node", TEXT, ProfileEvdevButton::node, { copy(node = it) },
+                "Linux input device, /dev/input/eventN, read by the helper; excludes device_name.", omitDefault = true)
+            value("device_name", TEXT, ProfileEvdevButton::deviceName, { copy(deviceName = it) },
+                "Exact Android input device name; excludes node, grab and sw.",
+                rule = FieldRule { if (!isInputDeviceName(it)) reject("Use a nonempty input device name of at most 128 characters.", "evdev-device-name-invalid") })
+            value("code", INTEGER, ProfileEvdevButton::code, { copy(code = it) }, "Linux input code, 1 through 767.", required = true,
+                rule = within(1..767, "Linux input code must be between 1 and 767.", "linux-input-code-range"))
+            value("grab", BOOLEAN, ProfileEvdevButton::grab, { copy(grab = it) },
+                "Take the device exclusively, so Android's own action for the key does not run.", required = true)
+            value("event_type", TEXT, ProfileEvdevButton::eventType, { copy(eventType = it) },
+                "Event type published to Home Assistant, KEYCODE_ and an uppercase name.", required = true,
+                rule = matching(Regex("^(?=.{0,64}$)KEYCODE_[A-Z0-9_]+$"), "Use KEYCODE_ plus uppercase letters, digits, or underscores, at most 64 characters.", "keycode-format-invalid"))
+            value("sw", BOOLEAN, ProfileEvdevButton::sw, { copy(sw = it) },
+                "The code is a latching switch, reported on every toggle; defaults to false, a momentary key.")
+            value("release", BOOLEAN, ProfileEvdevButton::release, { copy(release = it) },
+                "Also report the up edge, as the event type followed by _RELEASED; defaults to false.")
+        }
+    }
+}
 
-data class ProfileCpu(val governors: Map<String, String>? = null)
+internal fun isInputDeviceName(name: String) = name.isNotBlank() && name.length <= 128 && name.none(Char::isISOControl)
+
+data class ProfileCpu(val governors: Map<String, String>? = null) {
+    internal companion object : ProfileObject<ProfileCpu>(ProfileCpu()) {
+        private val GOVERNORS = FieldKind<Map<String, String>>("map<string,string>", OBJECT.missing) { raw, path, issues ->
+            OBJECT.decode(raw, path, issues)?.mapValues { (tier, governor) -> TEXT.decode(governor, "$path.$tier", issues).orEmpty() }
+        }
+
+        init {
+            value("governors", GOVERNORS, ProfileCpu::governors, { copy(governors = it) }, "HA CPU tier to Linux governor mapping.",
+                rule = FieldRule {
+                    it.forEach { (tier, governor) ->
+                        if (tier !in setOf("Performance", "Efficiency", "Auto")) reject("Unknown CPU tier; use Performance, Efficiency or Auto.", "unknown-ha-cpu-tier", at = ".$tier")
+                        if (!Regex("^[a-z][a-z0-9_-]{0,31}$").matches(governor)) reject("Use a governor name of at most 32 lowercase letters, digits, hyphens or underscores, starting with a letter.", "linux-governor-name-invalid", at = ".$tier")
+                    }
+                })
+        }
+    }
+}
 
 /** Physical display facts. Nothing here is a rendering density: Android's logical DPI is observed live,
  *  and the recommendation lives under `provisioning.display`. */
@@ -375,7 +649,17 @@ data class ProfileDisplay(
      *  it resolves as `approximate` geometry and may not be combined with [geometry]. */
     val physicalPpi: Int? = null,
     val geometry: List<ProfileDisplayGeometry> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileDisplay>(ProfileDisplay()) {
+        init {
+            value("physical_ppi", INTEGER, ProfileDisplay::physicalPpi, { copy(physicalPpi = it) },
+                "Legacy approximate physical pixel density; read as approximate geometry. Not combinable with display.geometry.",
+                rule = within(50..1000, "Physical PPI must be between 50 and 1000.", "physical-ppi-range"))
+            objects("geometry", ProfileDisplayGeometry, ProfileDisplay::geometry, { copy(geometry = it) }, omitDefault = true,
+                rule = atMost(8, "At most 8 display geometry variants are allowed.", "display-geometry-invalid"))
+        }
+    }
+}
 
 /**
  * One panel variant's physical geometry. It applies only when the live physical mode has exactly these
@@ -394,7 +678,33 @@ data class ProfileDisplayGeometry(
     val factoryBaseDpi: Int? = null,
     val evidence: DisplayGeometryEvidence,
     val evidenceNote: String? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileDisplayGeometry>(
+        ProfileDisplayGeometry(widthPx = 0, heightPx = 0, evidence = DisplayGeometryEvidence.APPROXIMATE),
+    ) {
+        init {
+            value("variant", TEXT, ProfileDisplayGeometry::variant, { copy(variant = it) }, "Variant label, such as 86P.", rule = text(40))
+            value("product_version_prefixes", TEXTS, ProfileDisplayGeometry::productVersionPrefixes, { copy(productVersionPrefixes = it) },
+                "Product version prefixes this variant applies to; empty means any.", omitDefault = true,
+                rule = atMost<String>(8, "At most 8 product version prefixes are allowed.", "display-geometry-invalid") + each(text(64)))
+            value("width_px", INTEGER, ProfileDisplayGeometry::widthPx, { copy(widthPx = it) },
+                "Physical display width in pixels; the variant applies only when the live physical mode matches, in either orientation.", required = true)
+            value("height_px", INTEGER, ProfileDisplayGeometry::heightPx, { copy(heightPx = it) }, "Physical display height in pixels.", required = true)
+            value("active_diagonal_in", NUMBER, ProfileDisplayGeometry::activeDiagonalIn, { copy(activeDiagonalIn = it) },
+                "Active area diagonal in inches; state this or active width and height.")
+            value("active_width_mm", NUMBER, ProfileDisplayGeometry::activeWidthMm, { copy(activeWidthMm = it) },
+                "Active area width in millimetres, with active_height_mm.")
+            value("active_height_mm", NUMBER, ProfileDisplayGeometry::activeHeightMm, { copy(activeHeightMm = it) },
+                "Active area height in millimetres, with active_width_mm.")
+            value("factory_base_dpi", INTEGER, ProfileDisplayGeometry::factoryBaseDpi, { copy(factoryBaseDpi = it) },
+                "The firmware's factory reset logical DPI; a rendering fact, never physical density.",
+                rule = within(80..640, "Density must be between 80 and 640 dpi.", "density-range"))
+            value("evidence", oneOfEntries(DisplayGeometryEvidence.entries, DisplayGeometryEvidence::yamlName), ProfileDisplayGeometry::evidence, { copy(evidence = it) },
+                "Where the active size comes from.", required = true)
+            value("evidence_note", TEXT, ProfileDisplayGeometry::evidenceNote, { copy(evidenceNote = it) }, "Bounded citation for the evidence.", rule = text(200))
+        }
+    }
+}
 
 /** Where a physical size came from. `approximate` marks values that must not be read as a measurement. */
 enum class DisplayGeometryEvidence(val yamlName: String) {
@@ -414,7 +724,20 @@ data class ProfileProvisioning(
     val display: ProfileProvisioningDisplay = ProfileProvisioningDisplay(),
     val packages: List<ProfilePackageIntent> = emptyList(),
     val recipes: List<ProfileRecipeSelection> = emptyList(),
-)
+) {
+    internal companion object : ProfileObject<ProfileProvisioning>(ProfileProvisioning()) {
+        init {
+            // The retired Shizuku recommendation: older and imported profiles still carry it.
+            retiredBlock("access", setOf("shizuku"))
+            group("software", ProfileProvisioningSoftware, ProfileProvisioning::software, { copy(software = it) })
+            group("display", ProfileProvisioningDisplay, ProfileProvisioning::display, { copy(display = it) })
+            objects("packages", ProfilePackageIntent, ProfileProvisioning::packages, { copy(packages = it) },
+                rule = atMost(128, "At most 128 package desired-state entries are allowed.", "package-count-limit"))
+            objects("recipes", ProfileRecipeSelection, ProfileProvisioning::recipes, { copy(recipes = it) },
+                rule = atMost(32, "At most 32 recipes are allowed.", "recipe-count-limit"))
+        }
+    }
+}
 
 data class ProfileProvisioningSoftware(
     val webView: ProfileWebViewProvisioning? = null,
@@ -425,9 +748,19 @@ data class ProfileProvisioningSoftware(
      */
     val renderers: List<String> = emptyList(),
 ) {
-    companion object {
+    internal companion object : ProfileObject<ProfileProvisioningSoftware>(ProfileProvisioningSoftware()) {
         /** `webview` is the panel's system WebView; `gecko` is the GeckoView engine a build can bundle. */
         val KNOWN_RENDERERS: List<String> = listOf("webview", "gecko")
+
+        init {
+            optional("webview", ProfileWebViewProvisioning, ProfileProvisioningSoftware::webView, { copy(webView = it) })
+            optional("companion", ProfileCompanionProvisioning, ProfileProvisioningSoftware::companion, { copy(companion = it) })
+            value("renderers", TEXTS, ProfileProvisioningSoftware::renderers, { copy(renderers = it) },
+                "Engines that may draw the dashboard, most preferred first; Panel Assistant uses the first it can achieve. Omitted means the system WebView.",
+                omitDefault = true,
+                rule = atMost<String>(KNOWN_RENDERERS.size, "At most ${KNOWN_RENDERERS.size} renderers are allowed.") +
+                    eachOnce(oneOf(KNOWN_RENDERERS) { "Unknown renderer '$it'; expected one of ${KNOWN_RENDERERS.joinToString()}." }) { "Duplicate renderer '$it'." })
+        }
     }
 }
 
@@ -440,22 +773,105 @@ data class ProfileWebViewProvisioning(
     val providers: List<String> = emptyList(),
     /** Maximum Chromium major version supported on this panel's OS/API level (e.g. 138 on API 27). */
     val maxMajor: Int? = null,
+    /** Typed Chromium WebView command-line launch options; never accepts free-text flags. */
+    val launchOptions: ProfileWebViewLaunchOptions? = null,
 ) {
-    companion object {
-        val KNOWN_ABIS: Set<String> = setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
-        const val MAX_PROVIDERS = 8
-        const val MAX_MAJOR_UPPER_BOUND = 9999
+    internal companion object : ProfileObject<ProfileWebViewProvisioning>(ProfileWebViewProvisioning()) {
+        private val KNOWN_ABIS = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+
+        init {
+            value("artifact", TEXT, ProfileWebViewProvisioning::artifact, { copy(artifact = it) }, "Core-owned APK artifact and signer trust root.",
+                rule = oneOf(ProfileArtifacts.webViews.keys.sorted(), "unknown-webview-artifact") { "Unknown core-owned WebView artifact '$it'." })
+            value("abis", TEXTS, ProfileWebViewProvisioning::abis, { copy(abis = it) },
+                "Android ABIs this panel's userspace requires a WebView APK to provide.", omitDefault = true,
+                rule = atMost<String>(KNOWN_ABIS.size, "At most ${KNOWN_ABIS.size} WebView ABIs are allowed.") +
+                    eachOnce(oneOf(KNOWN_ABIS) { "Unknown Android ABI '$it'; expected one of ${KNOWN_ABIS.joinToString()}." }) { "Duplicate WebView ABI '$it'." })
+            value("providers", TEXTS, ProfileWebViewProvisioning::providers, { copy(providers = it) },
+                "WebView provider package names accepted by this firmware's config_webview_packages.xml.", type = "package-name[]", omitDefault = true,
+                rule = atMost<String>(8, "At most 8 WebView provider packages are allowed.") +
+                    eachOnce(PACKAGE_NAME) { "Duplicate WebView provider package '$it'." })
+            value("max_major", INTEGER, ProfileWebViewProvisioning::maxMajor, { copy(maxMajor = it) },
+                "Maximum Chromium major version supported on this panel's OS/API level (for example 138 on Android 8.1 / API 27).",
+                rule = within(1..9999, "Maximum Chromium major must be between 1 and 9999."))
+            optional("launch_options", ProfileWebViewLaunchOptions, ProfileWebViewProvisioning::launchOptions, { copy(launchOptions = it) })
+        }
+    }
+}
+
+data class ProfileWebViewLaunchOptions(
+    /** Override Chromium visible GPU tile memory ceiling in MiB (`--force-gpu-mem-available-mb`). */
+    val gpuMemoryMb: Int? = null,
+    /** Override Chromium in-memory GL shader program cache cap in KiB (`--gpu-program-cache-size-kb`). */
+    val gpuProgramCacheKb: Int? = null,
+    /** Tile rasterization mode: `auto` (Chromium default) or `cpu` (`--disable-gpu-rasterization`). */
+    val rasterMode: String? = null,
+    /** Renderer raster thread count: `1` (Android default) or `2` (`--num-raster-threads=2`). */
+    val rasterThreads: Int? = null,
+) {
+    val isEmpty: Boolean
+        get() = gpuMemoryMb == null && gpuProgramCacheKb == null && rasterMode == null && rasterThreads == null
+
+    internal companion object : ProfileObject<ProfileWebViewLaunchOptions>(ProfileWebViewLaunchOptions()) {
+        val KNOWN_RASTER_MODES: List<String> = listOf("auto", "cpu")
+
+        init {
+            value("gpu_memory_mb", INTEGER, ProfileWebViewLaunchOptions::gpuMemoryMb, { copy(gpuMemoryMb = it) },
+                "Override Chromium visible GPU tile memory ceiling in MiB on rooted userdebug/eng WebView builds.",
+                rule = within(64..256, "GPU memory limit must be between 64 and 256 MiB."))
+            value("gpu_program_cache_kb", INTEGER, ProfileWebViewLaunchOptions::gpuProgramCacheKb, { copy(gpuProgramCacheKb = it) },
+                "Override Chromium in-memory GL shader program cache size in KiB on rooted userdebug/eng WebView builds.",
+                rule = within(4096..32768, "GPU program cache size must be between 4096 and 32768 KiB."))
+            value("raster_mode", TEXT, ProfileWebViewLaunchOptions::rasterMode, { copy(rasterMode = it) },
+                "Tile rasterization mode on rooted userdebug/eng WebView builds: auto (Chromium default) or cpu.",
+                rule = oneOf(KNOWN_RASTER_MODES) {
+                    "Unknown raster_mode '$it'; expected one of ${KNOWN_RASTER_MODES.joinToString()}."
+                })
+            value("raster_threads", INTEGER, ProfileWebViewLaunchOptions::rasterThreads, { copy(rasterThreads = it) },
+                "Renderer raster thread count on rooted userdebug/eng WebView builds: 1 (Android default) or 2.",
+                rule = within(1..2, "Raster threads must be 1 or 2."))
+        }
     }
 }
 
 data class ProfileCompanionProvisioning(
     val maxVersion: String,
-)
+) {
+    internal companion object : ProfileObject<ProfileCompanionProvisioning>(ProfileCompanionProvisioning("")) {
+        init {
+            value("max_version", TEXT, ProfileCompanionProvisioning::maxVersion, { copy(maxVersion = it) }, "Newest known-good Companion version.",
+                required = true, type = "version", rule = RELEASE_VERSION)
+        }
+    }
+}
 
 data class ProfileProvisioningDisplay(
     val density: ProfileDensity? = null,
     val fontScale: Float? = null,
-)
+) {
+    internal companion object : ProfileObject<ProfileProvisioningDisplay>(ProfileProvisioningDisplay()) {
+        private val DENSITY = FieldKind<ProfileDensity>(
+            "integer|strategy", INTEGER.missing,
+            encode = { if (it is ProfileDensity.Fixed) it.value else (it as ProfileDensity.Strategy).id },
+        ) { raw, path, issues ->
+            when (raw) {
+                is String -> ProfileDensity.Strategy(raw)
+                is Number -> raw.asInt()?.let(ProfileDensity::Fixed)
+                    ?: refuse(issues, path, "Use a whole number from 80 to 640, or nspanel-variant.", "expected-32-bit-integer-or-strategy")
+                else -> refuse(issues, path, "Use a whole number from 80 to 640, or nspanel-variant.", "expected-integer-or-strategy")
+            }
+        }
+
+        init {
+            value("density", DENSITY, ProfileProvisioningDisplay::density, { copy(density = it) }, "Recommended fixed dpi or nspanel-variant strategy.",
+                rule = FieldRule {
+                    if (it is ProfileDensity.Fixed && it.value !in 80..640) reject("Density must be between 80 and 640 dpi.", "density-range")
+                    if (it is ProfileDensity.Strategy && it.id != "nspanel-variant") reject("Unknown density '${it.id}'; use a whole number from 80 to 640 without quotes, or nspanel-variant.", "unknown-core-strategy-value", mapOf("value" to it.id))
+                })
+            value("font_scale", NUMBER, ProfileProvisioningDisplay::fontScale, { copy(fontScale = it) }, "Recommended WebView text scale.",
+                rule = within(0.5f..1.5f, "Font scale must be between 0.5 and 1.5.", "font-scale-range"))
+        }
+    }
+}
 
 data class ProfilePackageIntent(
     val packageName: String,
@@ -463,7 +879,28 @@ data class ProfilePackageIntent(
     val importance: ProfileProvisioningImportance,
     val tags: List<String> = emptyList(),
     val note: String = "",
-)
+) {
+    internal companion object : ProfileObject<ProfilePackageIntent>(
+        ProfilePackageIntent("", ProfilePackageDesiredState.DISABLED, ProfileProvisioningImportance.OPTIONAL),
+    ) {
+        private val TAG = Regex("^[a-z][a-z0-9-]{0,23}$")
+
+        init {
+            value("package", TEXT, ProfilePackageIntent::packageName, { copy(packageName = it) }, "Android package whose desired state is declared.",
+                required = true, type = "package-name", rule = PACKAGE_NAME)
+            value("desired_state", oneOfEntries(ProfilePackageDesiredState.entries, ProfilePackageDesiredState::yamlName), ProfilePackageIntent::desiredState,
+                { copy(desiredState = it) }, "Desired package state; never implicit consent.", refuseNull = true)
+            value("importance", oneOfEntries(ProfileProvisioningImportance.entries, ProfileProvisioningImportance::yamlName), ProfilePackageIntent::importance,
+                { copy(importance = it) }, "Presentation priority only.", refuseNull = true)
+            value("tags", TEXTS, ProfilePackageIntent::tags, { copy(tags = it) }, "Bounded classifier labels.",
+                rule = FieldRule(limits = ProfileFieldLimits(maximumItems = 8)) {
+                    if (it.size > 8 || !it.all(TAG::matches)) reject("Use at most 8 lowercase tags of at most 24 characters.", "package-tag-bounds")
+                })
+            value("note", TEXT, ProfilePackageIntent::note, { copy(note = it) }, "Bounded explanatory note; never procedure text.",
+                rule = FieldRule { if (it.length > 500) reject("Note must not exceed 500 characters.", "package-note-length-limit") })
+        }
+    }
+}
 
 enum class ProfilePackageDesiredState(val yamlName: String) {
     DISABLED("disabled"),
@@ -474,4 +911,22 @@ enum class ProfileProvisioningImportance(val yamlName: String) {
     OPTIONAL("optional"),
 }
 
-data class ProfileRecipeSelection(val id: String)
+data class ProfileRecipeSelection(val id: String) {
+    internal companion object : ProfileObject<ProfileRecipeSelection>(ProfileRecipeSelection("")) {
+        init {
+            value("id", TEXT, ProfileRecipeSelection::id, { copy(id = it) }, "Core-owned provisioning recipe id; no arguments or commands.", required = true,
+                rule = oneOf(ProfileMetadata.recipes.sorted(), "unknown-core-recipe") { "Unknown core-owned recipe '$it'." })
+        }
+    }
+}
+
+private val MATCH_PRIORITY = within(0..1000, "Must be between 0 and 1000.", "match-priority-range")
+private val RELEASE_VERSION = FieldRule<String> {
+    if (!isReleaseVersion(it)) reject("Use a version number, such as 1.10.2 or 1.10.2-rc1.", "dotted-release-version-required")
+}
+
+internal fun isReleaseVersion(value: String) = value.length <= 64 && RELEASE_VERSION_PATTERN.matches(value)
+private val RELEASE_VERSION_PATTERN = Regex("^[0-9]{1,6}(?:\\.[0-9]{1,6}){0,3}(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$")
+
+private const val PACKAGE_PATTERN = "[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)+"
+private val PACKAGE_NAME = matching(Regex("^$PACKAGE_PATTERN$"), "Use the app's full package name, such as com.example.app.", "android-package-name-invalid")

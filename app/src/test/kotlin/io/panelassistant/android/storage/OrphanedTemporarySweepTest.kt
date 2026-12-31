@@ -75,6 +75,21 @@ class OrphanedTemporarySweepTest {
         modified,
     )
 
+    @Test fun transferFilesADeadProcessLeftAreRemoved() {
+        val left = listOf(
+            "bundle8412345678901234567.zip", "wake-word-912345678901234567.tflite",
+            "relay7712345678901234567.blob", "served-filter-612345678901234567.json",
+        ).map { file(cacheDir, it) }
+        val live = file(cacheDir, "bundle1.zip", modified = now)
+        val other = file(cacheDir, "bundle-notes.zip")
+
+        appOwnedDisposableFileRules(cacheDir, filesDir, guardDbFileOwned = { true }).forEach { sweeper().sweep(it) }
+
+        assertEquals("every transfer is gone", emptyList<File>(), left.filter { it.exists() })
+        assertTrue("a transfer of this process stays", live.exists())
+        assertTrue("a file the app never wrote stays", other.exists())
+    }
+
     // ---- temporary directories ----
 
     @Test fun anOrphanedCompanionCaptureIsRemovedWholeAndItsBytesMeasured() {
@@ -157,8 +172,11 @@ class OrphanedTemporarySweepTest {
         Files.createSymbolicLink(File(inspection, "recovery.db-wal").toPath(), victim.toPath())
         inspection.setLastModified(old)
 
-        sweepDirectories()
+        val results = sweepDirectories()
 
+        // Whichever entry the directory lists first, a sweep that went ahead could not remove a
+        // directory still holding the link and would report that failure.
+        assertEquals("no removal is attempted", 0, results.sumOf { it.deleteFailures })
         assertTrue("the link's target is outside the app's storage", victim.exists())
         assertTrue(Files.isSymbolicLink(File(inspection, "recovery.db-wal").toPath()))
         assertTrue(File(inspection, "recovery.db").exists())

@@ -1,12 +1,12 @@
-// The page shell's download handler (PageShell.kt) over the socket: a modified click keeps the plain link, a link
+// Run PicklesPageFixtureTest first: it renders the page this takes the handler from (app/build/test-fixtures).
+// The page shell's download handler over the socket: a modified click keeps the plain link, a link
 // to a new tab opens that tab inside the click, and a saved file keeps the panel's own name.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
+import { downloadHandler } from './fixtures/download-handler.mjs';
 
-const shell = readFileSync(new URL('../../app/src/main/kotlin/io/panelassistant/android/http/PageShell.kt', import.meta.url), 'utf8');
-const script = shell.match(/<script>(\/\* Over the stub's socket a download link[\s\S]*?)<\/script>/)[1];
+const script = await downloadHandler();
 
 function load(reply, door = 'data-ui-socket', blocked = false) {
   let onClick;

@@ -571,6 +571,31 @@ static void test_pa_home_chooser(void) {
     CHECK(pa_field_is(out, "home", SUCCESSOR_ID "/.DashboardActivity"), "PA_HOME reports the HOME readback\n");
 }
 
+static void test_pa_home_refused(void) {
+    char out[8192];
+    const char *const set_home[] = {
+        "cmd", "package", "set-home-activity", SUCCESSOR_ID "/io.panelassistant.android.DashboardActivity", NULL
+    };
+    // The app tried and Android kept its launcher: other_home, and nothing is claimed again.
+    // Any other answer without a claim stays deferred.
+    static const struct { const char *answer, *chooser; } cases[] = {
+        { "Broadcast completed: result=4, data=\"panel-assistant-pending-home-refused\"\n", "other_home" },
+        { "Broadcast completed: result=0, data=\"panel-assistant-pending-home-refused\"\n", "deferred" },
+        { "Broadcast completed: result=0\n", "deferred" },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        sysexec_stub_reset();
+        pa_stub_identity("29\n");
+        sysexec_stub_add_popen("--es operation claim_pending_home", cases[i].answer, 0);
+        sysexec_stub_add_popen(PA_HOME_QUERY, "x\ncom.vendor.launcher/.Home\n", 0);
+        dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_HOME 1 deferred", out, sizeof out);
+        CHECK(pa_field_is(out, "chooser", cases[i].chooser) && pa_field_is(out, "policy", "none") &&
+              pa_field_is(out, "home", "com.vendor.launcher/.Home"),
+              "PA_HOME reports %s for the app's answer (got '%s')\n", cases[i].chooser, out);
+        CHECK(captured_argv("/system/bin/cmd", set_home) == 0, "PA_HOME never repeats the app's own claim\n");
+    }
+}
+
 static void test_pa_home_lock(void) {
     char out[8192];
     mkdir(PA_TEST_LOCK, 0755);
@@ -762,6 +787,26 @@ static void test_pa_records(void) {
     CHECK(pa_field_is(out, "device", "meta") && pa_field_is(out, "converged", "1") &&
           pa_field_is(out, "record.screensaver_components", "com.meta/.Dream"),
           "Meta setup reports convergence and the record (got '%s')\n", out);
+
+    // Every Portal codename gets Meta's setup, not only the two above.
+    const char *const portals[] = { "omni\n", "aloha\n", "cipher\n", "terry\n" };
+    for (size_t i = 0; i < sizeof portals / sizeof portals[0]; i++) {
+        pa_reset_records();
+        pa_write_fixture(PA_META_RECORD, meta, 0644);
+        sysexec_stub_reset();
+        pa_stub_identity("29\n");
+        sysexec_stub_add_popen("getprop ro.product.device", portals[i], 0);
+        sysexec_stub_add_popen("settings get secure screensaver_components", "\n", 0);
+        sysexec_stub_add_popen("settings get secure screensaver_default_component", "\n", 0);
+        sysexec_stub_add_popen("pm path com.facebook.alohaapps.controlcenter", "package:/system/app/cc.apk\n", 0);
+        sysexec_stub_add_popen("appops get com.facebook.alohaapps.controlcenter SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: deny\n", 0);
+        sysexec_stub_add_popen_times("settings get global package_verifier_enable", "1\n", 0, 2);
+        sysexec_stub_add_popen("settings get global package_verifier_enable", "0\n", 0);
+        dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
+        CHECK(pa_field_is(out, "device", "meta") && pa_field_is(out, "converged", "1") &&
+              ran_argv("/system/bin/settings", verifier_off) == 1,
+              "Portal codename %zu gets Meta's setup (got '%s')\n", i, out);
+    }
 
     // A pre-existing fixed .part from another writer is left untouched while the fresh record publishes.
     pa_reset_records();
@@ -979,7 +1024,7 @@ static void test_pa_handback_admin_observe(void) {
     // The deadline passing between the readback and dpm (the unit build's PA_ADMIN budget is 1 s).
     sysexec_stub_reset();
     sysexec_stub_add_popen("dumpsys device_policy", no_admin, 0);
-    sysexec_stub_delay_run("dumpsys device_policy", 1100);
+    sysexec_stub_delay_run("dumpsys device_policy", PA_ADMIN_TIMEOUT_MS + 100);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_ADMIN", out, sizeof out);
     CHECK(strcmp(out, "ERR deadline\n") == 0 && captured_argv("/system/bin/dpm", admin) == 0,
           "PA_ADMIN refuses a deadline that passed before dpm started (got '%s')\n", out);
@@ -1300,7 +1345,7 @@ static void test_pa_record_and_setup_bounds(void) {
     sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
     sysexec_stub_add_popen("pm path cloud.shelly.stargate", "package:/system/app/stargate.apk\n", 0);
     sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
-    pa_test_stage_delay_ms = 550;
+    pa_test_stage_delay_ms = PA_FRAMEWORK_TIMEOUT_MS + 100;
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
     pa_test_stage_delay_ms = 0;
     CHECK(strcmp(out, "ERR deadline\n") == 0 && access(PA_SHELLY_RECORD, F_OK) != 0,
@@ -1314,7 +1359,7 @@ static void test_pa_record_and_setup_bounds(void) {
     pa_stub_identity("30\n");
     sysexec_stub_add_popen("pm path cloud.shelly.stargate", "package:/system/app/stargate.apk\n", 0);
     sysexec_stub_add_popen("appops get cloud.shelly.stargate SYSTEM_ALERT_WINDOW", "SYSTEM_ALERT_WINDOW: allow\n", 0);
-    pa_test_forget_delay_ms = 550;
+    pa_test_forget_delay_ms = PA_FRAMEWORK_TIMEOUT_MS + 100;
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_RESTORE vendor", out, sizeof out);
     pa_test_forget_delay_ms = 0;
     CHECK(strcmp(out, "ERR deadline\n") == 0 && pa_file_is(PA_SHELLY_RECORD, "stargate_overlay=allow\n"),
@@ -1327,7 +1372,7 @@ static void test_pa_record_and_setup_bounds(void) {
     pa_stub_identity("29\n");
     sysexec_stub_add_popen("getprop ro.product.device", "wall_display\n", 0);
     sysexec_stub_add_popen("pm path cloud.shelly.stargate", "", 1 << 8);
-    sysexec_stub_delay_run("pm path cloud.shelly.stargate", 550);
+    sysexec_stub_delay_run("pm path cloud.shelly.stargate", PA_FRAMEWORK_TIMEOUT_MS + 100);
     dispatch_reply_as(HELPER_CALLER_SUCCESSOR, "PA_VENDOR setup", out, sizeof out);
     CHECK(strcmp(out, "ERR deadline\n") == 0,
           "live deadline expiry after pm path capture does not classify package absent (got '%s')\n", out);
@@ -1393,6 +1438,7 @@ static void test_pa_commands(void) {
     test_pa_repair_keeps_owner_choices();
     test_pa_home_chooser();
     test_pa_home_chooser_candidates();
+    test_pa_home_refused();
     test_pa_home_lock();
     test_pa_records();
     test_pa_handback_admin_observe();

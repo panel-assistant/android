@@ -151,7 +151,7 @@ class ZigbeeHealthMonitorTest {
         assertTrue(decision.shouldContain)
     }
 
-    @Test fun startupAndConfiguredOffPidChangesDoNotCountAsRestarts() {
+    @Test fun startupResetsChurnAndOffRestartsRemainObservable() {
         val policy = ZigbeeHealthPolicy(startupGraceMs = 100)
         policy.resetGrace(1)
         policy.evaluate(2, true, observation(pid = 10))
@@ -161,7 +161,7 @@ class ZigbeeHealthMonitorTest {
 
         policy.evaluate(102, false, observation(pid = 12))
         policy.evaluate(103, false, observation(pid = null))
-        assertEquals(0, policy.evaluate(104, false, observation(pid = 13)).restartCount)
+        assertEquals(2, policy.evaluate(104, false, observation(pid = 13)).restartCount)
         policy.resetGrace(104)
         assertEquals(0, policy.evaluate(205, true, observation(pid = 13)).restartCount)
     }
@@ -173,6 +173,20 @@ class ZigbeeHealthMonitorTest {
         repeat(4) { decision = policy.evaluate(3L + it, true, observation(cpu = 80.0)) }
         assertEquals(ZigbeeHealthState.DEGRADED_HIGH_CPU, decision.state)
         assertFalse(decision.shouldContain)
+    }
+
+    @Test fun aBusyJoinedGatewayThatStopsStartsTheUnjoinedCountAgain() {
+        val policy = ZigbeeHealthPolicy(startupGraceMs = 0)
+        policy.resetGrace(1)
+        repeat(4) { policy.evaluate(2L + it, true, observation(cpu = 80.0)) }
+        // The guard is busy starting the gateway again.
+        val stopped = observation(pid = null, cpu = null, guardCpu = 80.0, role = null)
+        repeat(4) {
+            val decision = policy.evaluate(10L + it, true, stopped)
+            assertEquals(false, decision.joined)
+            assertFalse("busy sample ${it + 1} without a gateway", decision.shouldContain)
+        }
+        assertTrue("five busy samples without a gateway", policy.evaluate(20, true, stopped).shouldContain)
     }
 
     @Test fun unknownLayoutFailsSafe() {

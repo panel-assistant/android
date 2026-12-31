@@ -88,6 +88,42 @@ internal class PanelAssistantCommandWiringContractTest : PanelRuntimeRig() {
         }
     }
 
+    @Test fun aDigitalOutputCommandWritesItsOwnPinAndReportsThePhysicalLevel() {
+        val writes = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, Boolean>>()
+        val levels = java.util.concurrent.ConcurrentHashMap<Int, Boolean>()
+        var refuse = true
+        val gpio = object : io.panelassistant.android.hardware.GpioControl {
+            override fun available() = true
+            override fun read(gpio: Int): Boolean = levels[gpio] ?: false
+            override fun write(gpio: Int, on: Boolean): Boolean {
+                writes += gpio to on
+                if (!refuse) levels[gpio] = on
+                return !refuse
+            }
+        }
+        val rig = rig(relayController = io.panelassistant.android.control.RelayController(
+            io.panelassistant.android.device.profile.BundledProfileFixtures.bundledById.getValue("zx-smt156").profile(),
+            io.panelassistant.android.control.FakeRootShell(),
+            gpioControl = gpio,
+            buildDisplay = { "ZX-SMT156-R128V1.2A-15.6-J4.58-20260415" },
+            buildDevice = { "rk3566_t" },
+        ))
+        try {
+            rig.start()
+            assertTrue(kotlinx.coroutines.runBlocking { rig.core.observeForNativeHello { true } })
+            val observations = java.util.concurrent.CopyOnWriteArrayList<io.panelassistant.android.state.StateConverger.Observation>()
+            rig.core.addStateSink { key, value -> if (key == "output2") observations += value }
+            assertEquals(PanelAssistantCommandResult.Failed("hardware_unavailable"), submitNative(rig, "output2", "ON"))
+            drainStatePump()
+            assertEquals(io.panelassistant.android.state.StateConverger.Observation.Known("OFF"), observations.last())
+            refuse = false
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "output2", "ON"))
+            drainStatePump()
+            assertEquals(io.panelassistant.android.state.StateConverger.Observation.Known("ON"), observations.last())
+            assertEquals("IO-2 is index 1; nothing else is driven", listOf(1 to true, 1 to true), writes.toList())
+        } finally { rig.close() }
+    }
+
     @Test fun refusedGpioPreparationFailsBeforeWritingAndUnreadableReadbackIsUnavailable() {
         val rig = rig()
         try {

@@ -26,11 +26,11 @@
 namespace micro_ogg {
 
 // Ogg container constants (RFC 3533)
-constexpr size_t OGG_PAGE_HEADER_SIZE = 27;       // Fixed header before segment table
-constexpr size_t OGG_SEGMENT_COUNT_OFFSET = 26;   // Offset to segment_count field
-constexpr size_t OGG_MAX_HEADER_SIZE = 282;       // 27 + 255 segment table entries
-constexpr size_t OGG_MAX_PAGE_BODY_SIZE = 65025;  // 255 segments × 255 bytes
-constexpr uint64_t OGG_INVALID_GRANULE_POSITION = 0xFFFFFFFFFFFFFFFFULL;
+constexpr size_t OGG_PAGE_HEADER_SIZE = 27;      // Fixed header before segment table
+constexpr size_t OGG_SEGMENT_COUNT_OFFSET = 26;  // Offset to segment_count field
+constexpr size_t OGG_MAX_HEADER_SIZE = 282;      // 27 + 255 segment table entries
+constexpr int64_t OGG_INVALID_GRANULE_POSITION =
+    -1;                                        // RFC 3533 sentinel: no packet finishes on page
 constexpr uint8_t OGG_MAX_LACING_VALUE = 255;  // Lacing value indicating packet continues
 
 // Ogg page header field offsets (RFC 3533)
@@ -50,6 +50,15 @@ static inline uint64_t read_le64(const uint8_t* p) {
            (static_cast<uint64_t>(p[2]) << 16) | (static_cast<uint64_t>(p[3]) << 24) |
            (static_cast<uint64_t>(p[4]) << 32) | (static_cast<uint64_t>(p[5]) << 40) |
            (static_cast<uint64_t>(p[6]) << 48) | (static_cast<uint64_t>(p[7]) << 56);
+}
+
+// Reinterpret a 64-bit pattern as signed. Ogg granule positions are signed
+// (RFC 3533 uses -1 as a sentinel), but converting an out-of-range uint64_t
+// to int64_t is implementation-defined, so reinterpret the bits instead.
+static inline int64_t bitcast_i64(uint64_t v) {
+    int64_t out = 0;
+    std::memcpy(&out, &v, sizeof(out));
+    return out;
 }
 
 // CRC-32 lookup table (Ogg/Ethernet polynomial 0x04C11DB7)
@@ -163,22 +172,23 @@ void OggDemuxer::reset() {
     state_ = STATE_EXPECT_PAGE_HEADER;
     page_header_staging_size_ = 0;
     current_segment_index_ = 0;
-    current_segment_bytes_consumed_ = 0;
     page_body_bytes_consumed_ = 0;
     page_body_size_ = 0;
     packet_assembly_size_ = 0;
     assembling_packet_ = false;
     skipping_packet_ = false;
-    bytes_to_skip_ = 0;
+    current_span_ = PacketInfo{};
+    span_remaining_ = 0;
+    span_active_ = false;
     previous_page_ended_with_continued_packet_ = false;
     granule_position_ = 0;
     stream_serial_ = 0;
     expected_page_sequence_ = 0;
     stream_initialized_ = false;
     current_packet_is_bos_ = false;
-    current_packet_is_eos_ = false;
     bos_flag_used_ = false;
     incremental_crc_ = 0;
+    active_mode_ = ConsumptionMode::UNSET;
 #ifdef MICRO_OGG_DEMUXER_DEBUG
     zero_copy_packets_ = 0;
     buffered_packets_ = 0;
@@ -202,13 +212,18 @@ OggDemuxState OggDemuxer::get_next_packet(const uint8_t* input, size_t input_len
 
     // Validate input parameters
     if (input_len > 0 && !input) {
-        state.result = OGG_INVALID_CAPTURE;  // Use existing error code
+        state.result = OGG_INVALID_INPUT;
         state.bytes_consumed = 0;
         state.packet.length = 0;
         state.packet.is_bos = false;
         state.packet.is_eos = false;
         state.packet.is_last_on_page = false;
         state.packet.granule_position = OGG_INVALID_GRANULE_POSITION;
+        return state;
+    }
+
+    // Reject interleaving with get_next_data() unless at a packet boundary
+    if (!enforce_mode(ConsumptionMode::PACKET, state)) {
         return state;
     }
 
@@ -224,41 +239,34 @@ OggDemuxState OggDemuxer::get_next_packet(const uint8_t* input, size_t input_len
     state.packet.is_last_on_page = false;
     state.packet.granule_position = OGG_INVALID_GRANULE_POSITION;
 
-    while (true) {
-        // ======================================================================
-        // PHASE A: PAGE HEADER PARSING
-        // ======================================================================
-        if (state_ == STATE_EXPECT_PAGE_HEADER || state_ == STATE_ACCUMULATING_PAGE_HEADER) {
-            InternalResult result = handle_page_header(input, input_len, state);
-            if (result != InternalResult::OK) {
-                return state;  // NEED_MORE_DATA or PACKET_READY (including errors)
-            }
-            // InternalResult::OK means we transitioned to STATE_PROCESSING_SEGMENTS
-            // but need more data, so return
-            return state;
-        }
-
-        // ======================================================================
-        // PHASE B: PACKET EXTRACTION
-        // ======================================================================
-        if (state_ == STATE_PROCESSING_SEGMENTS) {
-            // ===== Case 0: Skipping Packet (Too Large to Buffer) =====
-            if (skipping_packet_) {
-                handle_skipping_packet(input, input_len, state);
-                return state;
-            }
-
-            // ===== Case 1: Assembling Packet (Greedy Buffering) =====
-            if (assembling_packet_) {
-                handle_assembling_packet(input, input_len, state);
-                return state;
-            }
-
-            // ===== Case 2: Zero-Copy Mode =====
-            handle_zero_copy_path(input, input_len, state);
-            return state;
-        }
+    // ==========================================================================
+    // PHASE A: PAGE HEADER PARSING
+    // ==========================================================================
+    if (state_ == STATE_EXPECT_PAGE_HEADER || state_ == STATE_ACCUMULATING_PAGE_HEADER) {
+        // Either a packet was returned (zero-copy fast path), an error was set,
+        // or the header was consumed and the body arrives on the next call.
+        handle_page_header(input, input_len, state);
+        return state;
     }
+
+    // ==========================================================================
+    // PHASE B: PACKET EXTRACTION (STATE_PROCESSING_SEGMENTS)
+    // ==========================================================================
+    // ===== Case 0: Skipping Packet (Too Large to Buffer) =====
+    if (skipping_packet_) {
+        handle_skipping_packet(input, input_len, state);
+        return state;
+    }
+
+    // ===== Case 1: Assembling Packet (Greedy Buffering) =====
+    if (assembling_packet_) {
+        handle_assembling_packet(input, input_len, state);
+        return state;
+    }
+
+    // ===== Case 2: Zero-Copy Mode =====
+    handle_zero_copy_path(input, input_len, state);
+    return state;
 }
 
 // ==============================================================================
@@ -269,13 +277,18 @@ OggDemuxState OggDemuxer::get_next_data(const uint8_t* input, size_t input_len) 
     OggDemuxState state{};
 
     if (input_len > 0 && !input) {
-        state.result = OGG_INVALID_CAPTURE;
+        state.result = OGG_INVALID_INPUT;
         state.bytes_consumed = 0;
         state.packet.length = 0;
         state.packet.is_bos = false;
         state.packet.is_eos = false;
         state.packet.is_last_on_page = false;
         state.packet.granule_position = OGG_INVALID_GRANULE_POSITION;
+        return state;
+    }
+
+    // Reject interleaving with get_next_packet() unless at a packet boundary
+    if (!enforce_mode(ConsumptionMode::DATA, state)) {
         return state;
     }
 
@@ -294,10 +307,9 @@ OggDemuxState OggDemuxer::get_next_data(const uint8_t* input, size_t input_len) 
         if (result != InternalResult::OK) {
             return state;
         }
-        // Header parsed, now in STATE_PROCESSING_SEGMENTS
-        // Check if input has remaining bytes to offer as body data
+        // Header parsed, now in STATE_PROCESSING_SEGMENTS. Offer any input bytes
+        // left after the header as body data.
         size_t header_bytes = state.bytes_consumed;
-        const uint8_t* remaining_input = input + header_bytes;
         size_t remaining_len = (header_bytes < input_len) ? (input_len - header_bytes) : 0;
 
         if (remaining_len == 0) {
@@ -305,135 +317,112 @@ OggDemuxState OggDemuxer::get_next_data(const uint8_t* input, size_t input_len) 
             return state;
         }
 
-        // Fall through to body offering
-        size_t total_body = page_body_size_;
-        size_t remaining_body = total_body - page_body_bytes_consumed_;
-
-        // Handle zero-body pages: transition back to header parsing
-        if (remaining_body == 0) {
-            OggDemuxResult page_result = finalize_page();
-            state.result = (page_result == OGG_OK) ? OGG_NEED_MORE_DATA : page_result;
-            return state;
-        }
-
-        // Skip past any zero-length packets at the current position
-        while (current_segment_index_ < current_page_.segment_count &&
-               segment_table_[current_segment_index_] == 0) {
-            current_segment_index_++;
-            current_segment_bytes_consumed_ = 0;
-        }
-
-        // Cap at packet boundary so we don't bleed into the next packet
-        PacketInfo pkt = scan_for_next_packet(current_segment_index_);
-        size_t bytes_remaining_in_packet = pkt.size - current_segment_bytes_consumed_;
-        size_t to_offer = std::min(remaining_len, bytes_remaining_in_packet);
-
-        if (to_offer == 0) {
-            state.result = OGG_NEED_MORE_DATA;
-            return state;
-        }
-
-        state.packet.data = remaining_input;
-        state.packet.length = to_offer;
-        state.packet.granule_position = granule_position_;
-        state.packet.is_bos = current_packet_is_bos_;
-        state.packet.is_eos = (current_page_.header_type & OGG_END_OF_STREAM) != 0;
-        state.packet.is_end_of_packet = pkt.complete && (to_offer >= bytes_remaining_in_packet);
-
-        // Auto-advance: accumulate CRC, update segment tracking
-        if (enable_crc_) {
-            incremental_crc_ = calculate_crc32(remaining_input, to_offer, incremental_crc_);
-        }
-        page_body_bytes_consumed_ += to_offer;
-        advance_through_segments(to_offer);
-        current_packet_is_bos_ = false;
-
-        state.packet.is_last_on_page = (page_body_bytes_consumed_ >= total_body);
-        state.bytes_consumed = header_bytes + to_offer;
-
-        // Finalize page if fully consumed
-        if (page_body_bytes_consumed_ >= total_body) {
-            OggDemuxResult page_result = finalize_page();
-            if (page_result != OGG_OK) {
-                state.result = page_result;
-                return state;
-            }
-        }
-
-        state.result = OGG_OK;
+        offer_body_data(input + header_bytes, remaining_len, header_bytes, state);
         return state;
     }
 
     // STATE_PROCESSING_SEGMENTS: offer body bytes as zero-copy pointer
     if (state_ == STATE_PROCESSING_SEGMENTS) {
-        size_t total_body = page_body_size_;
-        size_t remaining_body = total_body - page_body_bytes_consumed_;
-
-        // Handle fully consumed page: transition back to header parsing
-        if (remaining_body == 0) {
-            OggDemuxResult page_result = finalize_page();
-            state.result = (page_result == OGG_OK) ? OGG_NEED_MORE_DATA : page_result;
-            return state;
-        }
-
-        // Skip past any zero-length packets at the current position
-        while (current_segment_index_ < current_page_.segment_count &&
-               segment_table_[current_segment_index_] == 0) {
-            current_segment_index_++;
-            current_segment_bytes_consumed_ = 0;
-        }
-
-        // Check if skipping zero-length packets consumed the page
-        remaining_body = total_body - page_body_bytes_consumed_;
-        if (remaining_body == 0) {
-            OggDemuxResult page_result = finalize_page();
-            state.result = (page_result == OGG_OK) ? OGG_NEED_MORE_DATA : page_result;
-            return state;
-        }
-
-        // Cap at packet boundary so we don't bleed into the next packet
-        PacketInfo pkt = scan_for_next_packet(current_segment_index_);
-        size_t bytes_remaining_in_packet = pkt.size - current_segment_bytes_consumed_;
-        size_t to_offer = std::min(input_len, bytes_remaining_in_packet);
-
-        if (to_offer == 0) {
-            state.result = OGG_NEED_MORE_DATA;
-            return state;
-        }
-
-        state.packet.data = input;
-        state.packet.length = to_offer;
-        state.packet.granule_position = granule_position_;
-        state.packet.is_bos = current_packet_is_bos_;
-        state.packet.is_eos = (current_page_.header_type & OGG_END_OF_STREAM) != 0;
-        state.packet.is_end_of_packet = pkt.complete && (to_offer >= bytes_remaining_in_packet);
-
-        // Auto-advance: accumulate CRC, update segment tracking
-        if (enable_crc_) {
-            incremental_crc_ = calculate_crc32(input, to_offer, incremental_crc_);
-        }
-        page_body_bytes_consumed_ += to_offer;
-        advance_through_segments(to_offer);
-        current_packet_is_bos_ = false;
-
-        state.packet.is_last_on_page = (page_body_bytes_consumed_ >= total_body);
-        state.bytes_consumed = to_offer;
-
-        // Finalize page if fully consumed
-        if (page_body_bytes_consumed_ >= total_body) {
-            OggDemuxResult page_result = finalize_page();
-            if (page_result != OGG_OK) {
-                state.result = page_result;
-                return state;
-            }
-        }
-
-        state.result = OGG_OK;
+        offer_body_data(input, input_len, 0, state);
         return state;
     }
 
     state.result = OGG_NEED_MORE_DATA;
     return state;
+}
+
+void OggDemuxer::offer_body_data(const uint8_t* body, size_t body_len, size_t header_bytes,
+                                 OggDemuxState& state) {
+    // No span in flight: rest the cursor on the next packet's span. Zero-size
+    // spans are resolved here rather than offered: a zero-size span at the start
+    // of a continuation page is the terminator of the packet continued from the
+    // previous page (its total size is a multiple of 255), reported as a
+    // zero-length end-of-packet so the boundary is not lost; any other zero-size
+    // span is a genuine zero-length packet, which carries no body bytes in
+    // streaming mode and is stepped over silently.
+    if (!span_active_) {
+        while (current_segment_index_ < current_page_.segment_count) {
+            begin_packet_span();
+            if (span_remaining_ > 0) {
+                break;
+            }
+            if (current_segment_index_ == 0 && previous_page_ended_with_continued_packet_) {
+                close_packet_span();
+
+                state.packet.data = body;
+                state.packet.length = 0;
+                state.packet.granule_position = granule_position_;
+                state.packet.is_bos = current_packet_is_bos_;
+                state.packet.is_eos = (current_page_.header_type & OGG_END_OF_STREAM) != 0;
+                state.packet.is_end_of_packet = true;
+                state.packet.is_last_on_page =
+                    (current_segment_index_ >= current_page_.segment_count);
+                state.bytes_consumed = header_bytes;
+                current_packet_is_bos_ = false;
+
+                // If the terminator was the only segment, the page is now fully consumed.
+                if (current_segment_index_ >= current_page_.segment_count) {
+                    OggDemuxResult page_result = finalize_page();
+                    if (page_result != OGG_OK) {
+                        state.result = page_result;
+                        return;
+                    }
+                }
+                state.result = OGG_OK;
+                return;
+            }
+            close_packet_span();  // genuine zero-length packet
+        }
+
+        // Fully consumed page: transition back to header parsing
+        if (current_segment_index_ >= current_page_.segment_count) {
+            OggDemuxResult page_result = finalize_page();
+            state.result = (page_result == OGG_OK) ? OGG_NEED_MORE_DATA : page_result;
+            return;
+        }
+    }
+
+    // Cap at the span (packet boundary) so we don't bleed into the next packet
+    size_t to_offer = std::min(body_len, span_remaining_);
+
+    if (to_offer == 0) {
+        state.result = OGG_NEED_MORE_DATA;
+        return;
+    }
+
+    state.packet.data = body;
+    state.packet.length = to_offer;
+    state.packet.granule_position = granule_position_;
+    state.packet.is_bos = current_packet_is_bos_;
+    state.packet.is_eos = (current_page_.header_type & OGG_END_OF_STREAM) != 0;
+    state.packet.is_end_of_packet = current_span_.complete && (to_offer == span_remaining_);
+
+    // Auto-advance: accumulate CRC, update span tracking
+    if (enable_crc_) {
+        incremental_crc_ = calculate_crc32(body, to_offer, incremental_crc_);
+    }
+    page_body_bytes_consumed_ += to_offer;
+    span_remaining_ -= to_offer;
+    if (span_remaining_ == 0) {
+        close_packet_span();
+    } else {
+        span_active_ = true;
+    }
+    current_packet_is_bos_ = false;
+
+    state.packet.is_last_on_page = (page_body_bytes_consumed_ >= page_body_size_);
+    state.bytes_consumed = header_bytes + to_offer;
+
+    // Finalize page if fully consumed
+    if (page_body_bytes_consumed_ >= page_body_size_) {
+        OggDemuxResult page_result = finalize_page();
+        if (page_result != OGG_OK) {
+            state.result = page_result;
+            return;
+        }
+    }
+
+    state.result = OGG_OK;
 }
 
 // ==============================================================================
@@ -457,11 +446,9 @@ OggDemuxResult OggDemuxer::parse_page_header(const uint8_t* data, size_t data_le
         return OGG_INVALID_VERSION;
     }
 
-    // Parse header fields
-    std::memcpy(header.capture_pattern, data, 4);
-    header.version = data[4];
+    // Parse header fields (capture pattern and version are already validated above)
     header.header_type = data[5];
-    header.granule_position = read_le64(data + OGG_GRANULE_OFFSET);
+    header.granule_position = bitcast_i64(read_le64(data + OGG_GRANULE_OFFSET));
     header.stream_serial = read_le32(data + OGG_SERIAL_OFFSET);
     header.page_sequence = read_le32(data + OGG_SEQUENCE_OFFSET);
     header.checksum = read_le32(data + OGG_CHECKSUM_OFFSET);
@@ -485,6 +472,25 @@ OggDemuxResult OggDemuxer::validate_page_crc() const {
     return OGG_OK;
 }
 
+void OggDemuxer::seed_page_crc(const uint8_t* header_data, size_t header_size) {
+    if (!enable_crc_) {
+        return;
+    }
+
+    // The CRC is computed over the full header in page_header_staging_. The
+    // segment table is already there; copy the rest of the header if it is not.
+    if (page_header_staging_size_ == 0) {
+        std::memcpy(page_header_staging_, header_data, header_size);
+    }
+
+    // The checksum field is zeroed for the computation, then restored
+    uint8_t saved_crc[4];
+    std::memcpy(saved_crc, page_header_staging_ + OGG_CHECKSUM_OFFSET, 4);
+    std::memset(page_header_staging_ + OGG_CHECKSUM_OFFSET, 0, 4);
+    incremental_crc_ = calculate_crc32(page_header_staging_, header_size, 0);
+    std::memcpy(page_header_staging_ + OGG_CHECKSUM_OFFSET, saved_crc, 4);
+}
+
 bool OggDemuxer::ensure_buffers_allocated(OggDemuxState& state) {
     if (!internal_buffer_) {
         internal_buffer_capacity_ = min_buffer_size_;
@@ -505,126 +511,93 @@ bool OggDemuxer::ensure_buffers_allocated(OggDemuxState& state) {
     return true;
 }
 
-void OggDemuxer::handle_skipping_packet(const uint8_t* input, size_t input_len,
-                                        OggDemuxState& state) {
-    // If bytes_to_skip_ is 0, we're continuing a skip from a previous page
-    // Calculate how many bytes to skip on this page
-    if (bytes_to_skip_ == 0) {
-        // Scan segment table to find packet boundary on this page
-        size_t bytes_on_this_page = 0;
-
-        for (uint8_t i = current_segment_index_; i < current_page_.segment_count; i++) {
-            bytes_on_this_page += segment_table_[i];
-            if (segment_table_[i] < OGG_MAX_LACING_VALUE) {
-                // Packet boundary found
-                break;
-            }
-        }
-
-        bytes_to_skip_ = bytes_on_this_page;
+bool OggDemuxer::between_packets() const {
+    // A packet is partially consumed while assembling, skipping, or while a
+    // streaming span is open.
+    if (assembling_packet_ || skipping_packet_ || span_active_) {
+        return false;
     }
 
-    // Skip bytes without buffering until packet is complete
-    size_t to_skip = std::min(input_len, bytes_to_skip_);
+    // Between pages: a boundary unless a packet continues onto the next page.
+    if (state_ != STATE_PROCESSING_SEGMENTS) {
+        return !previous_page_ended_with_continued_packet_;
+    }
 
-    if (to_skip == 0) {
+    // Within a page the cursor always rests at the start of the next packet's
+    // span. That is a boundary unless the page opens with a continuation whose
+    // closing span has not been consumed yet (cursor still at segment 0).
+    if (current_segment_index_ == 0) {
+        return !previous_page_ended_with_continued_packet_;
+    }
+    return true;
+}
+
+bool OggDemuxer::enforce_mode(ConsumptionMode requested, OggDemuxState& state) {
+    if (active_mode_ != ConsumptionMode::UNSET && active_mode_ != requested && !between_packets()) {
+        state.result = OGG_INVALID_MODE_SWITCH;
+        state.bytes_consumed = 0;
+        state.packet.length = 0;
+        state.packet.granule_position = OGG_INVALID_GRANULE_POSITION;
+        return false;
+    }
+    active_mode_ = requested;
+    return true;
+}
+
+void OggDemuxer::handle_skipping_packet(const uint8_t* input, size_t input_len,
+                                        OggDemuxState& state) {
+    // No span in flight: the skip is resuming on a new page. Open the span of
+    // the packet's bytes on this page. A zero-size span (the packet's
+    // zero-length terminator leading the page) completes the skip immediately.
+    if (!span_active_) {
+        begin_packet_span();
+        span_active_ = true;
+    }
+
+    // Skip bytes without buffering until the span is consumed
+    size_t to_skip = std::min(input_len, span_remaining_);
+
+    if (to_skip > 0) {
+        span_remaining_ -= to_skip;
+        page_body_bytes_consumed_ += to_skip;
+        state.bytes_consumed = to_skip;
+
+        // Update CRC (we still need to validate the page)
+        if (enable_crc_) {
+            incremental_crc_ = calculate_crc32(input, to_skip, incremental_crc_);
+        }
+    }
+
+    if (span_remaining_ > 0) {
         state.result = OGG_NEED_MORE_DATA;
         return;
     }
 
-    bytes_to_skip_ -= to_skip;
-    page_body_bytes_consumed_ += to_skip;
-    state.bytes_consumed = to_skip;
+    // The packet's bytes on this page are consumed
+    close_packet_span();
 
-    // Update CRC (we still need to validate the page)
-    if (enable_crc_) {
-        incremental_crc_ = calculate_crc32(input, to_skip, incremental_crc_);
-    }
-
-    // Advance through segments
-    advance_through_segments(to_skip);
-
-    // Check if packet skip complete
-    if (bytes_to_skip_ == 0) {
-        // Check if we're at the end of the current page
-        bool is_last = (current_segment_index_ >= current_page_.segment_count);
-
-        // If page complete, check if packet continues to next page
-        if (is_last) {
-            // Check if packet continues to next page
-            // If last segment = 255, the skipped packet continues to next page
-            bool continues_to_next_page =
-                (segment_table_[current_page_.segment_count - 1] == OGG_MAX_LACING_VALUE);
-
-            if (continues_to_next_page) {
-                // Packet continues to next page - we need to keep skipping
-                // Validate CRC for current page
-                if (enable_crc_ && validate_page_crc() != OGG_OK) {
-                    state.result = OGG_CRC_FAILED;
-                    return;
-                }
-
-                previous_page_ended_with_continued_packet_ = true;
-                state_ = STATE_EXPECT_PAGE_HEADER;
-                // Keep skipping_packet_ = true
-                // Don't return yet - need more data to continue skipping
-
-                state.result = OGG_NEED_MORE_DATA;
-                return;
-            }
-
-            // Packet complete - exit skip mode
-            skipping_packet_ = false;
-
-            if (enable_crc_ && validate_page_crc() != OGG_OK) {
-                state.result = OGG_CRC_FAILED;
-                return;
-            }
-
-            previous_page_ended_with_continued_packet_ = false;
-            state_ = STATE_EXPECT_PAGE_HEADER;
-
-            // Set output parameter for skipped packet
-            state.packet.is_last_on_page = true;
-
-            state.result = OGG_PACKET_SKIPPED;
-            return;
-        }
-
-        // Packet ends mid-page - exit skip mode
-        skipping_packet_ = false;
-
-        // Set output parameter for skipped packet
-        state.packet.is_last_on_page = false;
-
-        state.result = OGG_PACKET_SKIPPED;
+    if (!current_span_.complete) {
+        // Packet continues onto the next page: finalize this page, keep skipping
+        OggDemuxResult page_result = finalize_page();
+        state.result = (page_result == OGG_OK) ? OGG_NEED_MORE_DATA : page_result;
         return;
     }
 
-    // Check if page body fully consumed
-    if (page_body_bytes_consumed_ >= page_body_size_) {
-        if (enable_crc_ && validate_page_crc() != OGG_OK) {
-            state.result = OGG_CRC_FAILED;
+    // Packet complete - exit skip mode
+    skipping_packet_ = false;
+
+    bool is_last = (current_segment_index_ >= current_page_.segment_count);
+    if (is_last) {
+        OggDemuxResult page_result = finalize_page();
+        if (page_result != OGG_OK) {
+            state.result = page_result;
             return;
         }
-
-        // Check if packet continues to next page
-        bool continues_to_next_page =
-            (segment_table_[current_page_.segment_count - 1] == OGG_MAX_LACING_VALUE);
-        previous_page_ended_with_continued_packet_ = continues_to_next_page;
-
-        // RFC 3533: Set page boundary output for validation tracking
-        state.packet.is_last_on_page = true;
-        state.packet.granule_position = OGG_INVALID_GRANULE_POSITION;
-        state.packet.is_bos = current_packet_is_bos_;
-        current_packet_is_bos_ = false;  // BOS only applies to first packet
-        state.packet.is_eos = (current_page_.header_type & OGG_END_OF_STREAM) != 0;
-
-        state_ = STATE_EXPECT_PAGE_HEADER;
-        // Keep skipping_packet_ = true and bytes_to_skip_
     }
 
-    state.result = OGG_NEED_MORE_DATA;
+    // Set output parameter for skipped packet
+    state.packet.is_last_on_page = is_last;
+    state.result = OGG_PACKET_SKIPPED;
 }
 
 void OggDemuxer::return_assembled_packet(size_t bytes_consumed, OggDemuxState& state) {
@@ -651,35 +624,22 @@ void OggDemuxer::return_assembled_packet(size_t bytes_consumed, OggDemuxState& s
 
     // Check if page complete
     if (is_last) {
-        if (enable_crc_ && validate_page_crc() != OGG_OK) {
-            state.result = OGG_CRC_FAILED;
+        OggDemuxResult page_result = finalize_page();
+        if (page_result != OGG_OK) {
+            state.result = page_result;
             return;
         }
         if (current_page_.header_type & OGG_END_OF_STREAM) {
             state.packet.is_eos = true;
         }
-        previous_page_ended_with_continued_packet_ = false;
-        state_ = STATE_EXPECT_PAGE_HEADER;
     }
 
     state.result = OGG_OK;
 }
 
-bool OggDemuxer::is_at_packet_boundary() const {
-    // Check if CURRENT segment ends the packet (with bounds check)
-    if (current_segment_index_ < current_page_.segment_count &&
-        segment_table_[current_segment_index_] < OGG_MAX_LACING_VALUE &&
-        segment_table_[current_segment_index_] == current_segment_bytes_consumed_) {
-        return true;
-    }
-    // Check if PREVIOUS segment ended the packet
-    if (current_segment_bytes_consumed_ == 0 && current_segment_index_ > 0) {
-        size_t prev_idx = current_segment_index_ - 1;
-        if (segment_table_[prev_idx] < OGG_MAX_LACING_VALUE) {
-            return true;
-        }
-    }
-    return false;
+bool OggDemuxer::current_page_ends_with_continued_packet() const {
+    return current_page_.segment_count > 0 &&
+           segment_table_[current_page_.segment_count - 1] == OGG_MAX_LACING_VALUE;
 }
 
 OggDemuxResult OggDemuxer::finalize_page() {
@@ -687,9 +647,7 @@ OggDemuxResult OggDemuxer::finalize_page() {
         return OGG_CRC_FAILED;
     }
 
-    // Check if last segment = 255 (packet continues to next page)
-    previous_page_ended_with_continued_packet_ =
-        (segment_table_[current_page_.segment_count - 1] == OGG_MAX_LACING_VALUE);
+    previous_page_ended_with_continued_packet_ = current_page_ends_with_continued_packet();
 
     state_ = STATE_EXPECT_PAGE_HEADER;
     return OGG_OK;
@@ -784,8 +742,8 @@ bool OggDemuxer::validate_stream_consistency(OggDemuxState& state) {
     }
 
     // RFC 3533 validation - EOS flag with continued packet
-    if ((current_page_.header_type & OGG_END_OF_STREAM) && current_page_.segment_count > 0 &&
-        segment_table_[current_page_.segment_count - 1] == OGG_MAX_LACING_VALUE) {
+    if ((current_page_.header_type & OGG_END_OF_STREAM) &&
+        current_page_ends_with_continued_packet()) {
         state.result = OGG_STREAM_EOS_ERROR;
         return false;
     }
@@ -795,65 +753,27 @@ bool OggDemuxer::validate_stream_consistency(OggDemuxState& state) {
 
 void OggDemuxer::handle_assembling_packet(const uint8_t* input, size_t input_len,
                                           OggDemuxState& state) {
-    size_t remaining_page_body = page_body_size_ - page_body_bytes_consumed_;
-
-    // Calculate bytes to packet end, accounting for partially consumed current segment
-    size_t bytes_to_packet_end = 0;
-    bool packet_boundary_found = false;
-
-    // Start with remaining bytes in current segment
-    size_t remaining_in_current_seg =
-        segment_table_[current_segment_index_] - current_segment_bytes_consumed_;
-    bytes_to_packet_end = remaining_in_current_seg;
-
-    // Check if current segment ends the packet
-    if (segment_table_[current_segment_index_] < OGG_MAX_LACING_VALUE) {
-        packet_boundary_found = true;
-    } else {
-        // Scan forward from NEXT segment to find packet end
-        for (uint8_t i = current_segment_index_ + 1; i < current_page_.segment_count; i++) {
-            bytes_to_packet_end += segment_table_[i];
-            if (segment_table_[i] < OGG_MAX_LACING_VALUE) {
-                packet_boundary_found = true;
-                break;
-            }
-        }
+    // No span in flight: the assembly is resuming on a new page. Open the span
+    // of the packet's bytes on this page.
+    if (!span_active_) {
+        begin_packet_span();
+        span_active_ = true;
     }
 
-    // Determine how much to consume
-    size_t to_consume = packet_boundary_found ? std::min(input_len, bytes_to_packet_end)
-                                              : std::min(input_len, remaining_page_body);
+    // A zero-size span means the packet ends with no more body bytes: its
+    // zero-length lacing terminator leads this page (the packet size is a
+    // multiple of 255). Flush the assembled packet before any page bookkeeping;
+    // on a terminator-only page, finalizing first would merge this packet with
+    // the next one.
+    if (span_remaining_ == 0) {
+        close_packet_span();
+        return_assembled_packet(0, state);
+        return;
+    }
 
+    size_t to_consume = std::min(input_len, span_remaining_);
     if (to_consume == 0) {
-        // Handle zero-consume edge cases
-        if (input_len == 0) {
-            state.result = OGG_NEED_MORE_DATA;
-            return;
-        }
-
-        // Check if page body is fully consumed
-        if (page_body_bytes_consumed_ >= page_body_size_) {
-            OggDemuxResult page_result = finalize_page();
-            if (page_result != OGG_OK) {
-                state.result = page_result;
-                return;
-            }
-            state.result = OGG_NEED_MORE_DATA;
-            return;
-        }
-
-        // Check for zero-length segment completing packet
-        if (is_at_packet_boundary()) {
-            // Advance past zero-length segment
-            if (segment_table_[current_segment_index_] == current_segment_bytes_consumed_) {
-                current_segment_index_++;
-                current_segment_bytes_consumed_ = 0;
-            }
-            return_assembled_packet(0, state);
-            return;
-        }
-
-        state.result = OGG_STREAM_SEQUENCE_ERROR;
+        state.result = OGG_NEED_MORE_DATA;
         return;
     }
 
@@ -861,7 +781,8 @@ void OggDemuxer::handle_assembling_packet(const uint8_t* input, size_t input_len
     GrowBufferResult grow_result = grow_buffer(packet_assembly_size_ + to_consume);
     if (grow_result != GROW_OK) {
         if (grow_result == GROW_EXCEEDS_MAX) {
-            bytes_to_skip_ = bytes_to_packet_end;
+            // Too large to buffer: discard what was assembled and skip the rest
+            // of the span (and any continuation) without copying.
             skipping_packet_ = true;
             assembling_packet_ = false;
             packet_assembly_size_ = 0;
@@ -876,36 +797,29 @@ void OggDemuxer::handle_assembling_packet(const uint8_t* input, size_t input_len
     std::memcpy(internal_buffer_ + packet_assembly_size_, input, to_consume);
     packet_assembly_size_ += to_consume;
     page_body_bytes_consumed_ += to_consume;
+    span_remaining_ -= to_consume;
     state.bytes_consumed = to_consume;
 
     if (enable_crc_) {
         incremental_crc_ = calculate_crc32(input, to_consume, incremental_crc_);
     }
 
-    advance_through_segments(to_consume);
+    if (span_remaining_ > 0) {
+        state.result = OGG_NEED_MORE_DATA;
+        return;
+    }
 
-    // Check if packet complete
-    if (is_at_packet_boundary()) {
-        // Advance past any zero-length terminator segment
-        if (current_segment_index_ < current_page_.segment_count &&
-            segment_table_[current_segment_index_] == 0) {
-            current_segment_index_++;
-            current_segment_bytes_consumed_ = 0;
-        }
+    close_packet_span();
+
+    // Packet complete on this page: flush it
+    if (current_span_.complete) {
         return_assembled_packet(to_consume, state);
         return;
     }
 
-    // Check if page body fully consumed
-    if (page_body_bytes_consumed_ >= page_body_size_) {
-        OggDemuxResult page_result = finalize_page();
-        if (page_result != OGG_OK) {
-            state.result = page_result;
-            return;
-        }
-    }
-
-    state.result = OGG_NEED_MORE_DATA;
+    // Packet continues onto the next page: finalize this page, keep assembling
+    OggDemuxResult page_result = finalize_page();
+    state.result = (page_result == OGG_OK) ? OGG_NEED_MORE_DATA : page_result;
 }
 
 OggDemuxer::InternalResult OggDemuxer::handle_page_header(const uint8_t* input, size_t input_len,
@@ -958,13 +872,8 @@ OggDemuxer::InternalResult OggDemuxer::handle_page_header(const uint8_t* input, 
                     current_page_.segment_count);
     }
 
-    // Cache and validate page body size
+    // Cache page body size; bounded to 65025 (255 x 255) by the uint8_t segment table
     page_body_size_ = calculate_body_size(segment_table_, current_page_.segment_count);
-    size_t total_page_body_size = page_body_size_;
-    if (total_page_body_size > OGG_MAX_PAGE_BODY_SIZE) {
-        state.result = OGG_STREAM_SEQUENCE_ERROR;
-        return InternalResult::PACKET_READY;
-    }
 
     granule_position_ = current_page_.granule_position;
 
@@ -975,21 +884,11 @@ OggDemuxer::InternalResult OggDemuxer::handle_page_header(const uint8_t* input, 
 
     // Handle empty page
     if (current_page_.segment_count == 0) {
-        if (page_header_staging_size_ == 0) {
-            std::memcpy(page_header_staging_, header_data, header_size);
-        }
+        seed_page_crc(header_data, header_size);
 
-        if (enable_crc_) {
-            uint8_t saved_crc[4];
-            std::memcpy(saved_crc, page_header_staging_ + OGG_CHECKSUM_OFFSET, 4);
-            std::memset(page_header_staging_ + OGG_CHECKSUM_OFFSET, 0, 4);
-            incremental_crc_ = calculate_crc32(page_header_staging_, header_size, 0);
-            std::memcpy(page_header_staging_ + OGG_CHECKSUM_OFFSET, saved_crc, 4);
-
-            if (validate_page_crc() != OGG_OK) {
-                state.result = OGG_CRC_FAILED;
-                return InternalResult::PACKET_READY;
-            }
+        if (enable_crc_ && validate_page_crc() != OGG_OK) {
+            state.result = OGG_CRC_FAILED;
+            return InternalResult::PACKET_READY;
         }
 
         state.bytes_consumed = (bytes_added_to_staging > 0) ? bytes_added_to_staging : header_size;
@@ -999,22 +898,13 @@ OggDemuxer::InternalResult OggDemuxer::handle_page_header(const uint8_t* input, 
         return InternalResult::NEED_MORE_DATA;
     }
 
-    // Non-empty page: initialize for packet extraction
-    if (page_header_staging_size_ == 0) {
-        std::memcpy(page_header_staging_, header_data, header_size);
-    }
-
-    if (enable_crc_) {
-        uint8_t saved_crc[4];
-        std::memcpy(saved_crc, page_header_staging_ + OGG_CHECKSUM_OFFSET, 4);
-        std::memset(page_header_staging_ + OGG_CHECKSUM_OFFSET, 0, 4);
-        incremental_crc_ = calculate_crc32(page_header_staging_, header_size, 0);
-        std::memcpy(page_header_staging_ + OGG_CHECKSUM_OFFSET, saved_crc, 4);
-    }
+    // Non-empty page: initialize for packet extraction. Spans are per-page and
+    // open lazily in the consumption paths, so none is active yet.
+    seed_page_crc(header_data, header_size);
 
     current_segment_index_ = 0;
-    current_segment_bytes_consumed_ = 0;
     page_body_bytes_consumed_ = 0;
+    span_active_ = false;
 
     current_packet_is_bos_ =
         ((current_page_.header_type & OGG_BEGINNING_OF_STREAM) != 0) && !bos_flag_used_;
@@ -1022,12 +912,15 @@ OggDemuxer::InternalResult OggDemuxer::handle_page_header(const uint8_t* input, 
         bos_flag_used_ = true;
     }
 
-    // Check for zero-copy opportunity (only in packet mode, not when assembling a continued packet)
+    // Check for zero-copy opportunity. This is skipped while a packet is being assembled or
+    // skipped: on a continued page the first segments belong to that in-progress packet, so
+    // returning them as a standalone packet would be incorrect.
     size_t bytes_from_input_for_header = (staged_bytes == 0) ? header_size : bytes_added_to_staging;
     size_t remaining_in_input =
         (bytes_from_input_for_header < input_len) ? (input_len - bytes_from_input_for_header) : 0;
 
-    if (attempt_packet_zero_copy && remaining_in_input > 0 && !assembling_packet_) {
+    if (attempt_packet_zero_copy && remaining_in_input > 0 && !assembling_packet_ &&
+        !skipping_packet_) {
         PacketInfo first_packet = scan_for_next_packet(0);
         if (first_packet.complete && remaining_in_input >= first_packet.size) {
             const uint8_t* body_start = input + bytes_from_input_for_header;
@@ -1044,76 +937,29 @@ OggDemuxer::InternalResult OggDemuxer::handle_page_header(const uint8_t* input, 
     return InternalResult::OK;
 }
 
-OggDemuxer::InternalResult OggDemuxer::handle_zero_copy_path(const uint8_t* input, size_t input_len,
-                                                             OggDemuxState& state) {
-    size_t remaining_page_body = page_body_size_ - page_body_bytes_consumed_;
-
+void OggDemuxer::handle_zero_copy_path(const uint8_t* input, size_t input_len,
+                                       OggDemuxState& state) {
     // Scan segment table to find next packet size
     PacketInfo next_packet = scan_for_next_packet(current_segment_index_);
 
     // Check if we have enough data and packet is complete
-    if (input_len >= next_packet.size && next_packet.complete) {
+    if (next_packet.complete && input_len >= next_packet.size) {
         // Zero-copy return!
         handle_zero_copy_return(input, next_packet, 0, state);
-        return InternalResult::PACKET_READY;
+        return;
     }
 
-    // Not enough data OR packet spans pages - switch to assembly mode
-    size_t to_buffer = std::min(input_len, remaining_page_body);
-
-    if (to_buffer > 0) {
-        // Ensure buffer can hold data
-        GrowBufferResult grow_result = grow_buffer(to_buffer);
-        if (grow_result != GROW_OK) {
-            if (grow_result == GROW_EXCEEDS_MAX) {
-                // Packet too large to buffer - enter skip mode
-                // If packet is incomplete, we need to calculate total size from segments
-                bytes_to_skip_ = next_packet.size;
-                skipping_packet_ = true;
-                assembling_packet_ = false;  // Not assembling anymore
-                packet_assembly_size_ = 0;   // Clear any assembly state
-
-                // Handle skipping in skip mode
-                handle_skipping_packet(input, input_len, state);
-                return InternalResult::PACKET_READY;  // state has the result
-            }
-            state.result = OGG_ALLOCATION_FAILED;
-            return InternalResult::PACKET_READY;
-        }
-
-        // Copy to buffer
-        std::memcpy(internal_buffer_, input, to_buffer);
-        packet_assembly_size_ = to_buffer;
-        assembling_packet_ = true;
-        page_body_bytes_consumed_ += to_buffer;
-        state.bytes_consumed = to_buffer;
-
-        // Update CRC
-        if (enable_crc_) {
-            incremental_crc_ = calculate_crc32(input, to_buffer, incremental_crc_);
-        }
-
-        // Advance through segments
-        advance_through_segments(to_buffer);
-
-        // Check if page body fully consumed
-        if (page_body_bytes_consumed_ >= page_body_size_) {
-            // Validate CRC
-            if (enable_crc_ && validate_page_crc() != OGG_OK) {
-                state.result = OGG_CRC_FAILED;
-                return InternalResult::PACKET_READY;
-            }
-
-            // Check if packet continues to next page
-            previous_page_ended_with_continued_packet_ =
-                (segment_table_[current_page_.segment_count - 1] == OGG_MAX_LACING_VALUE);
-
-            state_ = STATE_EXPECT_PAGE_HEADER;
-        }
+    if (input_len == 0) {
+        state.result = OGG_NEED_MORE_DATA;
+        return;
     }
 
-    state.result = OGG_NEED_MORE_DATA;
-    return InternalResult::NEED_MORE_DATA;
+    // Packet spans the input window or the page: open its span and assemble it.
+    current_span_ = next_packet;
+    span_remaining_ = next_packet.size;
+    span_active_ = true;
+    assembling_packet_ = true;
+    handle_assembling_packet(input, input_len, state);
 }
 
 // ==============================================================================
@@ -1128,20 +974,17 @@ size_t OggDemuxer::calculate_body_size(const uint8_t* segment_table, uint8_t seg
     return total;
 }
 
-void OggDemuxer::advance_through_segments(size_t bytes_to_advance) {
-    while (bytes_to_advance > 0 && current_segment_index_ < current_page_.segment_count) {
-        size_t remaining_in_segment =
-            segment_table_[current_segment_index_] - current_segment_bytes_consumed_;
-        size_t consume_from_segment = std::min(bytes_to_advance, remaining_in_segment);
+void OggDemuxer::begin_packet_span() {
+    current_span_ = scan_for_next_packet(current_segment_index_);
+    span_remaining_ = current_span_.size;
+}
 
-        current_segment_bytes_consumed_ += consume_from_segment;
-        bytes_to_advance -= consume_from_segment;
-
-        if (current_segment_bytes_consumed_ >= segment_table_[current_segment_index_]) {
-            current_segment_index_++;
-            current_segment_bytes_consumed_ = 0;
-        }
-    }
+void OggDemuxer::close_packet_span() {
+    // The span's segment count includes any trailing zero-length lacing
+    // terminator (packet size a multiple of 255), so the cursor lands on the
+    // next packet's first segment -- never mid-frame on a consumed terminator.
+    current_segment_index_ += current_span_.segment_count;
+    span_active_ = false;
 }
 
 OggDemuxer::PacketInfo OggDemuxer::scan_for_next_packet(uint8_t start_segment_index) const {
@@ -1176,7 +1019,6 @@ void OggDemuxer::handle_zero_copy_return(const uint8_t* packet_ptr, const Packet
 
     // Update segment tracking
     current_segment_index_ += packet_info.segment_count;
-    current_segment_bytes_consumed_ = 0;
     page_body_bytes_consumed_ += packet_info.size;
 
     // Update CRC
@@ -1196,15 +1038,14 @@ void OggDemuxer::handle_zero_copy_return(const uint8_t* packet_ptr, const Packet
 
     // Check if page complete
     if (is_last) {
-        if (enable_crc_ && validate_page_crc() != OGG_OK) {
-            state.result = OGG_CRC_FAILED;
+        OggDemuxResult page_result = finalize_page();
+        if (page_result != OGG_OK) {
+            state.result = page_result;
             return;
         }
         if (current_page_.header_type & OGG_END_OF_STREAM) {
             state.packet.is_eos = true;
         }
-        previous_page_ended_with_continued_packet_ = false;
-        state_ = STATE_EXPECT_PAGE_HEADER;
     } else {
         state_ = STATE_PROCESSING_SEGMENTS;
     }

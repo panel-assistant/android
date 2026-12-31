@@ -133,6 +133,8 @@ export function installEntityObserverLoad(options) {
     return clean(load);
   }
   const composedParent = node => node.assignedSlot ?? node.parentElement ?? node.getRootNode()?.host;
+  // From Home Assistant 2027.1 a card sits in a loading overlay inside its hui-card.
+  const cardWrapper = card => card?.parentElement?.localName === 'ha-skeleton-overlay' ? card.parentElement.parentElement : card?.parentElement;
   function activeView(card, load) {
     if (!card.isConnected || !load?.published || !clean(load)) return null;
     let view = composedParent(card);
@@ -180,7 +182,7 @@ export function installEntityObserverLoad(options) {
       deviceSelector(producer._config) === load.device;
   }
   function selectedView(producer, load) {
-    const wrapper = producer.parentElement;
+    const wrapper = cardWrapper(producer);
     if (wrapper?.localName !== 'hui-card' || wrapper.preview || wrapper._element !== producer ||
         wrapper.config !== load.directSlot || wrapper._elementConfig !== load.directSlot) return null;
     const view = activeView(producer, load);
@@ -208,7 +210,7 @@ export function installEntityObserverLoad(options) {
     return root?.children[index] === wrapper && wrapper?.localName === 'hui-card' && wrapper.isConnected &&
       wrapper.parentElement === root && !wrapper.preview && wrapper.config === generation.output[index] &&
       wrapper._elementConfig === wrapper.config && wrapper._element === card && card?.isConnected &&
-      card.localName === 'hui-entity-card' && card.parentElement === wrapper &&
+      card.localName === 'hui-entity-card' && cardWrapper(card) === wrapper &&
       card._config?.entity === generation.ids[index] && card.hass?.connection === generation.producer.hass.connection &&
       grid._cards[index] === wrapper;
   }
@@ -249,7 +251,7 @@ export function installEntityObserverLoad(options) {
     const generation = candidate.generation;
     if (!generation || !currentGeneration(load, generation)) return;
     const grid = gridFor(generation), index = generation.ids.indexOf(id);
-    if (!grid || index < 0 || generation.producer.hass.states !== candidate.states || !matchesGridChild(card, card.parentElement, grid,
+    if (!grid || index < 0 || generation.producer.hass.states !== candidate.states || !matchesGridChild(card, cardWrapper(card), grid,
         grid.shadowRoot?.getElementById('root'), generation, index)) return;
     generation.grid = grid;
     generation.cards[index] = {card, states: candidate.states};
@@ -463,15 +465,26 @@ export function installEntityObserverLoad(options) {
       queued++;
       drain = drain.then(async () => {
         try {
-          if (load.owner !== bin.owner) return;
+          // A newer load has replaced this report's load: the report is dropped, and its answer counts for no load.
+          if (current !== load || load.owner !== bin.owner) return;
           if (!clean(load)) throw Error('Queued callback owner ended');
           const result = await bounded(native.callback({handle: bin.owner.handle, raw}));
+          if (current !== load) return;
           if (!clean(load)) throw Error('Callback late');
           if (result?.accepted !== true) { load.lost = bin.owner; await rebind(load); }
         } catch (error) { fail(error); }
         finally { queued--; }
       });
     } catch (error) { fail(error); }
+  }
+  // Hands over the reads held so far as a loss, so they never share a batch with the reads that follow.
+  function drainAsLoss() {
+    loadBoundary = true;
+    try {
+      const flushed = flushCollector?.();
+      if (flushed && typeof flushed.then === 'function') throw Error('Collector flush must be synchronous');
+    } finally { loadBoundary = false; }
+    if (!active) throw Error('Collector stopped at load boundary');
   }
   function wrapConnection(connection) {
     if (connections.has(connection)) {
@@ -534,8 +547,12 @@ export function installEntityObserverLoad(options) {
                 const result = await native.capture({handle: load.ready.handle, source});
                 if (!clean(load)) throw Error('Late captured source');
                 if (result?.accepted !== true || result.handle !== load.ready.handle) load.refusals = 1;
-                else load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
-                  dashboard: load.dashboard, view: load.view, source, audit_eligible: false, complete: false});
+                else {
+                  // Cards of the view being replaced can draw while the source loads. Those reads belong to no load.
+                  drainAsLoss();
+                  load.owner = Object.freeze({handle: load.ready.handle, nonce: load.ready.nonce, life: load.ready.life,
+                    dashboard: load.dashboard, view: load.view, source, audit_eligible: false, complete: false});
+                }
               }
               load.source = source;
               if (!raw || typeof raw !== 'object' || responses.has(raw)) throw Error('Ambiguous config response');
@@ -557,12 +574,7 @@ export function installEntityObserverLoad(options) {
     try {
       if (!arm || inflight.size >= 16 || sequence >= Number.MAX_SAFE_INTEGER) throw Error('Collector not armed or too many loads');
       // Drain the old collector while its read-time ownership is still intact, before a new load.
-      loadBoundary = true;
-      try {
-        const flushed = flushCollector?.();
-        if (flushed && typeof flushed.then === 'function') throw Error('Collector flush must be synchronous');
-      } finally { loadBoundary = false; }
-      if (!active) throw Error('Collector stopped at load boundary');
+      drainAsLoss();
       if (current) retire(current, 'new_config_load');
       const route = host.location.pathname, path = this.urlPath, dashboard = path || 'lovelace';
       const view = viewForLoad({panel: this, dashboard, route});

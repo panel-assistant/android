@@ -28,11 +28,11 @@
     <string name="notice_line_reading_entities">Reading your entities</string>
     <string name="notice_line_reading_entities_total">Reading your entities — %1$s of about %2$s</string>
     <string name="notice_line_building_filter">Building the filtered set</string>
-    <string name="notice_line_entities_need_decision">entities need a decision before the dashboard opens</string>
+    <string name="notice_line_checks_need_decision">entity checks need a decision before filtering can start</string>
     <string name="notice_line_sign_in_needed">Nothing can load until the panel has a Home Assistant login.</string>
     <string name="notice_line_sign_in_stopped">The saved sign-in stopped working.</string>
     <string name="notice_line_setup_question">One setup question is still open on this panel</string>
-    <string name="notice_attention_explanation">Nothing is wrong with Home Assistant. The panel needs an answer about safety checks found while reading your entities before it can open the dashboard.</string>
+    <string name="notice_checks_explanation">Nothing is wrong with Home Assistant. The panel found safety checks while reading your entities and needs your answer before it can filter them. Choose an option on this screen, or the dashboard opens without the filter within two minutes.</string>
 
     <!-- QR prompts beside the code -->
     <string name="notice_qr_sign_in">Scan to sign in from a phone</string>
@@ -68,10 +68,15 @@
     <string name="voice_pill_replying">Replying</string>
     <string name="voice_pill_missed">Didn\'t catch that</string>
     <string name="voice_pill_failed">Something went wrong</string>
+    <string name="voice_failed_hint">The panel heard you, but no answer came back. Check whether it was done before asking again.</string>
     <string name="voice_step_heard">Heard</string>
     <string name="voice_step_understood">Understood</string>
     <string name="voice_step_answered">Answered</string>
     <string name="voice_heard">“%1$s”</string>
+    <!-- Shown while a person's live broadcast plays; %1$s is the name they use in Home Assistant. -->
+    <string name="broadcast_from">Broadcast from %1$s</string>
+    <!-- Shown on the panel a person is broadcasting from, for as long as its microphone is open. -->
+    <string name="microphone_on">Microphone on</string>
     <string name="network_chip_echoes_lost">%1$d of %2$d network checks to Home Assistant lost across %3$d bursts</string>
-    <string name="network_chip_echo_time">Network checks to Home Assistant take %1$s at p95</string>
+    <string name="network_chip_echo_time">Most network checks to Home Assistant take up to %1$s</string>
 </resources>

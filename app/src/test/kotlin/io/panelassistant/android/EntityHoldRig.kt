@@ -65,9 +65,8 @@ internal class EntityHoldRig(
         main = allocate(Handler::class.java),
         scope = CoroutineScope(Dispatchers.Unconfined + work),
         statusScreens = allocate(DashboardStatusScreens::class.java),
+        page = heldPage(owner),
         host = object : DashboardEntityGate.Host {
-            override val activityOwner get() = owner
-            override val destroyed get() = false
             override val screenAwake get() = this@EntityHoldRig.screenAwake
             override fun buildAndLoad(config: Config) = build(config)
             override fun teardownWeb() = Unit

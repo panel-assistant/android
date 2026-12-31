@@ -21,20 +21,21 @@ enum class VoiceState {
  */
 class VoiceStateAuthority {
     @Volatile private var state: VoiceState = VoiceState.OFF
-    @Volatile private var listener: (() -> Unit)? = null
+    @Volatile private var listener: ((String?) -> Unit)? = null
 
     fun current(): VoiceState = state
 
     /** Report a transition. Notifies [setChangeListener]'s callback only on an actual change, so a
      *  coordinator that re-asserts the same phase every tick does not flood a state-converger publish. */
     @Synchronized
-    fun set(next: VoiceState) {
+    fun set(next: VoiceState, stream: String? = null) {
         if (state == next) return
         state = next
-        listener?.invoke()
+        listener?.invoke(stream)
     }
 
-    fun setChangeListener(onChange: () -> Unit) {
+    /** The stream for an announcement is known before its first sound reaches the speaker. */
+    fun setChangeListener(onChange: (String?) -> Unit) {
         listener = onChange
     }
 }

@@ -56,6 +56,25 @@ class PreservePreviousHomeReceiverTest {
             run(c, e, "dashboard_home_policy").data)
     }
 
+    @Test fun anUpdateLeavesHomeWhereTheOwnerHandedItBack() {
+        val c = config().apply {
+            setupEverCompleted = true
+            check(preservePreviousHome(vendor, listOf(vendor), armTakeover = true))
+        }
+        val e = env(vendor, vendor, dashboard)
+        assertEquals("panel-assistant-home-builtin", run(c, e, "dashboard_home_policy").data)
+        assertTrue(c.clearHandBackDesiredState())
+        val kept = run(c, e, "dashboard_home_policy")
+        assertEquals(2, kept.code)
+        assertEquals("panel-assistant-home-retained", kept.data)
+
+        c.setLauncherPackage(AppIdentity.OWN)
+        assertEquals("Panel launcher chosen since", "panel-assistant-home-builtin", run(c, e, "dashboard_home_policy").data)
+        c.setLauncherPackage("")
+        check(c.preservePreviousHome(vendor, listOf(vendor), armTakeover = true))
+        assertEquals("installed again", "panel-assistant-home-builtin", run(c, e, "dashboard_home_policy").data)
+    }
+
     @Test fun restoreReplyUsesOnlyEligibleRecordedHomeAndLockedFreshPolicy() {
         val c = config().apply {
             setupEverCompleted = true

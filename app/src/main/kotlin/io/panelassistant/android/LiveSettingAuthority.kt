@@ -2,26 +2,9 @@ package io.panelassistant.android
 
 import android.content.Context
 import io.panelassistant.android.persistence.AppState
-import java.io.File
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
-
-/**
- * This boot's kernel identity, the same `/proc` value the guard-DB startup sentinel keys on. It needs no
- * permission, changes on every boot and cannot be reused within one, which is exactly what separates
- * "two independent boots agreed" from "one boot retried twice".
- */
-internal fun kernelBootIdentity(): String? = kernelBootIdentity(::readKernelBootIdentity)
-
-internal fun kernelBootIdentity(readBootId: () -> String?): String? =
-    readBootId()?.takeIf(BOOT_ID::matches)
-
-internal fun readKernelBootIdentity(): String? =
-    runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrNull()
-
-private val BOOT_ID =
-    Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 /**
  * The stored form of one journal entry. This is the only thing that carries an observation across a
@@ -88,6 +71,7 @@ internal enum class LiveSettingApplyResult {
  * outlived the bounded response wait. */
 internal class LiveSettingApplication(
     val initial: LiveSettingApplyResult,
+    val refusal: LiveSettingRequestOutcome? = null,
     private val lateCompletion: (((LiveSettingApplyResult) -> Unit) -> Unit)? = null,
 ) {
     val hasLateCompletion: Boolean get() = lateCompletion != null
@@ -101,11 +85,15 @@ internal class LiveSettingApplication(
 }
 
 /** Request-level disposition after the desired value has (or has not) entered durable ownership. */
-internal enum class LiveSettingRequestOutcome {
+internal enum class LiveSettingRequestOutcome(val error: String? = null, val reason: String? = null) {
     APPLIED,
     DEFERRED,
     FAILED_PENDING,
-    REJECTED;
+    REJECTED,
+    KIOSK_STOPPING("kiosk-stopping", "Panel Assistant is restarting. Try locking the dashboard again in a moment."),
+    KIOSK_ROOT("kiosk-root", "Locking the dashboard requires direct root access. Check Root (su) under Capabilities."),
+    KIOSK_MARKER("kiosk-marker", "Panel Assistant could not save the recovery file needed to unlock Android safely."),
+    KIOSK_POLICY("kiosk-policy", "Android did not accept the immersive mode command for the dashboard lock.");
 
     val legacyAcknowledged: Boolean get() = this == APPLIED || this == DEFERRED
     val pending: Boolean get() = this == DEFERRED || this == FAILED_PENDING
@@ -128,6 +116,7 @@ internal class LiveSettingAuthority(
     internal data class Pending(
         val value: String,
         val previousValue: String?,
+        /** Read back from a queue version 1.0.0 or earlier left; see [applyAutoSleepFencedReplay]. */
         val fence: Long? = null,
         val generation: String = UUID.randomUUID().toString(),
         /**
@@ -204,25 +193,11 @@ internal class LiveSettingAuthority(
         key, value, previousValue, expected = { true }, apply = apply,
     )
 
-    /** Atomically rejects a stale safety intent before it can supersede a newer queued value. */
-    fun applyOrQueueIf(
-        key: String,
-        value: String,
-        previousValue: String?,
-        fence: Long? = null,
-        expected: () -> Boolean,
-        apply: (String, String, String?) -> LiveSettingApplyResult,
-    ): Boolean = applyOrQueueOutcomeIf(
-        key, value, previousValue, fence, expected,
-    ) { appliedKey, appliedValue, previous ->
-        LiveSettingApplication.immediate(apply(appliedKey, appliedValue, previous))
-    }.legacyAcknowledged
-
+    /** Atomically rejects a stale intent before it can supersede a newer queued value. */
     internal fun applyOrQueueOutcomeIf(
         key: String,
         value: String,
         previousValue: String?,
-        fence: Long? = null,
         expected: () -> Boolean,
         apply: (String, String, String?) -> LiveSettingApplication,
     ): LiveSettingRequestOutcome {
@@ -237,7 +212,7 @@ internal class LiveSettingAuthority(
                 // flip a stalled entry to "waiting to apply" and re-stall it two boots later, forever.
                 // A genuinely different value is new intent and starts with no observations.
                 val carried = if (superseded?.value == value) superseded.unavailableBoots else emptySet()
-                Pending(value, superseded?.previousValue ?: previousValue, fence, unavailableBoots = carried).also {
+                Pending(value, superseded?.previousValue ?: previousValue, unavailableBoots = carried).also {
                     if (!journal.put(key, it)) return LiveSettingRequestOutcome.REJECTED
                     pending[key] = it
                 }
@@ -406,7 +381,13 @@ internal class LiveSettingAuthority(
 
                 override fun remove(key: String): Boolean = preferences.edit().remove(key).commit()
             }
-            return LiveSettingAuthority(supportedKeys, store, onLatePending = onLatePending)
+            val appContext = context.applicationContext
+            return LiveSettingAuthority(
+                supportedKeys,
+                store,
+                onLatePending = onLatePending,
+                bootIdentity = { panelBootIdentity(appContext) },
+            )
         }
     }
 }

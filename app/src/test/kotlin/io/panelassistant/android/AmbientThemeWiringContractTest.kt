@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.app.Activity
 import android.content.res.Configuration
 import android.content.res.Resources
+import android.hardware.Sensor
 import io.panelassistant.android.control.AdaptiveBaselineCache
 import io.panelassistant.android.control.AdaptiveBrightnessRange
 import io.panelassistant.android.control.AmbientHistoryRuntime
@@ -14,17 +15,29 @@ import io.panelassistant.android.control.BrightnessController
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.FakeSystemEnv
 import io.panelassistant.android.control.ManualBrightnessAuthority
 import io.panelassistant.android.control.ManualBrightnessPreferenceRecord
 import io.panelassistant.android.control.ManualBrightnessPreferenceStore
+import io.panelassistant.android.control.SystemController
+import io.panelassistant.android.sensors.HaAmbientLuxSubscriber
+import io.panelassistant.android.sensors.HaExactEntityStreamOwner
+import io.panelassistant.android.sensors.SensorReporter
+import java.lang.reflect.Proxy
 import java.util.concurrent.Delayed
 import java.util.concurrent.FutureTask
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.math.ln1p
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.runBlocking
 import io.panelassistant.android.testsupport.TestSources
 import io.panelassistant.android.util.DashboardTheme
+import io.panelassistant.android.util.MonotonicDeadline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,7 +45,7 @@ import org.junit.Test
 
 /**
  * Ambient reaches every themed surface through the effective policy, and a new verdict reaches the
- * dashboard through the same rebuild a Dashboard theme change uses.
+ * dashboard through the same reconcile a Dashboard theme change uses.
  */
 class AmbientThemeWiringContractTest {
 
@@ -53,7 +66,7 @@ class AmbientThemeWiringContractTest {
         assertFalse(ambientThemeNeedsRebuild(DashboardTheme.DARK, null, builtinRenderer = true, foreground = true))
     }
 
-    @Test fun `one rebuild is requested per resolution so a relaunch that cannot rebuild does not loop`() {
+    @Test fun `one rebuild is requested per resolution so a page that cannot take it is not asked forever`() {
         assertFalse(
             ambientThemeNeedsRebuild(
                 DashboardTheme.DARK, DashboardTheme.LIGHT, builtinRenderer = true, foreground = true,
@@ -69,15 +82,30 @@ class AmbientThemeWiringContractTest {
         )
     }
 
-    @Test fun `a dashboard returning to the front is checked again`() {
-        // Source-text reason: service lifecycle registrations cannot run in this JVM fixture without
-        // Android sensor/runtime owners. Controller publication runs below; reconciliation itself is
-        // exercised by AmbientThemeConsentTest.anAmbientVerdictReconcilesWithoutExplicitRetryConsent.
-        val service = source("ServiceDisplay.kt")
-        assertTrue("controller publication is connected to reconciliation", service.contains("onAmbientThemeChanged = ::reconcileAmbientTheme"))
-        val registration = slice(service, "BuiltinDashboard.setForegroundGainedListener {", "\n        }\n")
-        assertTrue(registration.contains("reconcileAmbientTheme()"))
-        assertTrue("teardown must clear it", service.contains("BuiltinDashboard.setForegroundGainedListener(null)"))
+    @Test fun `a verdict reached while the dashboard is away is applied when it returns, until adaptive brightness closes`() {
+        AmbientDisplayRig().use { rig ->
+            rig.config.setDashboardAmbientDark(true)
+            rig.returnToFront()
+            assertEquals("its return applies the verdict", 1, rig.reconciles)
+
+            BuiltinDashboard.setAppliedThemeSignature(rig.owner, DashboardTheme.DARK)
+            rig.returnToFront()
+            BuiltinDashboard.setAppliedThemeSignature(rig.owner, DashboardTheme.LIGHT)
+            rig.display.closeAdaptive({ _, close -> close() }, MonotonicDeadline(0))
+            rig.returnToFront()
+            assertEquals("a stopped service answers no return", 1, rig.reconciles)
+        }
+    }
+
+    @Test fun `the service's controller publishes its verdict to the dashboard rebuild`() {
+        // Source-text reason: the service builds its controller over the panel's SQLite state store, which
+        // this JVM cannot open. The controller's publication and the rebuild it reaches both run here and
+        // in AmbientThemeConsentTest; only the constructor argument joining them is read, wherever it sits.
+        val construction = TestSources.productionCode().values.flatMap { code ->
+            Regex("""(?<!class )\bAutoBrightnessController\((?:[^()]|\([^()]*\))*\)""").findAll(code).map { it.value }.toList()
+        }
+        assertEquals("the service builds one controller", 1, construction.size)
+        assertTrue(construction.single(), construction.single().contains("onAmbientThemeChanged = ::reconcileAmbientTheme"))
     }
 
     @Test fun `the return listener fires only when the dashboard comes to the front`() {
@@ -161,23 +189,75 @@ class AmbientThemeWiringContractTest {
         }
     }
 
-    @Test fun `the activity registers ambient inputs for status theme dispatch`() {
-        // Source-text reason: DashboardRendererRig bypasses the Activity constructor, and the
-        // mockable Android jar makes Activity.runOnUiThread a no-op. DashboardActivity is final,
-        // so this fixture cannot override the dispatch. This pins only the
-        // otherwise unexecutable preference-to-UI dispatch registration, not a redraw result.
-        val listener = source("DashboardActivity.kt")
-            .substringAfter("private val rendererPowerListener").substringBefore("convergeStatusTheme() }")
-        assertTrue(listener.contains("key == \"dashboard_theme_ambient_dark\""))
-        assertTrue(listener.contains("key == \"auto_brightness\""))
+    @Test fun `a changed ambient input reaches the status screens' redraw`() {
+        // Source-text reason: the mockable Android jar makes Activity.runOnUiThread a no-op and the activity is
+        // final, so nothing the preference listener dispatches runs here. This reads only which stored keys
+        // reach the call that redraws, wherever the listener sits, not the redraw itself.
+        val conditions = TestSources.productionCode().values.flatMap { code ->
+            Regex("""if \(([^{}]*)\) \{\s*runOnUiThread \{[^{}]*\bconvergeStatusTheme\(\)""").findAll(code).map { it.groupValues[1] }.toList()
+        }
+        assertEquals("one listener redraws the status screens", 1, conditions.size)
+        for (key in listOf("dashboard_theme_ambient_dark", "auto_brightness")) {
+            assertTrue("$key: ${conditions.single()}", conditions.single().contains("key == \"$key\""))
+        }
+    }
+
+    /** The service's display owner with its adaptive brightness started, over a page carrying the light scheme. */
+    private class AmbientDisplayRig : AutoCloseable {
+        var reconciles = 0
+            private set
+        val owner = BuiltinDashboard.acquireActivityOwner()
+        private val room = AmbientControllerRig(DashboardRendererRig.SIGNED_IN + ("dashboard_theme" to DashboardTheme.AMBIENT))
+        val config get() = room.config
+        private val running = Job()
+        val display: ServiceDisplay
+
+        init {
+            BuiltinDashboard.setReconciler(owner) { reconciles++ }
+            BuiltinDashboard.setAppliedThemeSignature(owner, DashboardTheme.LIGHT)
+            val sensors = DashboardRendererRig.allocate(SensorReporter::class.java)
+            set(sensors, "lightSensor", DashboardRendererRig.allocate(Sensor::class.java))
+            display = ambientServiceDisplay(
+                config, SystemController(FakeSystemEnv(ownPackage = "io.panelassistant.android"), FakeRootShell(), FakeDaemon(), sdkInt = 29),
+                sensors = { sensors }, scope = CoroutineScope(Dispatchers.Unconfined + running),
+            )
+            set(display, "autoBright", room.controller)
+            set(display, "brightness", BrightnessController(ContextWrapper(null), FakeDaemon()))
+            val scope = CoroutineScope(running)
+            set(display, "haAmbientLux", HaAmbientLuxSubscriber(
+                scope, unused(), unused(), HaExactEntityStreamOwner(scope, unused(), unused()), onSample = {},
+            ))
+            display.startAdaptive()
+        }
+
+        /** Leave the front and come back, then let whatever that started finish. */
+        fun returnToFront() {
+            BuiltinDashboard.setActivityForeground(owner, false)
+            BuiltinDashboard.setActivityForeground(owner, true)
+            runBlocking { running.children.toList().joinAll() }
+        }
+
+        private inline fun <reified T : Any> unused(): T = Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ ->
+            error("unused: ${method.name}")
+        } as T
+
+        private fun set(target: Any, field: String, value: Any) =
+            target.javaClass.getDeclaredField(field).apply { isAccessible = true }.set(target, value)
+
+        override fun close() {
+            running.cancel()
+            BuiltinDashboard.setForegroundGainedListener(null)
+            BuiltinDashboard.releaseActivityOwner(owner)
+            room.close()
+        }
     }
 
     /** Real controller ticks, with only time, IO scheduling and baseline evidence supplied by the test. */
-    private class AmbientControllerRig : AutoCloseable {
+    private class AmbientControllerRig(prefs: Map<String, Any?> = emptyMap()) : AutoCloseable {
         var now = 0L
         val scheduler = ManualScheduler { now }
         private val historyScheduler = ManualScheduler { now }
-        val config = Config(fakePreferences(mapOf(
+        val config = Config(fakePreferences(prefs + mapOf(
             "auto_brightness" to true, "dashboard_theme_ambient_dark" to false,
         )).instance)
         val callbacks = mutableListOf<Pair<Boolean?, Boolean>>()
@@ -237,17 +317,5 @@ class AmbientThemeWiringContractTest {
                 task.get() // Surface uncaught task failures rather than silently swallowing them.
             }
         }
-    }
-
-    /** The text between [start] and [end]; fails rather than answering with the whole file when either is missing. */
-    private fun slice(text: String, start: String, end: String): String {
-        assertTrue("missing: $start", text.contains(start))
-        val after = text.substringAfter(start)
-        assertTrue("missing the end of: $start", after.contains(end))
-        return after.substringBefore(end)
-    }
-
-    private fun source(relative: String): String {
-        return TestSources.appFile("src/main/kotlin/io/panelassistant/android/$relative").readText()
     }
 }

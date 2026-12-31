@@ -8,8 +8,18 @@ import io.panelassistant.android.util.HaTransportFault
 import io.panelassistant.android.util.HaWebSocketClients
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Account identity is configured; a route is only a way to reach that same authenticated instance. */
 internal data class HaConnectionRoute(val owner: HaAuthOwner, val url: String, val epoch: Long)
@@ -29,8 +39,16 @@ internal data class HaConnectionResolution(
     val failure: HaConnectionFailure? = null,
 )
 
-internal data class HaConnectionAdvertisement(val instanceId: String, val userId: String, val urls: List<String>) {
+internal data class HaConnectionAdvertisement(
+    val instanceId: String,
+    val userId: String,
+    val urls: List<String>,
+    /** Every address of Home Assistant's own network interfaces, from a Panel Assistant that states them. */
+    val localUrls: List<String> = emptyList(),
+) {
     companion object {
+        private const val MAX_LOCAL_URLS = 16
+
         fun parse(value: JSONObject?): HaConnectionAdvertisement? {
             value ?: return null
             val instance = value.opt("instance_id") as? String ?: return null
@@ -41,7 +59,10 @@ internal data class HaConnectionAdvertisement(val instanceId: String, val userId
             val normalized = (0 until urls.length()).map { index ->
                 HaConnectionRoutes.normalize(urls.opt(index) as? String ?: return null) ?: return null
             }.distinct()
-            return HaConnectionAdvertisement(instance, user, normalized)
+            val local = value.optJSONArray("local_urls") ?: JSONArray()
+            val localUrls = (0 until minOf(local.length(), MAX_LOCAL_URLS))
+                .mapNotNull { index -> (local.opt(index) as? String)?.let(HaConnectionRoutes::normalize) }.distinct()
+            return HaConnectionAdvertisement(instance, user, normalized, localUrls)
         }
     }
 }
@@ -57,6 +78,14 @@ internal object HaConnectionRoutes {
     private const val TAG = "ha-paneld/routes"
     private const val CHECK_INTERVAL_MS = 60_000L
     private const val RETURN_HOLD_MS = 5 * 60_000L
+    /** The configured address, the current one, four stated kinds and sixteen local ones. */
+    private const val MAX_ADDRESSES = 22
+    /** How long the first address tried has to itself before the others start beside it. */
+    private const val HEAD_START_MS = 1_000L
+    /** Longest wait for any address, a name lookup that hangs included. A dead one normally takes 9 s. */
+    private const val CHOICE_LIMIT_MS = 12_000L
+    private const val SWEEP_LIMIT_MS = 30_000L
+    /** May be held while taking the configuration lock, never the other way round. */
     private val selectionLock = Any()
     private val proofClient = okhttp3.OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false)
@@ -71,6 +100,18 @@ internal object HaConnectionRoutes {
     private var successes = 0
     private var failureOwner: HaAuthOwner? = null
     private val failures = LinkedHashMap<String, Long>()
+    private var nextSweepMs = Long.MIN_VALUE
+    private val sweeping = AtomicBoolean()
+    /** Since when the current session has been seen alive; null at each accepted hello, [COUNTED] once credited. */
+    @Volatile private var sessionSinceMs: Long? = null
+    private const val COUNTED = Long.MAX_VALUE
+    // An abandoned proof keeps its thread until its lookup returns, so the choice never queues behind one.
+    private val choiceThreads: ExecutorService = Executors.newCachedThreadPool(::proofThread)
+    private val sweepThreads: ExecutorService =
+        ThreadPoolExecutor(4, 4, 30, TimeUnit.SECONDS, LinkedBlockingQueue(), ::proofThread)
+            .apply { allowCoreThreadTimeOut(true) }
+    /** Runs one background sweep; tests run it in place. */
+    @Volatile internal var inBackground: (Runnable) -> Unit = { choiceThreads.execute(it) }
     private val loggedRefusals = LinkedHashMap<String, String>()
     @Volatile internal var logRefusal: (String) -> Unit = { android.util.Log.i(TAG, it) }
 
@@ -97,6 +138,8 @@ internal object HaConnectionRoutes {
         val managed = config.managedHaRefreshFingerprint()
         return managed.isNotEmpty() && owner.refreshToken.isNotEmpty() && managed == refreshFingerprint(owner.refreshToken)
     }
+
+    private fun proofThread(work: Runnable) = Thread(work, "ha-route-proof").apply { isDaemon = true }
 
     private fun fingerprint(owner: HaAuthOwner): String {
         val value = listOf(owner.url, owner.refreshToken, owner.clientId, owner.staticAccessToken)
@@ -189,14 +232,48 @@ internal object HaConnectionRoutes {
                 val configured = httpsOrigin(route.owner.url)
                 val peers = (advertisement.urls + known?.urls.orEmpty()).mapNotNull(::httpsOrigin)
                     .filterNot { it == configured }
-                advertisement.copy(urls = peers)
+                advertisement.copy(urls = peers, localUrls = advertisement.localUrls.mapNotNull(::httpsOrigin))
             } else advertisement
             val value = recordValue(route.owner, route.url, admitted, entryId)
             // First binding retires any pre-learning renderer whose origin policy still allowed an
             // HTTP-to-HTTPS upgrade. Thereafter only the proved effective origin inherits credentials.
             val next = value.toString()
-            if (next == previous?.toString()) update == null || config.durableCommit(update)
-            else config.commitHaConnectionRecord(route, next, changedRoute = known == null, update = update)
+            val learned = if (next == previous?.toString()) update == null || config.durableCommit(update)
+                else config.commitHaConnectionRecord(route, next, changedRoute = known == null, update = update)
+            if (learned) {
+                sessionSinceMs = null
+                val local = admitted.localUrls + route.owner.url
+                val saved = HaAddressBook.read(config, fingerprint(route.owner), admitted.instanceId).associateBy { it.url }
+                val stated = (listOf(route.url) + local + admitted.urls).distinctBy { normalize(it) ?: it }.map { url ->
+                    val address = saved[url]?.copy(local = url in local) ?: HaAddress(url, local = url in local)
+                    if (url == route.url) address.answered() else address
+                }
+                HaAddressBook.write(config, fingerprint(route.owner), admitted.instanceId, stated)
+            }
+            learned
+        }
+
+    /** Every address this account may use, the current one first. The one filter for the choice and the sweep. */
+    private fun addresses(config: Config, route: HaConnectionRoute, known: HaConnectionAdvertisement): List<HaAddress> {
+        val saved = HaAddressBook.read(config, fingerprint(route.owner), known.instanceId).associateBy { it.url }
+        val urls = listOf(route.url, route.owner.url) + saved.keys + known.urls
+        return (if (isManaged(config, route.owner)) urls.mapNotNull(::httpsOrigin) else urls)
+            .distinctBy { normalize(it) ?: it }
+            .filter { allowsRoute(config, route.owner, it) }
+            .map { saved[it] ?: HaAddress(it, local = it == route.owner.url) }
+    }
+
+    /**
+     * Update the records of the account [route] belongs to; nothing is written once that account is gone. The list is
+     * today's: a late check must not bring back an address the panel has left and Home Assistant no longer states.
+     */
+    private fun remember(config: Config, route: HaConnectionRoute, change: (HaAddress) -> HaAddress) =
+        config.synchronizedTransaction {
+            val known = HaConnectionAdvertisement.parse(record(config, route.owner)?.optJSONObject("connection"))
+                ?: return@synchronizedTransaction
+            HaAddressBook.write(
+                config, fingerprint(route.owner), known.instanceId, addresses(config, current(config), known).map(change),
+            )
         }
 
     private fun recordValue(
@@ -246,61 +323,171 @@ internal object HaConnectionRoutes {
         return recordValue(owner, serving, connection, null).toString()
     }
 
-    /** A bound endpoint proves its own instance before either an access or refresh token leaves. */
-    fun resolve(config: Config, tls: HaWebSocketClients.TlsTrust? = null): HaConnectionResolution {
+    /** Prefer a proved instance. Only the configured address can serve an ordinary sign-in without Panel Assistant. */
+    fun resolve(
+        config: Config,
+        tls: HaWebSocketClients.TlsTrust? = null,
+        nowMs: Long = System.nanoTime() / 1_000_000L,
+    ): HaConnectionResolution {
         val route = current(config)
         val managed = isManaged(config, route.owner)
         val stored = record(config, route.owner) ?: return HaConnectionResolution(route.takeUnless { managed })
         val known = HaConnectionAdvertisement.parse(stored.optJSONObject("connection")) ?: return HaConnectionResolution()
-        val now = System.nanoTime() / 1_000_000L
-        val candidates = synchronized(selectionLock) {
-            if (failureOwner != route.owner) { failureOwner = route.owner; failures.clear() }
-            failures.entries.removeAll { it.value <= now }
-            // A failed route yields to its peers but is never the reason nothing is tried.
-            val urls = listOf(route.url, route.owner.url) + known.urls
-            (if (managed) urls.mapNotNull(::httpsOrigin) else urls).distinct()
-                .filter { allowsRoute(config, route.owner, it) }.sortedBy { failures[it] ?: Long.MIN_VALUE }
+        val coolingUntil = synchronized(selectionLock) {
+            startOver(route.owner)
+            failures.entries.removeAll { it.value <= nowMs }
+            HashMap(failures)
         }
+        val all = config.synchronizedTransaction { addresses(config, route, known) }
+        val choice = choose(all, route, coolingUntil)
         // Network work never holds either the configuration lock or the route bookkeeping lock.
         val client = proofClient(tls)
-        var failure: HaConnectionFailure? = null
-        for (url in candidates) {
-            val proof = proveRoute(url, known.instanceId, client)
-            if (!proof.matched) {
-                val tried = HaConnectionFailure(route, url, proof.evidence)
+        val proofs = firstProof(choice, known.instanceId, client)
+        val proved = choice.getOrNull(proofs.indexOfFirst(Proof::matched))
+        // In safe mode Core can still serve the dashboard without Panel Assistant's identity view.
+        // Keep the learned identity for the next check. A managed sign-in always requires that proof.
+        val url = proved ?: route.owner.url.takeIf { configured ->
+            !managed && proofs.getOrNull(choice.indexOf(configured))?.evidence == HaTransportFault.evidenceOfHttpStatus(404)
+        }
+        if (url == null) {
+            // Nothing the panel relies on answers. The caller reports that now, and every address is asked behind it.
+            sweep(config, route, known.instanceId, client, all, answered = false, urgent = true, nowMs)
+            var failure: HaConnectionFailure? = null
+            for ((tried, proof) in choice.zip(proofs)) {
+                val refusal = HaConnectionFailure(route, tried, proof.evidence)
                 // Retrying peers can reorder the plan. If none connects, the bound origin's own
                 // certificate refusal is still decisive, regardless of which address ran first.
-                if (failure == null || tried.isBoundCertificateRefusal() ||
-                    (failure.evidence == HaTransportEvidence.UNKNOWN && tried.evidence != HaTransportEvidence.UNKNOWN)
-                ) failure = tried
-                continue
+                if (failure == null || refusal.isBoundCertificateRefusal() ||
+                    (failure.evidence == HaTransportEvidence.UNKNOWN && refusal.evidence != HaTransportEvidence.UNKNOWN)
+                ) failure = refusal
             }
-            if (!isCurrent(config, route)) return HaConnectionResolution()
-            if (url == route.url) return HaConnectionResolution(route)
-            android.util.Log.i(TAG, "Home Assistant route moves from ${route.url} to $url")
-            stored.put("selected", url)
-            if (!config.commitHaConnectionRecord(route, stored.toString(), changedRoute = true)) {
-                return HaConnectionResolution()
-            }
-            val selected = HaConnectionRoute(route.owner, url, route.epoch + 1)
-            return HaConnectionResolution(selected.takeIf { isCurrent(config, it) })
+            return HaConnectionResolution(failure = failure?.takeIf { isCurrent(config, route) })
         }
-        return HaConnectionResolution(failure = failure?.takeIf { isCurrent(config, route) })
+        // Only an address that has just refused answers: look for a better one now, among the long-dead too.
+        val urgent = url in coolingUntil
+        sweep(
+            config, route, known.instanceId, client,
+            all.filter { it.url != url && (it.unsettled || urgent || proved == null) },
+            answered = proved != null, urgent, nowMs,
+        )
+        if (!isCurrent(config, route)) return HaConnectionResolution()
+        if (url == route.url) return HaConnectionResolution(route)
+        android.util.Log.i(TAG, "Home Assistant route moves from ${route.url} to $url")
+        val moved = recordValue(route.owner, url, known, stored.optString("entry_id").takeIf(String::isNotEmpty))
+        if (!config.commitHaConnectionRecord(route, moved.toString(), changedRoute = true)) {
+            return HaConnectionResolution()
+        }
+        if (proved != null) {
+            val refused = choice.take(proofs.size - 1)
+            remember(config, route) { if (it.url in refused) it.missed() else it }
+        }
+        val selected = HaConnectionRoute(route.owner, url, route.epoch + 1)
+        return HaConnectionResolution(selected.takeIf { isCurrent(config, it) })
+    }
+
+    /**
+     * What to try while the dashboard waits: the current address and the best other proven one, plus the configured
+     * address for a missing view or certificate refusal. One that failed in the last minute after
+     * proving itself yields to its peers but is never the reason nothing is tried.
+     */
+    private fun choose(all: List<HaAddress>, route: HaConnectionRoute, coolingUntil: Map<String, Long>): List<String> {
+        val best = all.filter { it.proven && it.url != route.url }.sortedWith(
+            compareBy<HaAddress> { coolingUntil[it.url] ?: Long.MIN_VALUE }
+                .thenBy { it.misses > 0 }.thenBy { !it.local }.thenByDescending { it.reliability },
+        ).take(1)
+        val bound = all.filter { it.url == route.owner.url || isBoundHttpsOrigin(route.owner, it.url) }
+        return (all.filter { it.url == route.url } + best + bound).map(HaAddress::url).distinct()
+            .sortedBy { coolingUntil[it] ?: Long.MIN_VALUE }
+    }
+
+    /**
+     * Ask [urls] in order and return their answers up to the first that proves itself. The first has
+     * [HEAD_START_MS] alone; the rest then start beside it but win only once it has failed, so a slow address
+     * keeps the dashboard where it is.
+     */
+    private fun firstProof(urls: List<String>, instance: String, client: okhttp3.OkHttpClient): List<Proof> {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(CHOICE_LIMIT_MS)
+        fun ask(url: String): Future<Proof> = choiceThreads.submit(Callable { proveRoute(url, instance, client) })
+        val asked = urls.take(1).map(::ask).toMutableList()
+        if (asked.firstOrNull()?.within(HEAD_START_MS)?.matched != true) urls.drop(1).mapTo(asked, ::ask)
+        val proofs = mutableListOf<Proof>()
+        for (answer in asked) {
+            proofs += answer.within(TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()))
+                ?: Proof(matched = false, HaTransportFault.evidenceOf(SocketTimeoutException()))
+            if (proofs.last().matched) break
+        }
+        return proofs
+    }
+
+    private fun Future<Proof>.within(ms: Long): Proof? = try {
+        get(maxOf(ms, 0L), TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {
+        null
+    }
+
+    /**
+     * Ask [targets] off the caller's thread and remember how each did. A failure counts only when Home Assistant
+     * [answered] or one of them did: an outage of Home Assistant or the network says nothing about an address.
+     * A routine sweep runs at most once a minute, an [urgent] one at once. Neither moves the route: the next caller
+     * does that in [resolve], on a proof of its own.
+     */
+    private fun sweep(
+        config: Config,
+        route: HaConnectionRoute,
+        instance: String,
+        client: okhttp3.OkHttpClient,
+        targets: List<HaAddress>,
+        answered: Boolean,
+        urgent: Boolean,
+        nowMs: Long,
+    ) {
+        if (targets.isEmpty() || !sweeping.compareAndSet(false, true)) return
+        val due = urgent || synchronized(selectionLock) {
+            (nowMs >= nextSweepMs).also { if (it) nextSweepMs = nowMs + CHECK_INTERVAL_MS }
+        }
+        if (!due) return sweeping.set(false)
+        inBackground(Runnable {
+            try {
+                val asked = sweepThreads.invokeAll(targets.map { target ->
+                    Callable { normalize(target.url)?.let { prove(client, it, instance).matched } == true }
+                }, SWEEP_LIMIT_MS, TimeUnit.MILLISECONDS)
+                val results = targets.zip(asked).filterNot { it.second.isCancelled }
+                    .associate { (target, answer) -> target.url to answer.get() }
+                if (answered || true in results.values) remember(config, route) {
+                    when (results[it.url]) {
+                        true -> it.answered()
+                        false -> it.missed()
+                        null -> it
+                    }
+                }
+            } finally {
+                sweeping.set(false)
+            }
+        })
+    }
+
+    /** Another account's failures and sweep say nothing about this one. Callers hold [selectionLock]. */
+    private fun startOver(owner: HaAuthOwner) {
+        if (failureOwner == owner) return
+        failureOwner = owner
+        failures.clear()
+        nextSweepMs = Long.MIN_VALUE
     }
 
     /** A proved identity alone does not make an endpoint usable. Actual transport failures try peers. */
     fun failed(config: Config, route: HaConnectionRoute) {
         if (!isCurrent(config, route)) return
         synchronized(selectionLock) {
-            if (failureOwner != route.owner) { failureOwner = route.owner; failures.clear() }
+            startOver(route.owner)
             failures[route.url] = System.nanoTime() / 1_000_000L + CHECK_INTERVAL_MS
-            while (failures.size > 5) failures.remove(failures.keys.first())
+            while (failures.size > MAX_ADDRESSES) failures.remove(failures.keys.first())
         }
     }
 
     /** Called at the native owner's existing ping cadence. Three spaced successes follow a quiet hold. */
     fun preferredCandidate(config: Config, nowMs: Long = System.nanoTime() / 1_000_000L): HaConnectionRoute? {
         val route = current(config)
+        creditLastingSession(config, route, nowMs)
         val preferred = if (isManaged(config, route.owner)) {
             httpsOrigin(route.owner.url) ?: return null
         } else route.owner.url
@@ -322,6 +509,14 @@ internal object HaConnectionRoutes {
             successes = if (proved) successes + 1 else 0
             if (successes >= 3) route else null
         }
+    }
+
+    /** One success for each session that lasts, so an address that keeps dropping does not collect them. */
+    private fun creditLastingSession(config: Config, route: HaConnectionRoute, nowMs: Long) {
+        val since = sessionSinceMs ?: nowMs.also { sessionSinceMs = it }
+        if (since == COUNTED || nowMs - since < RETURN_HOLD_MS) return
+        sessionSinceMs = COUNTED
+        remember(config, route) { if (it.url == route.url) it.held() else it }
     }
 
     /** The existing connector must also authenticate a temporary socket before a healthy route is retired. */
@@ -381,7 +576,7 @@ internal object HaConnectionRoutes {
         val shouldLog = synchronized(selectionLock) {
             if (loggedRefusals[base] == dedupKey) false else {
                 loggedRefusals[base] = dedupKey
-                while (loggedRefusals.size > 16) loggedRefusals.remove(loggedRefusals.keys.first())
+                while (loggedRefusals.size > MAX_ADDRESSES) loggedRefusals.remove(loggedRefusals.keys.first())
                 true
             }
         }

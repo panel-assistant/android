@@ -87,6 +87,13 @@ internal interface WebViewUpdateIo {
     fun download(spec: WebViewSpec, destination: File): String?
     fun installedReadback(spec: WebViewSpec): InstalledApkReadback
     suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome
+    fun readOwnership(): JSONObject?
+    fun writeOwnership(record: JSONObject)
+    fun currentBinding(): WebViewOwnershipBinding?
+    fun captureOwnershipPreSubmit(pkg: String): WebViewPreSubmitCapture?
+    fun readInstalledPackageSnapshot(pkg: String): WebViewInstalledSnapshot?
+    fun readCompletionWitness(): JSONObject? = null
+    fun clearCompletionWitness(): Boolean = true
 }
 
 /** One owner-started, pinned, ordinary package replacement. Observing never submits an install. */
@@ -99,6 +106,7 @@ internal class WebViewUpdate(
 ) {
     private data class VerifiedProvider(val spec: WebViewSpec, val updated: Long, val source: String)
     private var verifiedArchive: VerifiedProvider? = null
+    private var verifiedOwnership: VerifiedOwnership? = null
 
     private fun archiveMatches(spec: WebViewSpec, observed: WebViewObservation, requireReadback: Boolean): Boolean {
         // A replacement can keep its version and signer. PackageManager also identifies its install time and APK path.
@@ -117,6 +125,11 @@ internal class WebViewUpdate(
     private var loaded = false
     private var unreadable = false
     private var receipt: JSONObject? = null
+    private var ownershipLoaded = false
+    private var ownershipUnreadable = false
+    private var ownershipReadbackUnavailable = false
+    private var ownership: JSONObject? = null
+    private var pendingOwnershipTransition: JSONObject? = null
     private var active: InstallProgress.Ticket? = null
     private var rebindRequested = false
 
@@ -135,6 +148,38 @@ internal class WebViewUpdate(
         val pendingReadback = loadAndReconcile(observation, selected?.second)
         maybeRebind(observation)
         snapshot(observation, selected, pendingReadback)
+    }
+
+    fun acknowledgeMirror(revision: Int?, panelId: String?): Reply = synchronized(lock) {
+        val observation = io.observe()
+        val selected = candidate()
+        val pendingReadback = loadAndReconcile(observation, selected?.second)
+        fun answer(status: Int, accepted: Boolean, reason: String? = null) =
+            Reply(status, snapshot(observation, selected, pendingReadback)
+                .put("accepted", accepted)
+                .also { if (reason != null) it.put("reason", reason) })
+        val binding = runCatching { io.currentBinding() }.getOrNull()
+        val current = ownership
+        if (revision == null || revision < 1 || panelId == null || binding == null || panelId != binding.panelId) {
+            return@synchronized answer(400, false, "invalid_request")
+        }
+        if (ownershipUnreadable) return@synchronized answer(503, false, "ownership_unreadable")
+        if (pendingOwnershipTransition != null) return@synchronized answer(503, false, "ownership_unavailable")
+        if (current == null || current.optString("panel_id") != binding.panelId) {
+            return@synchronized answer(409, false, "no_record")
+        }
+        val currentRevision = current.optInt("revision", 0)
+        if (revision > currentRevision) return@synchronized answer(409, false, "revision_mismatch")
+        val currentAcked = current.optInt("mirror_acked_revision", 0)
+        if (revision > currentAcked) {
+            val updated = JSONObject(current.toString()).put("mirror_acked_revision", revision)
+            try {
+                saveOwnership(updated, clearReadbackUnavailable = false)
+            } catch (_: Exception) {
+                return@synchronized answer(503, false, "ownership_unavailable")
+            }
+        }
+        answer(200, true)
     }
 
     fun install(
@@ -210,6 +255,24 @@ internal class WebViewUpdate(
         answer(202, true)
     }
 
+    /**
+     * Deletes a staged APK that no install reads or will use again; null keeps it. An install still running, or one
+     * that may have been submitted and is not settled, keeps its stage, and so does the update this panel can still
+     * make. A partial download is never resumed. [stillEligible] repeats the clean-up's own proof under this lock.
+     */
+    fun deleteUnusedStage(stage: File, stillEligible: () -> Boolean): Boolean? = synchronized(lock) {
+        val observation = io.observe()
+        val spec = candidate()?.second
+        val pendingReadback = loadAndReconcile(observation, spec)
+        val running = active != null || (InstallProgress.running && InstallProgress.component == "WebView")
+        val unsettled = (listOfNotNull(receipt) + retained).any {
+            stage.name.startsWith(it.optString("artifact_sha256")) && needsReadback(it)
+        }
+        val wanted = spec != null && stage.name == stage(spec).name &&
+            refusal(observation, spec, pendingReadback = pendingReadback) != "current"
+        if (unreadable || running || unsettled || wanted || !stillEligible()) null else stage.delete()
+    }
+
     private fun loadAndReconcile(observation: WebViewObservation, spec: WebViewSpec?): InstalledApkReadback? {
         // A replacement HTTP owner in the same process must see the running owner's final receipt.
         if (!loaded || active == null) {
@@ -225,11 +288,25 @@ internal class WebViewUpdate(
                 receipt = null
             }
         }
+        if (!ownershipLoaded || active == null) {
+            ownershipLoaded = true
+            try {
+                val read = io.readOwnership()
+                if (read != null) require(WebViewOwnership.validRecord(read))
+                ownership = read
+                ownershipUnreadable = false
+            } catch (_: Exception) {
+                ownershipUnreadable = true
+                ownership = null
+                verifiedOwnership = null
+            }
+        }
         val previous = receipt
         val candidateSpec = spec?.takeIf { it.apkSha256 == previous?.optString("artifact_sha256") }
         if (active != null || (InstallProgress.running && InstallProgress.component == "WebView")) {
             return InstalledApkReadback.UNAVAILABLE.takeIf { candidateSpec != null && previous != null && needsReadback(previous) }
         }
+        reconcileOwnership(observation)
         selectedLease = null
         retained = emptyList()
         if (unreadable) return null
@@ -307,6 +384,41 @@ internal class WebViewUpdate(
         var cause: String? = null
         var supplied: String? = null
         var admissionRefusal: String? = null
+        var preparedPlan: WebViewOwnership.PreparedPlan? = null
+        var preparedRecord: JSONObject? = null
+        fun hasMatchingWitness(prep: JSONObject): Boolean =
+            WebViewOwnership.witnessMatchesPrepared(runCatching { io.readCompletionWitness() }.getOrNull(), prep)
+        fun settlePrepared(mayHaveCommitted: Boolean) {
+            val prep = preparedRecord ?: return
+            val plan = preparedPlan ?: return
+            if (mayHaveCommitted && hasMatchingWitness(prep)) {
+                synchronized(lock) {
+                    if (preparedRecord !== prep) return
+                    preparedRecord = null
+                    preparedPlan = null
+                    reconcileOwnership(io.observe())
+                }
+                return
+            }
+            val live = if (mayHaveCommitted) null else runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
+            synchronized(lock) {
+                if (preparedRecord !== prep) return
+                val settled = WebViewOwnership.abortPrepared(prep, plan, mayHaveCommitted, live)
+                if (settled != null) {
+                    val saved = persistOwnershipOrHold(settled)
+                    if (saved) runCatching { io.clearCompletionWitness() }
+                    verifiedOwnership = if (saved && settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
+                        live != null && live.lastUpdateMs != null
+                    ) {
+                        VerifiedOwnership(live.pkg, live.versionCode, live.versionName, live.signers, live.lastUpdateMs, live.sourcePath, live.apkSha256)
+                    } else null
+                } else {
+                    verifiedOwnership = null
+                }
+                preparedRecord = null
+                preparedPlan = null
+            }
+        }
         try {
             io.directory.mkdirs()
             partial.delete()
@@ -321,7 +433,7 @@ internal class WebViewUpdate(
                     when {
                         fetched == null -> "mismatch"
                         fetched == PanelAssistantBlobs.Fetched.WRITTEN && validStage(partial, spec, initialObservation, initialPolicy) -> "fetched"
-                        fetched == PanelAssistantBlobs.Fetched.UNAVAILABLE -> "unavailable"
+                        fetched == PanelAssistantBlobs.Fetched.UNAVAILABLE || fetched == PanelAssistantBlobs.Fetched.DISK_FULL -> "unavailable"
                         else -> "mismatch"
                     }
                 }
@@ -347,12 +459,43 @@ internal class WebViewUpdate(
                         ?: "rest_api_off".takeUnless { admit() }
                     admissionRefusal = blocked
                     if (blocked != null) InstallOutcome.Retryable(blocked)
-                    else try {
-                        // Durable before any submission: process/socket loss can never authorize replay.
-                        save(transaction(requestId, spec, latest.processId, "submitted_unknown", supplied = supplied).carryRetry(unresolved, false))
-                        null
-                    } catch (_: Exception) {
-                        InstallOutcome.Retryable("receipt_unavailable")
+                    else {
+                        val capture = runCatching { io.captureOwnershipPreSubmit(spec.packageName) }.getOrNull()
+                        val ownershipBlocked = WebViewOwnership.preSubmitRefusal(capture)
+                        if (ownershipBlocked != null) {
+                            admissionRefusal = ownershipBlocked
+                            return@install InstallOutcome.Retryable(ownershipBlocked)
+                        }
+                        val plan = try {
+                            WebViewOwnership.prepare(ownership, requireNotNull(capture), requestId, spec)
+                        } catch (_: Exception) {
+                            admissionRefusal = "ownership_unavailable"
+                            return@install InstallOutcome.Retryable("ownership_unavailable")
+                        }
+                        if (!runCatching { io.clearCompletionWitness() }.getOrDefault(false)) {
+                            admissionRefusal = "ownership_unavailable"
+                            return@install InstallOutcome.Retryable("ownership_unavailable")
+                        }
+                        try {
+                            saveOwnership(plan.record)
+                            verifiedOwnership = null
+                            preparedPlan = plan
+                            preparedRecord = plan.record
+                        } catch (_: Exception) {
+                            admissionRefusal = "ownership_unavailable"
+                            return@install InstallOutcome.Retryable("ownership_unavailable")
+                        }
+                        try {
+                            // Durable before any submission: process/socket loss can never authorize replay.
+                            save(transaction(requestId, spec, latest.processId, "submitted_unknown", supplied = supplied).carryRetry(unresolved, false))
+                            null
+                        } catch (_: Exception) {
+                            val live = runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
+                            WebViewOwnership.abortPrepared(plan.record, plan, false, live)?.let(::persistOwnershipOrHold)
+                            preparedPlan = null
+                            preparedRecord = null
+                            InstallOutcome.Retryable("receipt_unavailable")
+                        }
                     }
                 }
             }
@@ -360,22 +503,51 @@ internal class WebViewUpdate(
                 InstallOutcome.Succeeded -> {
                     result = if (io.installedReadback(spec) == InstalledApkReadback.EXACT) "installed" else "submitted_unknown"
                     reason = if (result == "installed") null else "readback_unavailable"
+                    val hasWitness = synchronized(lock) { preparedRecord?.let(::hasMatchingWitness) == true }
+                    val snap = if (!hasWitness && result == "installed") {
+                        runCatching { io.readInstalledPackageSnapshot(spec.packageName) }.getOrNull()
+                    } else null
+                    synchronized(lock) {
+                        val prep = preparedRecord
+                        val plan = preparedPlan
+                        if (prep != null && plan != null) {
+                            preparedRecord = null
+                            preparedPlan = null
+                            if (prep.optString("state") != WebViewOwnership.STATE_PREPARED) {
+                                verifiedOwnership = null
+                            } else if (hasWitness) {
+                                reconcileOwnership(io.observe())
+                            } else {
+                                val settled = WebViewOwnership.commit(prep, plan, requestId, spec, snap)
+                                val saved = persistOwnershipOrHold(settled)
+                                if (saved) runCatching { io.clearCompletionWitness() }
+                                verifiedOwnership = if (saved && settled.optString("state") == WebViewOwnership.STATE_COMMITTED &&
+                                    snap != null && snap.lastUpdateMs != null
+                                ) {
+                                    VerifiedOwnership(snap.pkg, snap.versionCode, snap.versionName, snap.signers, snap.lastUpdateMs, snap.sourcePath, snap.apkSha256)
+                                } else null
+                            }
+                        }
+                    }
                 }
                 is InstallOutcome.Rejected -> {
                     result = "rejected"
                     reason = PACKAGE_MANAGER_REJECTED
                     cause = outcome.presentation?.params?.get("install_reason")
+                    settlePrepared(mayHaveCommitted = false)
                 }
                 is InstallOutcome.Retryable -> {
                     result = if (outcome.mayHaveCommitted) "submitted_unknown" else "deferred"
                     reason = when {
                         outcome.mayHaveCommitted -> "reply_lost"
+                        admissionRefusal in OWNERSHIP_ADMISSION_REFUSALS -> admissionRefusal
                         admissionRefusal == "readback_unavailable" -> "readback_unavailable"
                         admissionRefusal == "rest_api_off" -> "rest_api_off"
                         unresolved != null && admissionRefusal == "artifact_mismatch" -> "artifact_mismatch"
                         else -> "install_unavailable"
                     }
                     cause = outcome.presentation?.params?.get("install_reason")
+                    settlePrepared(mayHaveCommitted = outcome.mayHaveCommitted)
                 }
             }
         } catch (_: Exception) {
@@ -385,7 +557,13 @@ internal class WebViewUpdate(
                 }
                 else reason = "operation_failed"
             }
+            settlePrepared(mayHaveCommitted = result == "submitted_unknown")
         } finally {
+            val submitted = synchronized(lock) {
+                result == "submitted_unknown" ||
+                    (receipt?.optString("request_id") == requestId && receipt?.optString("state") == "submitted_unknown")
+            }
+            settlePrepared(mayHaveCommitted = submitted)
             partial.delete()
             synchronized(lock) {
                 runCatching {
@@ -467,6 +645,46 @@ internal class WebViewUpdate(
 
     private fun save(value: JSONObject) { io.writeReceipt(value); receipt = value }
 
+    private fun saveOwnership(value: JSONObject, clearReadbackUnavailable: Boolean = true) {
+        require(WebViewOwnership.validRecord(value)) { "invalid WebView ownership record" }
+        io.writeOwnership(value)
+        ownership = JSONObject(value.toString())
+        ownershipUnreadable = false
+        if (clearReadbackUnavailable) ownershipReadbackUnavailable = false
+        pendingOwnershipTransition = null
+    }
+
+    private fun persistOwnershipOrHold(value: JSONObject): Boolean =
+        runCatching { saveOwnership(value) }.onFailure {
+            verifiedOwnership = null
+            pendingOwnershipTransition = JSONObject(value.toString())
+        }.isSuccess
+
+    private fun reconcileOwnership(observation: WebViewObservation) {
+        pendingOwnershipTransition?.let { pending ->
+            if (!persistOwnershipOrHold(pending)) return
+            if (ownership?.optString("state") != WebViewOwnership.STATE_PREPARED) {
+                runCatching { io.clearCompletionWitness() }
+            }
+        }
+        val result = WebViewOwnership.reconcile(
+            ownership, ownershipUnreadable, runCatching { io.currentBinding() }.getOrNull(),
+            observation, verifiedOwnership, io::readInstalledPackageSnapshot, io::readCompletionWitness,
+        )
+        verifiedOwnership = result.verifiedCache
+        ownershipReadbackUnavailable = result.readbackUnavailable
+        val saved = result.updatedRecord?.let { persistOwnershipOrHold(it) } ?: true
+        if (saved && result.clearWitness) {
+            runCatching { io.clearCompletionWitness() }
+        }
+    }
+
+    private fun ownershipProjection(observed: WebViewObservation): JSONObject = WebViewOwnership.project(
+        ownership, ownershipUnreadable, ownershipReadbackUnavailable,
+        runCatching { io.currentBinding() }.getOrNull(), observed,
+        persistFailed = pendingOwnershipTransition != null,
+    )
+
     private fun priorRequestIds(value: JSONObject): List<String> =
         value.optJSONArray(PRIOR_REQUEST_IDS)?.let { ids -> List(ids.length()) { ids.optString(it) } }.orEmpty()
 
@@ -500,6 +718,8 @@ internal class WebViewUpdate(
         activePolicy: WebViewPolicy = policy(),
     ): String? = when {
         unreadable -> "receipt_unreadable"
+        ownershipUnreadable -> "ownership_unreadable"
+        pendingOwnershipTransition != null -> "ownership_unavailable"
         spec == null -> "no_candidate"
         selectedLease?.let { it.optString("artifact_sha256") == spec.apkSha256 && needsReadback(it) } == true ->
             if (currentDespiteUnknown(observed, spec)) "current" else "submitted_unknown"
@@ -585,6 +805,7 @@ internal class WebViewUpdate(
                 .put("signer_sha256", JSONArray(listOf(spec.certSha256))).put("abis", JSONArray(spec.abis.toList()))
                 .put("min_sdk", spec.minSdk).put("max_sdk", spec.maxSdk ?: JSONObject.NULL).put("size", spec.size).put("install_class", spec.installClass))
             .put("transaction", transaction ?: JSONObject.NULL)
+            .put("ownership", ownershipProjection(observed))
     }
 
     private fun transaction(
@@ -605,6 +826,12 @@ internal class WebViewUpdate(
         // Keep the original and recent IDs within the 4 KiB atomic receipt limit (80-byte request IDs).
         private const val PRIOR_REQUEST_LIMIT = 32
         private const val PACKAGE_MANAGER_REJECTED = "package_manager_rejected"
+        private val OWNERSHIP_ADMISSION_REFUSALS = setOf(
+            "baseline_unavailable",
+            "fallback_unverified",
+            "ownership_unavailable",
+            "multi_user_ambiguous",
+        )
         private const val LOW_STORAGE_RESERVE_MAX = 500L * 1024 * 1024
         internal fun validReceipt(value: JSONObject): Boolean =
             value.optInt("schema") == 1 && REQUEST_ID.matches(value.getString("request_id")) &&

@@ -17,8 +17,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
-import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,10 +29,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Send to the developer from the panel's own diagnostics: the report the panel builds, the upload to the
+ * Support from the panel's own diagnostics: the report the panel builds, the upload to the
  * intake, and `POST /api/v1/support-report` on both doors, against a local stand-in for the intake that
  * answers as the Worker does (support-reports.js: 201 with the reference, an error status otherwise).
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SupportReportTest {
     private val received = CopyOnWriteArrayList<Pair<String, String>>()
     private val redirectHits = CopyOnWriteArrayList<String>()
@@ -38,7 +41,7 @@ class SupportReportTest {
     private var reply = """{"id":"PA-482913","received":"2026-12-03T10:00:00Z"}"""
     private var location: String? = null
     /** What the panel's session to Panel Assistant does with a report: null means no session takes it. */
-    private var viaPanelAssistant: (String) -> kotlinx.coroutines.CompletableDeferred<String?>? = { null }
+    private var viaPanelAssistant: (String) -> CompletableDeferred<String?>? = { null }
     private val handedOver = CopyOnWriteArrayList<String>()
 
     private val intake: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -72,14 +75,19 @@ class SupportReportTest {
         ),
     )
 
-    private fun ApplicationTestBuilder.mount(table: ManageTable? = null, build: () -> String = { report() }) {
+    private suspend fun sendReport(body: String) =
+        PanelSupportReport.send(body, viaPanelAssistant) { PanelSupportReport.upload(it, intakeUrl) }
+
+    private fun ApplicationTestBuilder.mount(
+        table: ManageTable? = null,
+        send: suspend (String) -> String? = ::sendReport,
+        build: () -> String = { report() },
+    ) {
         application {
             paneldRoot({ emptySet() }, { false }, { "/setup" }) {
                 table?.let { serveOperations(it) }
                 route("/api/v1") {
-                    supportReportRoutes(report = build) { body ->
-                        PanelSupportReport.send(body, viaPanelAssistant, { PanelSupportReport.upload(it, intakeUrl) })
-                    }
+                    supportReportRoutes(report = build, send = send)
                 }
             }
         }
@@ -199,7 +207,7 @@ class SupportReportTest {
     }
 
     @Test fun `a panel whose session takes reports sends through Panel Assistant and never to the internet`() = testApplication {
-        viaPanelAssistant = { body -> handedOver += body; kotlinx.coroutines.CompletableDeferred("PA-777777") }
+        viaPanelAssistant = { body -> handedOver += body; CompletableDeferred("PA-777777") }
         val built = report()
         mount { built }
         val response = client.post("/api/v1/support-report")
@@ -210,7 +218,10 @@ class SupportReportTest {
     }
 
     @Test fun `a report Panel Assistant could not send is an error and is not uploaded again from the panel`() = testApplication {
-        viaPanelAssistant = { body -> handedOver += body; kotlinx.coroutines.CompletableDeferred<String?>(null) }
+        // Passing null to the constructor chooses the parent Job overload and leaves the reply pending.
+        val refused = CompletableDeferred<String?>().apply { complete(null) }
+        assertTrue(refused.isCompleted)
+        viaPanelAssistant = { body -> handedOver += body; refused }
         mount()
         val response = client.post("/api/v1/support-report")
         assertEquals(HttpStatusCode.BadGateway, response.status)
@@ -218,11 +229,26 @@ class SupportReportTest {
         assertEquals(emptyList<Pair<String, String>>(), received.toList())
     }
 
-    @Test fun `the panel stops waiting for Panel Assistant after its timeout and withdraws the report`() = kotlinx.coroutines.test.runTest {
-        val handed = kotlinx.coroutines.CompletableDeferred<String?>()
-        val sent = async { PanelSupportReport.send("body", { handed }, { error("no direct upload") }) }
-        advanceTimeBy(PanelSupportReport.VIA_PANEL_ASSISTANT_TIMEOUT_MS + 1)
-        assertNull(sent.await())
-        assertTrue(handed.isCompleted)
+    @Test fun `a handoff that times out answers 502 without a second upload`() = testApplication {
+        val unanswered = CompletableDeferred<String?>()
+        viaPanelAssistant = { body -> handedOver += body; unanswered }
+        mount(send = { body ->
+            coroutineScope {
+                val clock = UnconfinedTestDispatcher()
+                val result = async(clock) { sendReport(body) }
+                clock.scheduler.advanceTimeBy(PanelSupportReport.VIA_PANEL_ASSISTANT_TIMEOUT_MS - 1)
+                assertFalse(result.isCompleted)
+                assertFalse(unanswered.isCompleted)
+                clock.scheduler.advanceTimeBy(2)
+                assertTrue(result.isCompleted)
+                assertTrue(unanswered.isCompleted)
+                result.await()
+            }
+        })
+        val response = client.post("/api/v1/support-report")
+        assertEquals(HttpStatusCode.BadGateway, response.status)
+        assertTrue(unanswered.isCompleted)
+        assertEquals(1, handedOver.size)
+        assertEquals(emptyList<Pair<String, String>>(), received.toList())
     }
 }

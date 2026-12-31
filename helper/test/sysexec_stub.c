@@ -474,11 +474,23 @@ int sysexec_capture_argv_io(const char *path, const char *const argv[], char *ou
                                        stdin_fd, merge_stderr, NULL);
 }
 
+int sysexec_capture_apk_verifier(const char *verifier_path, const char *sdk,
+                                 const char *apk_path, char *output, size_t capacity,
+                                 unsigned timeout_ms, size_t *used) {
+    (void)verifier_path;
+    const char *const argv[] = {
+        "app_process", "/system/bin",
+        "io.panelassistant.android.helper.VerifyApk", sdk, apk_path, NULL
+    };
+    return sysexec_capture_argv_io_len("/system/bin/app_process", argv, output, capacity,
+                                       timeout_ms, NULL, -1, 0, used);
+}
+
 int sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,
                                size_t capacity, size_t *used, unsigned timeout_ms) {
     int status = sysexec_run_argv_timeout(path, argv, 0, timeout_ms, NULL);
     const popen_rule *rule = status >= 0 ? find_argv_rule(argv) : NULL;
-    *used = rule ? strlen(rule->output) : 0;
+    *used = rule ? rule->output_len : 0;
     if (*used >= capacity) *used = 0;
     if (*used) memcpy(output, rule->output, *used);
     output[*used] = '\0';

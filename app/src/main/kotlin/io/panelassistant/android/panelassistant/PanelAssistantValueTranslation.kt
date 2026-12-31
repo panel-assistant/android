@@ -21,8 +21,8 @@ internal object PanelAssistantValueTranslation {
     private const val UNKNOWN = "unknown"
     /** The platforms Home Assistant shows as unknown with a reason; elsewhere no reading stays unavailable. */
     private val SENSOR_PLATFORMS = setOf("sensor", "binary_sensor")
-    private const val MAX_ATTRIBUTES = 32
-    private const val MAX_ATTRIBUTE_CHARS = 255
+    const val MAX_ATTRIBUTES = 32
+    const val MAX_ATTRIBUTE_CHARS = 255
     private val CODE = Regex("^[a-z][a-z0-9_]{0,63}$")
     private val CONTROL = Regex("[\\x00-\\x1f\\x7f]")
 

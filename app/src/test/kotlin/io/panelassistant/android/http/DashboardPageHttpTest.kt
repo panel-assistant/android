@@ -36,7 +36,7 @@ class DashboardPageHttpTest {
                 assertEquals(Regex("href=\"api/v1/diag\"").findAll(html).count(), Regex("href=\"api/v1/diag\" data-op=\"diag\" data-relay-only data-file=\"diag.txt\"").findAll(html).count())
                 assertTrue(html.contains("data-op=\"diag\""))
                 assertTrue(html.contains("Warm &lt;panel&gt;"))
-                assertTrue(html.contains("<span class=\"secret\">secret-value</span>"))
+                assertTrue(html.contains("<span class=\"secret\" tabindex=\"0\">secret-value</span>"))
                 assertTrue(html.contains("id=\"halifecell\""))
                 assertTrue(html.contains("id=\"hanetcell\""))
                 assertTrue(html.contains("50% (128)"))
@@ -47,7 +47,7 @@ class DashboardPageHttpTest {
                 val payload = org.json.JSONObject(hydration.bodyAsText())
                 val cards = payload.getJSONObject("cards")
                 assertTrue(cards.getString("infotbl").contains("Warm &lt;panel&gt;"))
-                assertTrue(cards.getString("infotbl").contains("<span class=\"secret\">secret-value</span>"))
+                assertTrue(cards.getString("infotbl").contains("<span class=\"secret\" tabindex=\"0\">secret-value</span>"))
                 assertTrue(cards.getString("contexttbl").contains("id=\"halifecell\""))
                 assertTrue(cards.getString("livetbl").contains("50% (128)"))
                 assertTrue(payload.getString("banners").contains("name=\"dashboard_zoom\" value=\"100\""))
@@ -114,7 +114,7 @@ class DashboardPageHttpTest {
                 val hydration = org.json.JSONObject(client.get("/api/v1/info?lang=en").bodyAsText())
                 val lan = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 val relayed = relayedPage(fixture, "info")
-                val card = { html: String -> requireNotNull(Regex("<div class=\"card\" id=\"shotcard\"[^>]*>.*?</a></div>").find(html)) { html }.value }
+                val card = { html: String -> requireNotNull(Regex("<div class=\"card\" id=\"shotcard\"[^>]*>.*?</p></div>").find(html)) { html }.value }
                 assertTrue(card(lan).contains("src=\"$url\""))
                 // The sidebar's page is the cold shell; hydration over the relay names the last capture.
                 assertEquals(url, hydration.getString("shotCached"))
@@ -133,7 +133,7 @@ class DashboardPageHttpTest {
                 client.get("/api/v1/info?lang=en")
                 val lan = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 assertTrue("the LAN page is warm, so the check below can fail", lan.contains("Warm &lt;panel&gt;"))
-                assertTrue(lan.contains("<span class=\"secret\">secret-value</span>"))
+                assertTrue(lan.contains("<span class=\"secret\" tabindex=\"0\">secret-value</span>"))
                 // Anyone holding the embed link gets this document, so the facts must come only by hydration
                 // over the administrator's own connection.
                 val relayed = relayedPage(fixture, "info")
@@ -185,7 +185,7 @@ class DashboardPageHttpTest {
                 assertEquals(false, shot())
                 val without = client.get("/?lang=en") { header(HttpHeaders.Cookie, "wiz_escape=1") }.bodyAsText()
                 assertTrue(without.contains("id=\"infotbl\""))
-                assertTrue(!without.contains("id=\"shotcard\""))
+                assertTrue(without.contains("This panel cannot take pictures of its screen."))
                 fixture.useInteractive(io.panelassistant.android.control.InteractiveController(
                     canSu = false,
                     root = io.panelassistant.android.control.FakeRootShell(available = false, runResult = false),

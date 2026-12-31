@@ -39,6 +39,7 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
         @Volatile var overlayVisible: Boolean = false
         @Volatile var configuredLevelPct: Int = ((initialSysfs * 100 + 127) / 255).coerceIn(1, 100)
         @Volatile var androidDrivesSysfs: Boolean = false
+        @Volatile var refuseScreenSetOn: Boolean = false
         @Volatile var refuseSetConfig: Boolean = false
         @Volatile var ignoreSetConfigHardwareWrite: Boolean = false
         @Volatile var sysfsReadable: Boolean = true
@@ -79,11 +80,16 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 if (!on) {
                     overlayVisible = true
                     sysfs = 0
-                } else if (overlayVisible) {
-                    overlayVisible = false
-                    sysfs = percentToSysfs(configuredLevelPct)
+                    200 to "{}"
+                } else if (refuseScreenSetOn) {
+                    200 to """{"code":-1,"message":"refused"}"""
+                } else {
+                    if (overlayVisible) {
+                        overlayVisible = false
+                        sysfs = percentToSysfs(configuredLevelPct)
+                    }
+                    200 to "{}"
                 }
-                200 to "{}"
             }
             "Ui.SetConfig" -> {
                 val decoded = URLDecoder.decode(rawQuery.substringAfter("config=", ""), "UTF-8")
@@ -126,6 +132,7 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
             val rpc = LocalRpcVendorScreen(port, config.vendorBrightnessCustody())
             return object : VendorScreen {
                 override fun set(on: Boolean): Boolean = rpc.set(on)
+                override fun setOutcome(on: Boolean) = rpc.setOutcome(on)
                 override fun level(): Int? {
                     val custom = customLevelRead
                     return if (custom != null) custom() else if (sysfsReadable) sysfs else null
@@ -181,7 +188,8 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 val brightnessPayload = stargate.setConfigPayloads.single().getJSONObject("brightness")
                 assertEquals(80, brightnessPayload.getInt("level"))
                 assertFalse("explicit brightness RPC must not touch auto", brightnessPayload.has("auto"))
-                assertFalse("explicit brightness RPC must not touch auto_dim", stargate.setConfigPayloads.single().has("auto_dim"))
+                assertFalse("explicit brightness RPC must not touch brightness.auto_dim", brightnessPayload.has("auto_dim"))
+                assertFalse("explicit brightness RPC must not touch top-level auto_dim", stargate.setConfigPayloads.single().has("auto_dim"))
                 assertTrue("already-lit change must not call Ui.Screen.Set", stargate.rpcCalls.none { it.startsWith("Ui.Screen.Set") })
 
                 rig.core.requestLocalObservation { true }
@@ -674,6 +682,50 @@ internal class ShellyAlreadyLitExplicitBrightnessTest : PanelRuntimeRig() {
                 assertTrue("completion sample 204 was actually read", returnedCompletion204)
                 assertFalse("panel must clear intendedOff on confirmed matching wake", rig.screen.isIntendedOff())
                 assertEquals(204, states.last().getInt("brightness"))
+            } finally {
+                rig.close()
+            }
+        }
+    }
+
+    /**
+     * When a state pass sees a lit panel while `intendedOff` holds and Stargate refuses overlay
+     * dismissal, a subsequent `reconcile("screen")` can still observe lit and raise
+     * `lastScreenBrightness >= 0`. The next `syncLocalState()` once Stargate answers again must
+     * still retry `reconcileObservedLit` so the panel does not stay `intendedOff` with a frozen
+     * dashboard.
+     */
+    @Test fun syncLocalStateRetriesReconcileObservedLitAfterVendorRefusal() {
+        LoopbackStargate(initialSysfs = 150, initialSetting = 150).use { stargate ->
+            stargate.androidDrivesSysfs = true
+            val rig = rig(
+                screenOff = ScreenOff.VENDOR_RPC,
+                brightnessSetting = stargate.setting,
+                screenVendor = stargate.vendorScreen(),
+            )
+            try {
+                startAndCollectScreenStates(rig)
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
+                assertEquals(0, stargate.sysfs)
+                assertTrue(rig.screen.isIntendedOff())
+                assertFalse("dashboard frozen while dark", io.panelassistant.android.control.BuiltinDashboard.screenAwakeNow)
+
+                // Backlight lights externally while Stargate refuses dismissal; first pass refuses reconcile,
+                // and channel("screen") observes lit (setting lastScreenBrightness >= 0).
+                stargate.sysfs = 128
+                stargate.refuseScreenSetOn = true
+                kotlinx.coroutines.runBlocking { rig.core.observeForNativeHello { true } }
+                rig.core.reconcile("screen")
+                drainStatePump()
+                assertTrue("still intendedOff while Stargate refuses dismissal", rig.screen.isIntendedOff())
+
+                // Once Stargate answers again, the next syncLocalState pass must retry reconcileObservedLit.
+                stargate.refuseScreenSetOn = false
+                kotlinx.coroutines.runBlocking { rig.core.observeForNativeHello { true } }
+                drainStatePump()
+                assertFalse("intendedOff cleared on retry pass", rig.screen.isIntendedOff())
+                assertTrue("dashboard unfrozen on retry pass", io.panelassistant.android.control.BuiltinDashboard.screenAwakeNow)
+                assertEquals("app level restored on retry pass", 150, stargate.sysfs)
             } finally {
                 rig.close()
             }

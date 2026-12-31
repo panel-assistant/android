@@ -62,7 +62,7 @@ class PanelAssistantLightsTest {
         assertEquals(1_024, PanelAssistantLightsResult.parse(JSONObject(base.toString()).put("lights", rows(1_024)))!!.lights.size)
         assertNull(PanelAssistantLightsResult.parse(JSONObject(base.toString()).put("lights", rows(1_025))))
 
-        val config = config(PresenceMode.OFF, area = "Cellar")
+        val config = config(PresenceMode.OFF)
         val offer = PanelAssistantLightsStore.offer(config)
         PanelAssistantLightsStore.hello(config, "s1", offer, JSONObject(base.toString()).put("lights", rows(1_025)), replied = true)
         assertTrue(PanelAssistantLightsStore.stated(config) !is PanelAssistantStated.Held)
@@ -77,7 +77,7 @@ class PanelAssistantLightsTest {
             val offer = PanelAssistantLightsStore.offer(on)
             assertNotNull("offer in ${mode.wire}", offer)
             assertEquals(1, offer!!.getInt("version"))
-            assertEquals("Kitchen", offer.getString("area"))
+            assertTrue(offer.isNull("area"))
             assertEquals(0, offer.getJSONArray("sources").length())
             assertTrue(offer.isNull("held"))
             // The presence offer keeps its own gating: only Home Assistant presence starts its evidence reads.
@@ -121,7 +121,7 @@ class PanelAssistantLightsTest {
         PanelAssistantLightsStore.hello(config, "s1", PanelAssistantLightsStore.offer(config), null, replied = false)
         assertEquals(PanelAssistantStated.Unsupported, PanelAssistantLightsStore.stated(config))
 
-        val other = config(PresenceMode.OFF, area = "Landing")
+        val other = config(PresenceMode.OFF)
         PanelAssistantLightsStore.hello(other, "s2", PanelAssistantLightsStore.offer(other), JSONObject().put("version", 1), replied = true)
         assertEquals(PanelAssistantStated.Pending, PanelAssistantLightsStore.stated(other))
         PanelAssistantLightsStore.restated(other, "s2", PanelAssistantLightsStore.offer(other), "unknown_command")
@@ -129,7 +129,7 @@ class PanelAssistantLightsTest {
     }
 
     @Test fun `a lights update push lands through the service's dispatch only on the hello's session for its request`() {
-        val config = config(PresenceMode.MANUAL, area = "Pantry")
+        val config = config(PresenceMode.MANUAL)
         PanelAssistantLightsStore.hello(config, "s1", PanelAssistantLightsStore.offer(config), JSONObject().put("version", 1), replied = true)
         val args = JSONObject().put("lights", JSONObject(fixtureText()))
             .put(PanelAssistantStatedStore.STAMP, PanelAssistantLightsStore.requestStamp())
@@ -146,7 +146,7 @@ class PanelAssistantLightsTest {
     // -- the hello ----------------------------------------------------------------------------------------------
 
     @Test fun `the hello carries the lights offer beside presence, and an accepted hello binds its lights reply`() {
-        val config = config(PresenceMode.HYBRID, area = "Study")
+        val config = config(PresenceMode.HYBRID)
         val offer = PanelAssistantLightsStore.offer(config)
         val hello = JSONObject(PanelAssistantTransportProtocol.hello(1, IDENTITY, lights = offer))
         assertEquals(offer.toString(), hello.getJSONObject("lights").toString())
@@ -161,9 +161,9 @@ class PanelAssistantLightsTest {
 
     // -- helpers ------------------------------------------------------------------------------------------------
 
-    private fun config(mode: PresenceMode, autoSleep: Boolean = true, lights: Boolean = true, area: String = "Kitchen"): Config =
+    private fun config(mode: PresenceMode, autoSleep: Boolean = true, lights: Boolean = true): Config =
         bind(Config(fakePreferences(mapOf(
-            "auto_sleep" to autoSleep, "room_lights_presence" to lights, PresenceMode.KEY to mode.wire, "ha_area" to area,
+            "auto_sleep" to autoSleep, "room_lights_presence" to lights, PresenceMode.KEY to mode.wire,
         )).instance))
 
     private fun bind(config: Config): Config {

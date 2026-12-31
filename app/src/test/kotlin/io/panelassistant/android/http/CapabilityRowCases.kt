@@ -5,15 +5,14 @@ import io.panelassistant.android.device.EvdevButton
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.hardware.LedBackend
 import io.panelassistant.android.i18n.AppLocale
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
 import io.panelassistant.android.input.EvdevStreamSession
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogues
 
 /** The shipped catalogue, as the server loads it. */
-internal val testCatalogue = CatalogueLoader { File("src/main/assets", it).readText() }
+internal val testCatalogue = packagedCatalogues()
 
 /** The English the capability rows put on the wire. */
 internal val englishCatalogue: Strings by lazy { testCatalogue.strings(AppLocale.ENGLISH) }

@@ -4,7 +4,6 @@
     <string name="ha_reason_host_reboot">主机重启</string>
     <string name="ha_reason_core_update">Home Assistant 核心更新</string>
     <string name="ha_reason_unknown">原因未知</string>
-    <string name="ha_not_measured">尚未测量恢复所需的时间</string>
     <string name="ha_taking_longer">耗时比平时更长</string>
     <string name="ha_step_stopping">正在停止</string>
     <string name="ha_step_starting">正在启动</string>
@@ -12,11 +11,16 @@
     <string name="ha_step_offline">离线</string>
     <string name="ha_step_retrying">正在重试</string>
     <string name="ha_unreachable_retrying">无法连接 Home Assistant</string>
-    <string name="ha_until_back">Home Assistant 恢复倒计时</string>
     <string name="ha_past_usual">已超过通常时间</string>
     <string name="ha_reloading_detail">您的仪表盘正在重新加载</string>
     <string name="ha_usually">%1$s · 通常 %2$s</string>
     <string name="ha_restarted_in">重启用时 %1$s</string>
     <string name="ha_exact_seconds">%1$d 秒</string>
     <string name="ha_exact_minutes_seconds">%1$d 分 %2$d 秒</string>
+    <string name="ha_not_measured">仪表盘会自动恢复显示</string>
+    <string name="ha_step_ready">已就绪</string>
+    <string name="ha_until_dashboard">后仪表盘将就绪</string>
+    <string name="ha_dashboard_ready">仪表盘已就绪</string>
+    <string name="ha_still_starting">正在等待：%1$s</string>
+    <string name="ha_integrations_set_up">已设置 %1$d 个集成，共 %2$d 个</string>
 </resources>

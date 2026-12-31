@@ -58,14 +58,14 @@ internal interface PanelAssistantSharedSettingsStore {
                 if (route != null && !io.panelassistant.android.HaConnectionRoutes.isCurrent(config, route)) {
                     return@synchronizedTransaction false
                 }
-                // The first fleet values a panel takes for a group leave every value it shows as its own, in the same
+                // The first fleet values a panel takes for a group preserve differing local choices, in the same
                 // commit, so a crash can never let All panels overwrite one; later values keep the own set as it is.
                 val records = CentralGroup.ALL.associateWith { group ->
                     val fleet = if (central.containsKey(group)) central[group] else group.fleet(config.prefs)
                     val own = when {
                         fleet == null -> emptySet()
                         group.fleet(config.prefs) == null -> group.firstOwn(
-                            fleet, { group.current(config, it) }, { group.offered(config, it) },
+                            fleet, { group.current(config, it) }, { group.ownAtFirst(config, it) },
                         )
                         else -> group.own(config.prefs)
                     }

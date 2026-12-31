@@ -13,9 +13,9 @@
       "aria-controls": listId, "aria-haspopup": "listbox",
       placeholder: options.placeholder, autocomplete: "off", maxlength: options.maxLength || 255
     });
-    var list = cfg.el("div", { id: listId, class: "ha-entity-listbox", role: "listbox" });
+    var list = cfg.el("div", { id: listId, class: "ha-entity-listbox", role: "listbox", "aria-label": options.label });
     list.hidden = true;
-    var note = cfg.el("small", { class: "picker-note", text: options.messages.initial });
+    var note = cfg.el("small", { class: "picker-note", role: "status", text: options.messages.initial });
     var picker = cfg.el("div", { class: "ha-entity-picker" }, [input, note]);
     var sourceItems = options.items || [];
     var sourceRequest = 0, sourceTimer = null;
@@ -122,15 +122,9 @@
           cfg.el("span", { class: "ha-entity-name", text: name }),
           cfg.el("small", { text: id + (unit ? " · " + unit : "") })
         ]);
-        option.addEventListener("pointerdown", function (event) {
-          // Keep input focus stable until selection completes (covers mouse, pen and touch).
-          event.preventDefault();
-          choose(index);
-        });
-        // Assistive technology and old WebViews may emit click without a preceding pointer event.
-        option.addEventListener("click", function () {
-          if (input.value !== id || !list.hidden) choose(index);
-        });
+        // Keeps focus in the field, so the list stays open until the release chooses.
+        option.addEventListener("mousedown", function (event) { event.preventDefault(); });
+        option.addEventListener("click", function () { choose(index); });
         list.appendChild(option);
       });
       if (renderedItems.length) note.textContent = options.messages.available(renderedItems.length);
@@ -145,7 +139,7 @@
         .then(function (body) {
           if (request !== sourceRequest) return;
           sourceItems = (body && (body.items || body.candidates)) || [];
-          if (options.onItems) options.onItems(sourceItems);
+          if (options.onItems) options.onItems(sourceItems, !!body && body.available !== false);
           populate();
           if (!body || body.available === false) {
             note.textContent = options.messages.unavailable;
@@ -227,8 +221,75 @@
     return [];
   }
 
+  // Android owns this value. Keep the same range across card redraws, including
+  // a redraw between releasing the thumb and the panel answering the command.
+  var volumeWatch, volumeReading, volumeInput, volumeText, sending, dragging;
+  function volumePercent() {
+    return Math.round(volumeInput.valueAsNumber * 100 / volumeInput.max);
+  }
+  function showVolume() {
+    var text = volumeInput.disabled ? "—" : volumePercent() + "%";
+    volumeText.textContent = text;
+    volumeInput.setAttribute("aria-valuetext", text);
+  }
+  function followVolume() {
+    if (dragging || sending) return;
+    var steps = volumeReading && volumeReading.volume_steps;
+    var pct = volumeReading && volumeReading.volume_pct;
+    volumeInput.disabled = !(Number.isInteger(steps) && steps > 0 && Number.isFinite(pct) && pct >= 0 && pct <= 100);
+    if (!volumeInput.disabled) {
+      volumeInput.max = steps;
+      volumeInput.value = Math.round(pct * steps / 100);
+    }
+    showVolume();
+  }
+  cfg.watchVolume = function () {
+    if (!volumeInput || !volumeInput.isConnected) {
+      if (volumeWatch) volumeWatch.close();
+      volumeWatch = volumeReading = null;
+    } else if (!volumeWatch) {
+      followVolume();
+      volumeWatch = window.PaneldTransport.subscribe("sensors", function (value) {
+        volumeReading = value;
+        followVolume();
+      });
+    }
+  };
+  function volumeControl(f) {
+    if (!volumeInput) {
+      volumeInput = cfg.el("input", { type: "range", min: 0, step: 1, disabled: "" });
+      volumeText = cfg.el("span", { "aria-hidden": "true" });
+      volumeInput.oninput = showVolume;
+      volumeInput.onpointerdown = function () {
+        dragging = cfg.heldByPress(function () { dragging = false; followVolume(); });
+      };
+      volumeInput.onchange = async function () {
+        var command = window.PaneldTransport.command("volume", volumePercent());
+        sending = command;
+        cfg.showRowMessage(f.key, "");
+        var error;
+        try {
+          var reply = await command;
+          if (reply.outcome !== "applied") error = reply.code || reply.outcome;
+        } catch (e) { error = e.message || String(e); }
+        var read = await window.PaneldTransport.request("sensors").catch(function () { return null; });
+        if (sending !== command) return;
+        sending = null;
+        if (read && read.outcome === "applied") volumeReading = read.result;
+        followVolume();
+        if (error) {
+          cfg.showRowMessage(f.key, cfg.i18nText("configure.action.failed", "The panel did not confirm this action. Check that the panel is on and connected, then try again. ({error})", { error: error }));
+          cfg.renderWhenIdle();
+        }
+      };
+    }
+    volumeInput.setAttribute("aria-label", f.label);
+    return cfg.el("div", { class: "media-volume" }, [volumeInput, volumeText]);
+  }
+
   // One input control bound to values[f.key]; each finished change is sent at once (configure.js).
   function control(f) {
+    if (f.picker === "media_volume") return volumeControl(f);
     var v = cfg.values[f.key];
     if (f.type === "BOOL") {
       var prerequisites = blockingPrerequisites(f);
@@ -241,7 +302,7 @@
         "aria-checked": v === "true" && !sourceBlocked ? "true" : "false", "aria-disabled": blocked ? "true" : "false"
       });
       if (f.key === "auto_sleep") t.setAttribute("aria-describedby", "auto-sleep-prerequisite-status");
-      if (sourceBlocked) t.title = cfg.i18nText("configure.brightness.waiting_valid_reading", "Waiting for a valid ambient light reading.");
+      if (sourceBlocked) t.title = cfg.i18nText("configure.brightness.waiting_valid_reading", "To use this, choose an Ambient light source that is reporting a light level.");
       function toggleValue() {
         if (locked || blockingPrerequisites(f).length) return;
         v = (cfg.values[f.key] === "true") ? "false" : "true";
@@ -328,7 +389,7 @@
         sel.appendChild(op);
       });
       if (cur && !seen[cur]) {
-        var o2 = cfg.el("option", { value: cur, text: cfg.i18nText("configure.package.not_installed", "{package} · (not installed)", { package: cur }) });
+        var o2 = cfg.el("option", { value: cur, text: cfg.i18nText("configure.package.not_installed", "{package} · not in this panel’s app list", { package: cur }) });
         o2.selected = true; sel.appendChild(o2);
       }
       sel.addEventListener("change", function () { cfg.values[f.key] = sel.value; cfg.localChange(f.key); });
@@ -337,13 +398,17 @@
     // Wake-word picker: a checkbox per wake word the panel holds (the bundled ones and any imported).
     // Degrades to the raw JSON textarea while the list is unavailable. The import has its own row below
     // it (voiceWakeWordImportRow), across the whole card.
-    if (f.picker === "voice_wake_words") {
+    // The require-speech picker is the same list, cut to the wake words the panel's speech check may hold.
+    if (f.picker === "voice_wake_words" || f.picker === "voice_require_speech") {
       if (cfg.voiceWakeWordsCatalog === null) cfg.loadVoiceWakeWords();
       var wakeWrap = cfg.el("div", { class: "voice-wake-words-picker" });
       if (!Array.isArray(cfg.voiceWakeWordsCatalog)) {
-        var wakeRaw = cfg.el("textarea", { class: "voice-wake-words-raw", rows: "2", text: v == null ? "" : v });
+        var wakeRaw = cfg.el("textarea", { class: "voice-wake-words-raw", rows: "2", "aria-label": f.label, text: v == null ? "" : v });
         wakeRaw.addEventListener("input", function () { cfg.values[f.key] = wakeRaw.value; cfg.localChange(f.key); });
         wakeWrap.appendChild(wakeRaw);
+        if (cfg.voiceWakeWordsCatalog === false) {
+          wakeWrap.appendChild(cfg.el("small", { text: cfg.i18nText("configure.auto_sleep.lights_unavailable", "This page could not load this list from the panel. Reload this page to try again.") }));
+        }
         return wakeWrap;
       }
       var activeWakeWords = [];
@@ -353,7 +418,7 @@
       } catch (e) { activeWakeWords = []; }
       cfg.voiceWakeWordsCatalog.forEach(function (word) {
         var id = word && word.id ? String(word.id) : "";
-        if (!id) return;
+        if (!id || (f.picker === "voice_require_speech" && !word.speech_check)) return;
         var box = cfg.el("input", { type: "checkbox" });
         box.checked = activeWakeWords.indexOf(id) >= 0;
         box.addEventListener("change", function () {
@@ -388,7 +453,7 @@
         document.activeElement.getAttribute("data-field-key") === f.key ? document.activeElement : null;
       if (cfg.voicePipelinesCatalog === null || cfg.voicePipelinesCatalog === false || activeRawTextarea) {
         var pipelinesRaw = cfg.el("textarea", {
-          class: "voice-pipelines-raw", rows: "2", "data-field-key": f.key, text: v == null ? "" : v,
+          class: "voice-pipelines-raw", rows: "2", "aria-label": f.label, "data-field-key": f.key, text: v == null ? "" : v,
         });
         // `input`, not `change`: `change` only fires on blur, so a catalogue response landing mid-
         // keystroke previously re-rendered with whatever was last blurred, discarding anything typed
@@ -399,7 +464,10 @@
         });
         pipelinesWrap.appendChild(pipelinesRaw);
         if (cfg.voicePipelinesCatalog === false) {
-          pipelinesWrap.appendChild(cfg.el("small", { text: cfg.i18nText("configure.voice.pipeline_unavailable", "Pipeline list unavailable — edit as JSON.") }));
+          pipelinesWrap.appendChild(cfg.el("small", { text:
+            cfg.voicePipelinesError === "not-configured" ? cfg.i18nText("configure.voice.pipeline_not_connected", "This panel is not signed in to Home Assistant, so it has no pipelines to list. Sign in under Configure → Home Assistant connection.")
+            : cfg.voicePipelinesError === "unavailable" ? cfg.i18nText("configure.voice.pipeline_not_sent", "Panel Assistant has not sent this panel the list of pipelines. Your pipeline choices are unchanged. Check in Home Assistant that Panel Assistant is connected to this panel, then reload this page.")
+            : cfg.i18nText("configure.voice.pipeline_unavailable", "The list of pipelines could not be read from this panel. Your pipeline choices are unchanged. Reload this page to try again.") }));
         }
         return pipelinesWrap;
       }
@@ -424,8 +492,9 @@
       configuredWakeWords.forEach(function (word) {
         var pipelineRow = cfg.el("div", { class: "voice-pipeline-row", style: "display:flex;align-items:center;gap:8px;margin-bottom:6px" });
         var known = Array.isArray(cfg.voiceWakeWordsCatalog) && cfg.voiceWakeWordsCatalog.filter(function (w) { return w && w.id === word; })[0];
-        pipelineRow.appendChild(cfg.el("span", { class: "voice-pipeline-label", style: "flex:0 0 auto", text: known && known.wake_word ? String(known.wake_word) : word }));
-        var pipelineSelect = cfg.el("select", { style: "flex:1 1 auto;min-width:0;max-width:100%" });
+        var wakeWordName = known && known.wake_word ? String(known.wake_word) : word;
+        pipelineRow.appendChild(cfg.el("span", { class: "voice-pipeline-label", style: "flex:0 0 auto", text: wakeWordName }));
+        var pipelineSelect = cfg.el("select", { "aria-label": f.label + ": " + wakeWordName, style: "flex:1 1 auto;min-width:0;max-width:100%" });
         pipelineSelect.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.voice.preferred_pipeline", "Preferred pipeline") }));
         var retainedPipelineId = pipelineMapping[word];
         var matchedRetained = false;
@@ -475,7 +544,7 @@
     // option, so it can finally be edited on the panel.
     if (f.picker === "ha_dashboard") {
       var currentDashboard = v == null ? "" : v;
-      var dashboardSelect = cfg.el("select", { class: "pkgsel" });
+      var dashboardSelect = cfg.el("select", { class: "pkgsel", "aria-label": f.label });
       var autoText = !cfg.homeDashboardQueried ? cfg.i18nText("configure.dashboard.auto_list_unavailable", "Auto — dashboard list unavailable")
         : (cfg.homeDashboardDefault.explicit
           ? cfg.i18nText("configure.dashboard.auto_account_default", "Auto — follow this account’s default")
@@ -508,7 +577,7 @@
       var customInput = cfg.el("input", {
         type: "text", class: "hd-custom-input", value: currentDashboard,
         placeholder: "/dashboard-name/tab-name", id: "cfg-home_dashboard-path",
-        maxlength: f.maxLength || 2048, "aria-label": cfg.i18nText("configure.dashboard.path_label", "Dashboard path"),
+        maxlength: f.maxLength, "aria-label": cfg.i18nText("configure.dashboard.path_label", "Dashboard path"),
         "aria-describedby": "cfg-home_dashboard-path-note",
       });
       // The note explains what the value will DO (including the fallback warning), so it is wired to the
@@ -525,7 +594,7 @@
         var root = cfg.dashboardRootOf(typedPath);
         var unknown = root && cfg.homeDashboardQueried && cfg.homeDashboardItems.length && !dashboardPaths[root];
         var noteText = unknown
-          ? cfg.i18nText("configure.dashboard.path_not_visible", "{path} is not a dashboard this panel’s Home Assistant account can see — the panel will fall back to its default until that dashboard exists.", { path: root })
+          ? cfg.i18nText("configure.dashboard.path_not_visible", "{path} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.", { path: root })
           : cfg.i18nText("configure.dashboard.path_help", "A path on this Home Assistant, starting with a dashboard from the list above.");
         if (unknown) {
           window.HaNotice.fill(customNote, "warning", "", noteText);
@@ -574,9 +643,13 @@
       });
       syncCustom();
       var notes = [];
-      if (!cfg.homeDashboardQueried) {
+      if (cfg.haAuth.configured !== true) {
         notes.push(cfg.el("small", { class: "hd-area-note", text:
-          cfg.i18nText("configure.dashboard.fetch_failed", "Couldn’t fetch this account’s dashboard list from Home Assistant yet. Try again after the connection recovers.") }));
+          cfg.i18nText("configure.dashboard.connect_first", "Connect this panel under Home Assistant connection to see its dashboards here. You can also choose Custom and enter a path.") }));
+      } else if (!cfg.homeDashboardQueried) {
+        // Nothing to say while the list is still loading.
+        if (cfg.homeDashboardFailed) notes.push(cfg.el("small", { class: "hd-area-note", text:
+          cfg.i18nText("configure.dashboard.fetch_failed", "The list of dashboards could not be read from Home Assistant. Check the status under Home Assistant connection, then reload this page. You can still choose Custom and enter a path.") }));
       } else if (!cfg.homeDashboardItems.length) {
         notes.push(cfg.el("small", { class: "hd-area-note", text:
           cfg.i18nText("configure.dashboard.none_accessible", "This account cannot access any dashboards. Create one or grant access in Home Assistant.") }));
@@ -591,96 +664,51 @@
       return cfg.el("div", { class: "hd-picker" }, [dashboardSelect, customWrap].concat(notes));
     }
     // Home Assistant Area: a pop-up list of HA's REAL areas, never free text — nobody knows what to type,
-    // the names live in HA. The stored value is the panel's REQUEST; Home Assistant's own value is
-    // canonical, so this control shows what HA says and the note explains when an edit cannot move an
-    // already-registered device (admin-only in HA).
+    // the names live in HA. Choosing one moves this panel's device there, and the value shown is the one Home
+    // Assistant states back, so the picker works only while the panel can reach Panel Assistant.
     if (f.picker === "ha_area") {
       // Populated EAGERLY, when the field renders. It used to load on focus/pointerdown, which appended
       // options into a native dropdown the user had just opened — the picker re-laid-out on every insert
       // and visibly flickered before settling (hardware report). Nothing may mutate an open picker.
       var areaCurrent = v == null ? "" : v;
-      var areaWrap = cfg.el("div", { class: "ha-area-picker" });
       var areaSelect = cfg.el("select", { class: "pkgsel", "aria-label": f.label });
-      areaSelect.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.area.none", "No area") }));
-      if (areaCurrent) {
-        var cur = cfg.el("option", { value: areaCurrent, text: areaCurrent });
-        cur.selected = true;
-        areaSelect.appendChild(cur);
+      var areaNote = cfg.el("small", { class: "hd-area-note", hidden: "hidden", text:
+        cfg.i18nText("configure.area.unavailable", "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.") });
+      // ONE replacement, never one insertion per area: each would re-lay-out the control. When the catalog is
+      // already known this runs BEFORE the node is attached, and the list read next changes nothing unless an area
+      // was added or deleted since, so returning to the Config tab costs no layout change at all.
+      function offerAreas(areas) {
+        var names = [""].concat(areas.map(function (area) { return area && area.name; }).filter(Boolean));
+        if (names.indexOf(areaCurrent) < 0) names.push(areaCurrent);
+        var shown = Array.prototype.map.call(areaSelect.options, function (option) { return option.value; });
+        if (JSON.stringify(shown) === JSON.stringify(names)) return;
+        var chosen = shown.length && names.indexOf(areaSelect.value) >= 0 ? areaSelect.value : areaCurrent;
+        areaSelect.replaceChildren.apply(areaSelect, names.map(function (name) {
+          return cfg.el("option", { value: name, text: name || cfg.i18nText("configure.area.none", "No area") });
+        }));
+        areaSelect.value = chosen;
       }
-      var areaNote = cfg.el("small", { class: "hd-area-note", hidden: "hidden" });
-      var areaTouched = false;
-      var areaHa = "";
-      var areaQueried = false;
-      var areaAdmin = null;
-      // The note describes the VALUE, not permissions. Shown for every non-admin session it told a panel
-      // whose value MATCHED Home Assistant that it had been overridden locally — untrue, and alarming on a
-      // panel that had just converged correctly. It may appear only
-      // while the local request genuinely differs from what Home Assistant holds, and it must stay honest
-      // after an edit, so it is recomputed rather than decided once.
-      function syncAreaNote() {
-        var localArea = cfg.values[f.key] == null ? "" : String(cfg.values[f.key]);
-        if (areaQueried && cfg.haAreaUserOverride && localArea !== areaHa) {
-          // Name what Home Assistant actually holds so a local override remains distinguishable from
-          // an adopted value at a glance.
-          areaNote.textContent = areaHa
-            ? cfg.i18nText("configure.area.local_override_ha", "Local override only — Home Assistant has “{area}”", { area: areaHa })
-            : cfg.i18nText("configure.area.local_override", "Local override only");
-          areaNote.removeAttribute("hidden");
-        } else {
-          areaNote.setAttribute("hidden", "hidden");
-        }
-      }
-      // ONE insertion, never one per area: appending options individually re-lays-out the control on every
-      // append. And when the catalog is already known this runs BEFORE the node is attached, so returning to
-      // the Config tab costs no layout change at all — the picker is complete the moment it appears.
+      offerAreas([]);
       function fillAreaOptions(a) {
-        var have = {};
-        for (var i = 0; i < areaSelect.options.length; i++) have[areaSelect.options[i].value] = true;
-        var areaFrag = document.createDocumentFragment();
-        (a && a.areas || []).forEach(function (area) {
-          if (!area || !area.name || have[area.name]) return;
-          have[area.name] = true;
-          areaFrag.appendChild(cfg.el("option", { value: area.name, text: area.name }));
-        });
-        // Home Assistant is canonical: where it holds an area for this device, that is what this control
-        // reads, even if the local request has never been set. A panel whose HA device sits in Office must
-        // never present itself as having no area — reported on an upgraded panel whose local value was blank.
-        var haArea = a && a.device && a.device.found ? a.device.area_name : "";
-        if (haArea && !have[haArea]) {
-          have[haArea] = true;
-          areaFrag.appendChild(cfg.el("option", { value: haArea, text: haArea }));
-        }
-        areaSelect.appendChild(areaFrag); // the single layout-affecting mutation
-        if (!areaTouched && !cfg.haAreaUserOverride && haArea && areaSelect.value !== haArea) {
-          areaSelect.value = haArea;
-          // Adopting HA's value is not a pending edit — the server already treats HA as the source of
-          // truth — so this must not mark the form dirty and invite a redundant save.
-          cfg.values[f.key] = haArea;
-        }
-        areaHa = haArea;
-        areaQueried = !!(a && a.queried);
-        areaAdmin = a && typeof a.admin === "boolean" ? a.admin : null;
-        syncAreaNote();
+        offerAreas(a.areas || []);
+        areaSelect.disabled = a.editable !== true;
+        areaNote.hidden = !areaSelect.disabled;
       }
       var areaSeedGeneration = cfg.haAreaSeedGeneration;
       var areaRequest = ++cfg.haAreaCatalogRequest;
       if (cfg.haAreaSeed) fillAreaOptions(cfg.haAreaSeed);
-      // The panel endpoint owns a short, owner-keyed cache. Always ask it so failed queries and config,
-      // credential or identity changes can recover without a full browser reload.
+      // Always ask, so an Area added or deleted since, a new session or another account shows without a full
+      // browser reload.
       window.PaneldTransport.request("config.ha_area").then(function (r) { return r.result; }).then(function (a) {
         if (areaSeedGeneration !== cfg.haAreaSeedGeneration || areaRequest !== cfg.haAreaCatalogRequest) return;
-        if (a && a.queried) cfg.haAreaSeed = a;
+        if (a.queried) cfg.haAreaSeed = a;
         fillAreaOptions(a);
       }).catch(function () {});
       areaSelect.addEventListener("change", function () {
-        areaTouched = true;
         cfg.values[f.key] = areaSelect.value;
         cfg.localChange(f.key);
-        syncAreaNote();
       });
-      areaWrap.appendChild(areaSelect);
-      areaWrap.appendChild(areaNote);
-      return areaWrap;
+      return cfg.el("div", { class: "ha-area-picker" }, [areaSelect, areaNote]);
     }
     // Home Assistant illuminance source: free-form ids remain valid while HA is unavailable.
     if (f.picker === "ha_illuminance") {
@@ -693,12 +721,12 @@
           initial: cfg.i18nText("configure.brightness.focus_to_load", "Focus to load Home Assistant illuminance sensors."),
           loading: cfg.i18nText("configure.brightness.sources_loading", "Loading Home Assistant illuminance sensors…"),
           available: function (count) { return cfg.i18nText("configure.brightness.sources_available", "{count} illuminance source(s) available. Blank uses the panel sensor.", { count: count }); },
-          unavailable: cfg.i18nText("configure.brightness.sources_unavailable", "Home Assistant sources are unavailable; an exact sensor entity id can still be entered."),
+          unavailable: cfg.i18nText("configure.brightness.sources_unavailable", "This panel could not get the list of light sensors from Home Assistant. Check in Home Assistant that Panel Assistant is connected to this panel, or type the sensor's entity ID."),
           none: cfg.i18nText("configure.brightness.sources_none", "No Home Assistant illuminance sensors found; an exact sensor entity id can still be entered."),
           noneReporting: cfg.i18nText("configure.brightness.sources_none_reporting", "Illuminance sensors were found, but none is reporting a light level; an exact sensor entity id can still be entered."),
-          failed: cfg.i18nText("configure.brightness.sources_load_failed", "Could not load Home Assistant sources; an exact sensor entity id can still be entered.")
+          failed: cfg.i18nText("configure.brightness.sources_load_failed", "The list of light sensors could not be read from this panel. Start typing to try again, or enter the sensor's full entity ID.")
         },
-        onItems: function (items) { cfg.haSourceItems = items; },
+        onItems: function (items, answered) { cfg.haSourceItems = items; cfg.chosenSourceItems = answered ? items : []; },
         onChange: function (value) { cfg.values[f.key] = value; cfg.localChange(f.key); },
         onBlur: function () { if (sourceReadyAtRender !== cfg.ambientLightSourceReady()) cfg.render(); }
       });
@@ -715,7 +743,7 @@
     if (f.type === "FLOAT" && f.step == null) inp.step = "any";
     if (blockingPrerequisites(f).length) {
       inp.disabled = true;
-      inp.title = cfg.i18nText("configure.brightness.select_source_first", "Select an ambient light source first.");
+      inp.title = cfg.i18nText("configure.brightness.waiting_valid_reading", "To use this, choose an Ambient light source that is reporting a light level.");
     }
     inp.addEventListener("input", function () {
       cfg.values[f.key] = inp.value; cfg.localChange(f.key);
@@ -737,13 +765,13 @@
   function pip(f) {
     if (!f.ha) return null;
     var on = cfg.expose[f.key] !== false;
-    var btn = cfg.el("button", { class: "pip", type: "button" });
+    // The name stays the same in both states; aria-pressed says which one it is.
+    var btn = cfg.el("button", { class: "pip", type: "button", "aria-label": f.label + ": " + cfg.i18nText("configure.exposure.exposed", "Exposed to Home Assistant") });
     function render() {
       btn.classList.toggle("on", on);
       btn.innerHTML = on ? ICON_LINK : ICON_UNLINK;
       btn.title = on ? cfg.i18nText("configure.exposure.hide_title", "Exposed to Home Assistant — click to hide")
                      : cfg.i18nText("configure.exposure.expose_title", "Hidden from Home Assistant — click to expose");
-      btn.setAttribute("aria-label", on ? cfg.i18nText("configure.exposure.exposed", "Exposed to Home Assistant") : cfg.i18nText("configure.exposure.hidden", "Hidden from Home Assistant"));
       btn.setAttribute("aria-pressed", on ? "true" : "false");
     }
     btn.addEventListener("click", function () { on = !on; cfg.expose[f.key] = on; render(); cfg.localChange(f.key, true); });

@@ -20,7 +20,9 @@ h = '1' * 64
 boot = hashlib.sha256(b'hapaneld-guard-boot-v1\0' + b'00000000-0000-0000-0000-000000000000').hexdigest()
 pkg = 'io.homeassistant.companion.android.minimal'
 args = {
-    'RGB': '1 2 3', 'BTN': '5', 'SCREEN': 'ON', 'KEYEVENT': 'SLEEP', 'BLSET': '127',
+    'RGB': '1 2 3', 'BTN': '5', 'LED': '/sys/class/leds/red/brightness 255',
+    'LEDCHECK': '/sys/class/leds/red/brightness',
+    'SCREEN': 'ON', 'KEYEVENT': 'SLEEP', 'BLSET': '127',
     'LOGCATDUMP': '300', 'RELOAD': 'com.example.app', 'START': 'com.example.app/.Main',
     'SETHOME': 'com.example.app/.Home', 'APPSTATE': 'com.example.app',
     'STOP': 'com.eWeLinkControlPanel', 'DISABLE': 'com.eWeLinkControlPanel',
@@ -41,21 +43,40 @@ args = {
     'WATCH': '/dev/input/event0 1', 'GPIOWATCH': '0', 'DENSITY': '240',
     'FONTSCALE': '1.15', 'BOOTCHIME': 'RESTORE 1 1 1 7 7', 'GOV': 'schedutil',
     'GOVREAD': 'CURRENT', 'RELAYREAD': 'RELAY COUNT',
-    'GPIOREAD': '0', 'GFXINFO': 'SELF',
+    'ZIGBEESUPERVISE': 'STATUS',
+    'GPIOREAD': '0', 'GFXINFO': 'SELF', 'COMPILE': 'SELF',
+    'WEBVIEWFLAGS': 'gpu_memory_mb=128 gpu_program_cache_kb=16384',
     'ARM': h, 'BEAT': h, 'RECOVER': h, 'RENEW': h, 'SHELL': '100 3',
     'PA_REPAIR': '1 0', 'PA_HOME': '1 repair', 'PA_VENDOR': 'setup', 'PA_RESTORE': 'vendor',
     'PA_OBSERVE': 'move', 'PA_HANDBACK': 'component com.example.home/.Home',
 }
-noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X STKI2C EMMCSTAT VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN EZSPSTOP EZSPSTATUS'.split())
+noargs = set('COMPANIONSTATUS ZIGBEECONTAIN OFF LEDPROBE BLPOWER BLREAD SCREENCAP LOGCATCAPS LOGCAT COMPANIONCAPS BUILDID GUARDCAPS GUARDSELF GUARDSTATUS INPUTV2 INPUTV3 WATCHRESET SUBSCRIBE GPIOV1 GPIORESET GPIOSUBSCRIBE REBOOT ZIGBEESTATE ZIGBEEHEALTH ZIGBEECRASHES ZIGBEEPROBE ZIGBEEROLE WIFISTATUS ADBSTATE PERFDUMP CHT8305 VI530X STKI2C EMMCSTAT VERSION PING CDPSTATE ADBRECOVERYENSURE STATUS PA_IDENTITY PA_ADMIN EZSPSTOP EZSPSTATUS'.split())
 assert set(verbs) == set(args) | noargs, 'Add a reviewed argument seed/no-argument declaration for new verbs'
 
 def put(name, value):
     (out / name).write_bytes(value if isinstance(value, bytes) else value.encode())
 
 variants = {
+    'LED': [
+        '/sys/class/leds/led_r/brightness o',
+        '/sys/class/adw/adwdev/adwred o',
+        '/sys/class/leds/../backlight/brightness 0',
+        '/sys/class/leds/avs-pwm-led/avsux_select 1',
+        '/sys/class/leds/red/uevent change',
+        '/sys/class/leds/red/brightness ' + 'a' * 17,
+        '/sys/class/leds/red/brightness 1 extra',
+    ],
+    'LEDCHECK': [
+        '/sys/class/adw/adwdev/adwred',
+        '/sys/class/leds/../backlight/brightness',
+        '/sys/class/leds/avs-pwm-led/custom_animation',
+        '/sys/class/leds/red/brightness extra',
+    ],
+    'ZIGBEESUPERVISE': ['RENEW', 'RELEASE', 'OFF'],
     'KEYEVENT': ['WAKEUP'], 'SCREEN': ['OFF'], 'DENSITY': ['', 'reset'],
     'FONTSCALE': ['', 'reset'], 'GOVREAD': ['AVAILABLE'], 'REBOOT': ['RECOVERY'],
     'BOOTCHIME': ['SILENCE'], 'OVERLAY': ['com.example.app allow', 'com.example.app default'],
+    'WEBVIEWFLAGS': ['CLEAR', 'raster_mode=cpu raster_threads=2', 'raster_mode=auto'],
     'GRANT': ['io.panelassistant.android ' + capability for capability in
               ('NOTIFICATIONS', 'MICROPHONE', 'CAMERA', 'OVERLAY', 'BATTERY', 'ACCESSIBILITY')],
     'COMPANIONRESTORE': [f'{pkg} 3 0 0 EXPECT {h} -'],
@@ -127,10 +148,25 @@ put('interactive-zigbeecontain-tpa10-symlink', b'\x01\x02\x09')
 put('interactive-zigbeecontain-termux', b'\x01\x02\x06')
 put('interactive-zigbeecontain-legacy', b'\x01\x02\x00')
 put('interactive-zigbeecontain-extra-arg', b'\x01\x02\x10extra')
+# Interactive INSTALLSTREAM* fixtures reach verify_install_stage -> sysexec_capture_apk_verifier and pm_install_failure.
+put('interactive-installstream-allow', b'\x01\x03\x02PK\x03\x04dummy-apk')
+put('interactive-installstream-companion-downgrade', b'\x01\x03\x04PK\x03\x04dummy-apk')
+put('interactive-installstream-upgrade-reject', b'\x01\x03\x0bPK\x03\x04dummy-apk')
+pm_nospace = b'Error: failed to write; Failed to allocate 4096 because only 1024 allocatable\n'
+put('interactive-installstream-pm-nospace', b'\x01\x03\x12' + bytes([len(pm_nospace)]) + pm_nospace + b'PK\x03\x04apk')
+pm_sig = b'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]\n'
+put('interactive-installstream-pm-sig', b'\x01\x03\x13' + bytes([len(pm_sig)]) + pm_sig + b'PK\x03\x04apk')
+# Interactive ZIGBEECRASHES fixtures reach recent_aborts -> gateway_abort and dropbox count_field.
+zgateway_tomb = b'*** *** ***\npid: 421, tid: 425, name: zgateway  >>> /vendor/bin/siliconlabs_host/zgateway <<<\nsignal 6 (SIGABRT), code -1\n'
+other_tomb = b'pid: 99, tid: 99, name: other  >>> /system/bin/other <<<\nsignal 11 (SIGSEGV)\n'
+dropbox_ok = b'Drop box contents: 14 entries\nMax entries: 1000\n'
+put('interactive-zigbeecrashes-abort', b'\x01\x04\x05' + bytes([len(zgateway_tomb)]) + zgateway_tomb + bytes([len(other_tomb)]) + other_tomb + dropbox_ok)
+put('interactive-zigbeecrashes-symlink-and-nul', b'\x01\x04\x03\x06a\x00bcdeDrop box contents: 9999999999999999999999 entries\nMax entries: 0\n')
+put('interactive-zigbeecrashes-empty', b'\x01\x04\x00Drop box contents: 0 entries\nMax entries: 500\n')
 (out.parent / 'corpus-summary.tsv').write_text('\n'.join(summary) + '\n')
 # libFuzzer's dictionary keeps structured tokens reachable while mutation optimizes branches.
 with (out.parent / 'commands.dict').open('w') as dictionary:
     for token in verbs + ['SELF', 'CURRENT', 'AVAILABLE', 'CAPTURE_BASELINE', 'FINALIZE',
-                           'EXPECT', 'TERMINAL', 'RESTORED', 'WRITE_SETTINGS', 'WRITESETTINGS', pkg, h, boot]:
+                           'EXPECT', 'TERMINAL', 'RESTORED', 'RELEASE', 'WRITE_SETTINGS', 'WRITESETTINGS', pkg, h, boot]:
         dictionary.write('"' + token + '"\n')
 print(f'Corpus: {len(verbs)} verbs, {sum(1 for _ in out.iterdir())} seeds; {out.parent / "corpus-summary.tsv"}')

@@ -166,40 +166,18 @@ internal fun zigbeeHealthWire(
     appendLine("END")
 }.toByteArray()
 
-internal fun ezspWire(
-    verb: String = "EZSPSTATUS",
-    state: String = "stopped",
-    mode: String = "-",
-    ezsp: Int = 0,
-    stack: String = "-",
-    eui64: String = "-",
-    joined: String = "unknown",
-    role: String = "none",
-    pan: String = "-",
-    epan: String = "-",
-    channel: Int = 0,
-    node: String = "-",
-    join: String? = if (verb == "EZSPSTATUS") "idle" else null,
-    joinSeq: Long = 0L,
-    rx: Long = 0L,
-    tx: Long = 0L,
-    errors: Long = 0L,
-): ByteArray = buildString {
-    append("$verb state=$state mode=$mode ezsp=$ezsp stack=$stack eui64=$eui64 ")
-    append("joined=$joined role=$role pan=$pan epan=$epan channel=$channel node=$node")
-    if (join != null) append(" join=$join join_seq=$joinSeq rx=$rx tx=$tx errors=$errors")
-    append('\n')
-}.toByteArray()
-
 internal class ZigbeeReadFixture : HelperCommandTransport {
     var version = "HELPER version=1.8.0 proto=1.8"
     var missing = false
     var afterVersion: (() -> Unit)? = null
+    /** Runs one command at a time (the helper refuses an overlapping one), so no caller sees a half-made change. */
+    var onSupervision: ((String) -> ByteArray?)? = null
     /** Synchronized, so a test may change a reply while a runtime thread opens a session. */
     val replies: MutableMap<String, ByteArray?> = java.util.Collections.synchronizedMap(mutableMapOf())
-    val bytes = mutableListOf<Triple<Int, String, Long>>()
-    val bootstraps = mutableListOf<Pair<Int, String>>()
-    val rawCommands = mutableListOf<String>()
+    // Runtime threads add to these while a test reads them.
+    val bytes = java.util.concurrent.CopyOnWriteArrayList<Triple<Int, String, Long>>()
+    val bootstraps = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, String>>()
+    val rawCommands = java.util.concurrent.CopyOnWriteArrayList<String>()
     /** Runs on the caller's thread as each daemon command is sent, so a test can hold that caller. */
     var onSend: (String) -> Unit = {}
     /** Runs on the caller's thread as each read is sent, after its session took its replies. */
@@ -220,6 +198,9 @@ internal class ZigbeeReadFixture : HelperCommandTransport {
             override fun sendBytes(cmd: String, maxBytes: Long): ByteArray? {
                 bytes += Triple(session, cmd, maxBytes)
                 onRead(cmd)
+                if (cmd.startsWith("ZIGBEESUPERVISE ")) {
+                    return if (onSupervision == null) "ERR\n".toByteArray() else synchronized(client) { onSupervision?.invoke(cmd) }
+                }
                 return synchronized(replies) { replies[cmd] }
             }
             override fun send(cmd: String): String? { rawCommands += cmd; onSend(cmd); return synchronized(replies) { replies[cmd]?.let { String(it).trimEnd('\n') } } }

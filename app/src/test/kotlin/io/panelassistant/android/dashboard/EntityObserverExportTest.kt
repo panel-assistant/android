@@ -37,7 +37,6 @@ class EntityObserverExportTest {
         val directory = File(output).apply { mkdirs() }
         fun hash(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
-        val sources = listOf("EntityLearningProtocol.kt", "EntityFilterProtocol.kt", "InjectionScript.kt")
         val loadModule = File("src/main/assets/entity-observer-load.mjs").readBytes()
         // Source-text reason: this build-time export must preserve the packaged codec's exact bytes.
         val codecModule = File("src/main/assets/entity-observer-codec.mjs").readBytes()
@@ -45,11 +44,6 @@ class EntityObserverExportTest {
             .put("module_sha256", hash(module.toByteArray(Charsets.UTF_8)))
             .put("load_module_sha256", hash(loadModule))
             .put("codec_module_sha256", hash(codecModule))
-        val sourceHashes = JSONObject()
-        sources.forEach { name ->
-            sourceHashes.put(name, hash(File("src/main/kotlin/io/panelassistant/android/dashboard/$name").readBytes()))
-        }
-        manifest.put("source_sha256", sourceHashes)
         File(directory, "entity-observer-collector.generated.mjs").writeText(module)
         File(directory, "entity-observer-load.generated.mjs").writeBytes(loadModule)
         val codecOutput = File(directory, "entity-observer-codec.generated.mjs")

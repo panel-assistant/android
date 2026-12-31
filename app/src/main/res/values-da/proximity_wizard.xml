@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Sensoren kan ikke registrere pålideligt, hvornår du står her. Tilstedeværelsesregistrering forbliver derfor slået fra. Hold hænderne nede.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Sensoren kunne ikke registrere pålideligt, at du står der, hvor du normalt bruger panelet. Tilstedeværelsesregistrering forbliver derfor slået fra. Bliv stående, og hold hænderne nede. Nu tester jeg i stedet en håndbevægelse.</string>
     <string name="proximity_wizard_review_wave_only">Tilstedeværelsesregistrering er ikke tilgængelig.\nHåndbevægelsen er verificeret.</string>
-    <string name="proximity_wizard_review_neither">Hverken tilstedeværelsesregistrering eller håndbevægelsen blev verificeret. Dine tidligere indstillinger bevares.</string>
     <string name="proximity_wizard_saved_wave_only">Indstillinger for håndbevægelsen er gemt.\nTilstedeværelsesregistrering er ikke tilgængelig.</string>
     <string name="proximity_wizard_prepare">Gør dig klar</string>
     <string name="proximity_wizard_prepare_hint">Næste trin starter automatisk.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Indstillinger for nærhedsregistrering er gemt</string>
     <string name="proximity_wizard_saving">Gemmer kalibreringen…</string>
     <string name="proximity_wizard_saving_hint">Vent, mens dine indstillinger gemmes.</string>
-    <string name="proximity_wizard_saved_hint">Vækning med håndbevægelse bruger disse indstillinger, når funktionen er slået til. Du kan stadig vække panelet ved at trykke på det.</string>
-    <string name="proximity_wizard_cancelled">Opsætning annulleret</string>
+    <string name="proximity_wizard_saved_hint">Vækning med håndbevægelse bruger disse indstillinger, når funktionen er slået til.</string>
     <string name="proximity_wizard_unchanged">Dine tidligere indstillinger for nærhedsregistrering er bevaret.</string>
     <string name="proximity_wizard_timed_out">Tiden til opsætning udløb</string>
-    <string name="proximity_wizard_failed">Sensoren kunne ikke verificeres</string>
     <string name="proximity_wizard_unavailable">Opsætningen er ikke længere aktiv</string>
-    <string name="proximity_wizard_unavailable_hint">Dine tidligere indstillinger er bevaret. Du kan starte opsætningen igen fra konfigurationssiden.</string>
     <string name="proximity_wizard_binary">Sensoren registrerer kun, om noget er tæt på, eller om området foran den er frit. Registreringsafstanden kan ikke justeres.</string>
     <string name="proximity_wizard_progress">Beståede kontroller: %1$d af %2$d</string>
     <string name="proximity_wizard_time">%1$d sekunder tilbage</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Gem</string>
     <string name="proximity_wizard_cancel">Annuller</string>
     <string name="proximity_wizard_done">Færdig</string>
-    <string name="proximity_wizard_action_failed">That step could not be completed. Your previous settings are safe.</string>
     <string name="proximity_wizard_speech_waiting">Før en hånd hen imod panelet og væk igen. Jeg kontrollerer, om sensoren reagerer.</string>
     <string name="proximity_wizard_speech_intro">Jeg lærer først, hvor du normalt står, og tester derefter en hurtig håndbevægelse frem mod panelet for at vække det. Hold øje med den store visning af råværdien for at finde sensorens nyttige rækkevidde. Tryk på Start, når du er klar.</string>
     <string name="proximity_wizard_speech_intro_binary">Sensoren registrerer kun, om noget er tæt på, eller om området foran den er frit. Derfor kan registreringsafstanden ikke justeres. Jeg kontrollerer, hvilken vej sensoren reagerer, og om den kan registrere tilstedeværelse og vækkebevægelser pålideligt. Tryk på Start, når du er klar.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Både tilstedeværelsesregistrering og vækning med håndbevægelse er verificeret. Vælg Gem for at bruge disse målinger eller Annuller for at beholde dine tidligere indstillinger.</string>
     <string name="proximity_wizard_speech_review_presence">Tilstedeværelsesregistrering er verificeret, men en særskilt vækkebevægelse blev ikke verificeret. Vælg Gem for at bruge tilstedeværelsesregistrering eller Annuller for at beholde dine tidligere indstillinger.</string>
     <string name="proximity_wizard_speech_review_wave">Vækkebevægelsen blev verificeret, men normal tilstedeværelse blev ikke verificeret. Vælg Gem for at bruge vækning med håndbevægelse eller Annuller for at beholde dine tidligere indstillinger.</string>
-    <string name="proximity_wizard_speech_review_neither">Jeg kunne ikke verificere pålidelig tilstedeværelsesregistrering eller pålidelige vækkebevægelser. Dine tidligere indstillinger bevares.</string>
-    <string name="proximity_wizard_speech_saved_both">Dine indstillinger for nærhedsregistrering er gemt. Tilstedeværelsesregistrering og vækning med håndbevægelse kan nu bruge disse målinger. Du kan stadig vække panelet ved at trykke på det.</string>
-    <string name="proximity_wizard_speech_saved_presence">Dine indstillinger for tilstedeværelsesregistrering er gemt. En særskilt vækkebevægelse var ikke tilgængelig. Du kan stadig vække panelet ved at trykke på det.</string>
-    <string name="proximity_wizard_speech_saved_wave">Dine indstillinger for vækkebevægelsen er gemt. Normal tilstedeværelsesregistrering var ikke tilgængelig. Du kan stadig vække panelet ved at trykke på det.</string>
-    <string name="proximity_wizard_speech_cancelled">Opsætningen blev annulleret. Dine tidligere indstillinger for nærhedsregistrering er uændrede.</string>
-    <string name="proximity_wizard_speech_timed_out">Tiden til opsætning udløb, før sensoren kunne verificeres. Dine tidligere indstillinger for nærhedsregistrering er uændrede.</string>
-    <string name="proximity_wizard_speech_failed">Jeg kunne ikke verificere sensoren pålideligt. Dine tidligere indstillinger for nærhedsregistrering er uændrede.</string>
+    <string name="proximity_wizard_speech_saved_both">Dine indstillinger for nærhedsregistrering er gemt. Tilstedeværelsesregistrering og vækning med håndbevægelse kan nu bruge disse målinger.</string>
+    <string name="proximity_wizard_speech_saved_presence">Dine indstillinger for tilstedeværelsesregistrering er gemt. En særskilt vækkebevægelse var ikke tilgængelig.</string>
+    <string name="proximity_wizard_speech_saved_wave">Dine indstillinger for vækkebevægelsen er gemt. Normal tilstedeværelsesregistrering var ikke tilgængelig.</string>
     <string name="proximity_wizard_raw_label">Aktuel råværdi</string>
     <string name="proximity_wizard_raw_waiting">venter på en måling</string>
+    <string name="proximity_wizard_review_nothing_to_save">Sensoren kunne ikke registrere, hvornår du stod her eller vinkede, så der er ikke noget at gemme. Dine tidligere indstillinger bevares. Tryk på Annuller, og start opsætningen igen fra Konfigurér for at prøve igen.</string>
+    <string name="proximity_wizard_stopped">Opsætningen er stoppet</string>
+    <string name="proximity_wizard_not_finished">Opsætningen kunne ikke fuldføres</string>
+    <string name="proximity_wizard_run_again_hint">Åbn Konfigurér, find Tilstedeværelse og vækning, og vælg Sæt nærhedsregistrering op på panelet for at starte opsætningen igen.</string>
+    <string name="proximity_wizard_last_tap_pending">Panelet behandler stadig dit seneste tryk. Vent lidt, og tryk igen, hvis der ikke sker noget.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Jeg kunne ikke registrere, hvornår du stod her eller vinkede, så der er ikke noget at gemme. Dine tidligere indstillinger bevares. Vælg Annuller, og start opsætningen igen for at prøve igen.</string>
+    <string name="proximity_wizard_speech_stopped">Opsætningen er stoppet. Dine tidligere indstillinger for nærhedsregistrering er uændrede.</string>
+    <string name="proximity_wizard_speech_took_too_long">Opsætningen tog mere end fem minutter og blev derfor stoppet. Dine tidligere indstillinger for nærhedsregistrering er uændrede. Vælg Prøv igen for at starte forfra.</string>
+    <string name="proximity_wizard_speech_not_finished">Opsætningen kunne ikke fuldføres. Dine tidligere indstillinger for nærhedsregistrering er uændrede. Vælg Prøv igen for at gøre et nyt forsøg.</string>
 </resources>

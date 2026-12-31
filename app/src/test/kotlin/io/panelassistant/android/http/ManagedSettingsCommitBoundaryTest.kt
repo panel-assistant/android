@@ -18,12 +18,16 @@ import io.panelassistant.android.util.RendererPreparationCoordinator
 import io.panelassistant.android.util.RendererPreparationState
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.advanceTimeBy
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -188,7 +192,7 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
      * the panel; a Restore preview holds it through its upload) waits for it for as long as its own request is
      * admitted, and both gestures leave the panel's own choices.
      */
-    @Test fun aResetWaitsForAnotherCommitWithinItsDeadline() = runBlocking {
+    @Test fun aResetWaitsForAnotherCommitWithinItsDeadline() = runTest {
         holdTheStore(heldMs = 6_500, deadlineMs = 10_000) { second, gestures, _ ->
             assertNull(second)
             assertEquals("""{"wave":"wake"}""", gestures)
@@ -199,7 +203,7 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
      * The waiting Reset wakes as the store is let go, not at its next poll, so it can use the last of its
      * request's time (a release just before the deadline still clears the gesture).
      */
-    @Test fun aWaitingResetWakesWhenTheStoreIsLetGo() = runBlocking {
+    @Test fun aWaitingResetWakesWhenTheStoreIsLetGo() = runTest {
         holdTheStore(heldMs = 300, deadlineMs = 10_000) { second, gestures, tookMs ->
             assertNull(second)
             assertEquals("""{"wave":"wake"}""", gestures)
@@ -211,26 +215,28 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
      * A Reset whose deadline passes while another writer clears the same gesture answers expired, not applied:
      * Panel Assistant still hears its answer, and must not report a success its request was too late for.
      */
-    @Test fun aResetTooLateForAGestureAnotherClearedAnswersExpired() = runBlocking {
+    @Test fun aResetTooLateForAGestureAnotherClearedAnswersExpired() = runTest {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"edge_left":"back","wave":"wake"}""")
             // Another writer holds the config claim, clears edge_left itself, and lets go after this Reset's deadline.
             val claim = requireNotNull(io.panelassistant.android.util.InstallProgress.startConfigMutation())
-            val other = Thread {
-                Thread.sleep(800)
-                fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"wave":"wake"}""")
-                io.panelassistant.android.util.InstallProgress.finishConfigMutation(claim)
-            }.apply { start() }
-            val received = System.nanoTime()
-            val code = reset(fixture, "edge_left", admit = { System.nanoTime() - received <= 500L * 1_000_000 }, commit = realCommit(fixture))
-            other.join(5_000)
+            val other = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    delay(800)
+                    fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"wave":"wake"}""")
+                } finally {
+                    io.panelassistant.android.util.InstallProgress.finishConfigMutation(claim)
+                }
+            }
+            val code = resetWhileHeld(fixture, deadlineMs = 500)
+            other.join()
             assertEquals(io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED, code)
         }
     }
 
     /** A Reset whose request deadline passes while the store is still held answers expired and changes nothing. */
-    @Test fun aResetGivesUpAtItsDeadline() = runBlocking {
+    @Test fun aResetGivesUpAtItsDeadline() = runTest {
         holdTheStore(heldMs = 1_500, deadlineMs = 500) { second, gestures, _ ->
             assertEquals(io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_EXPIRED, second)
             assertEquals("""{"edge_left":"back","wave":"wake"}""", gestures)
@@ -238,7 +244,8 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
     }
 
     /** The first Reset (two_down) holds the store in its reconfiguration for [heldMs]; a second (edge_left) runs meanwhile. */
-    private suspend fun holdTheStore(heldMs: Long, deadlineMs: Long, check: (String?, String, Long) -> Unit) = kotlinx.coroutines.coroutineScope {
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.holdTheStore(heldMs: Long, deadlineMs: Long, check: (String?, String, Long) -> Unit) {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Managed settings panel")
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec(OWN)), """{"edge_left":"back","two_down":"launcher","wave":"wake"}""")
@@ -252,13 +259,31 @@ class ManagedSettingsCommitBoundaryTest : PanelAssistantTransportOwnerFixtures()
                 reset(fixture, "two_down") { accepted, admit -> holding.applyAccepted(accepted, admit = admit) is ApplyAcceptedResult.Applied }
             }
             kotlin.check(reconfiguring.await(10, TimeUnit.SECONDS))
-            val releaser = Thread { Thread.sleep(heldMs); release.countDown() }.apply { start() }
-            val received = System.nanoTime()
-            val second = reset(fixture, "edge_left", admit = { System.nanoTime() - received <= deadlineMs * 1_000_000 }, commit = realCommit(fixture))
-            val tookMs = (System.nanoTime() - received) / 1_000_000
-            releaser.join(30_000)
-            assertNull(first.await())
-            check(second, fixture.config.gestureOverrides, tookMs)
+            val releaser = launch {
+                delay(heldMs)
+                release.countDown()
+                // Finish the real store release before the scheduler can advance to the next fallback.
+                runBlocking { assertNull(first.await()) }
+            }
+            val received = testScheduler.currentTime
+            try {
+                val second = resetWhileHeld(fixture, deadlineMs)
+                val tookMs = testScheduler.currentTime - received
+                releaser.join()
+                check(second, fixture.config.gestureOverrides, tookMs)
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun TestScope.resetWhileHeld(fixture: PaneldServerHttpFixture, deadlineMs: Long): String? {
+        val received = testScheduler.currentTime
+        val commit = realCommit(fixture)
+        return reset(fixture, "edge_left", admit = { testScheduler.currentTime - received <= deadlineMs }) { accepted, admit ->
+            // The IO commit immediately refuses a busy store. Only the retry wait should advance virtual time.
+            runBlocking { commit(accepted, admit) }
         }
     }
 

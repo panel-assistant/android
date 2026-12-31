@@ -20,6 +20,12 @@ internal class HaLifecycleCoordinator(
         publish(now)
     }
 
+    fun onNativeSocketAuthenticated() {
+        val now = nowMs()
+        lifecycle.onSocketAuthenticated(now)
+        publish(now)
+    }
+
     fun onNativeAuthenticated() {
         val now = nowMs()
         lifecycle.onAuthenticatedRunning(now)
@@ -79,4 +85,5 @@ internal fun lifecyclePublishDecision(
 ): Boolean = candidate.revision > published.revision &&
     (candidate.state != published.state ||
         candidate.reason != published.reason || candidate.expectedMs != published.expectedMs ||
-        candidate.elapsedMs != published.elapsedMs)
+        candidate.elapsedMs != published.elapsedMs || candidate.episode != published.episode ||
+        candidate.startingIntegrations != published.startingIntegrations || candidate.stoppingMs != published.stoppingMs)

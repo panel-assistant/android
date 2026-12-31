@@ -1,6 +1,7 @@
 package io.panelassistant.android.util
 
 import android.content.Context
+import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import android.os.Process
@@ -472,6 +473,7 @@ internal fun canonicalizeGuardDbMainForRefusal(context: Context): Boolean {
                 databaseFile.absolutePath,
                 null,
                 flags,
+                DatabaseErrorHandler { },
             )
         },
         checkpoint = ::checkpointGuardDbTruncate,

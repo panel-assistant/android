@@ -1,12 +1,14 @@
 package io.panelassistant.android.control
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import io.panelassistant.android.dashboard.EntityCatalogStore
 import io.panelassistant.android.dashboard.ambientHistory
 import io.panelassistant.android.dashboard.recordAmbientHistory
 import io.panelassistant.android.dashboard.resetAmbientHistory
 import io.panelassistant.android.dashboard.seedAmbientHistory
+import io.panelassistant.android.persistence.AppState
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -24,6 +26,8 @@ internal class AmbientHistoryRuntime(
     },
     private val readRows: ((String, String, Long, Long) -> List<AmbientHistoryMinute>)? = null,
     private val deleteRows: ((String, String) -> Unit)? = null,
+    private val seedRows: ((List<AmbientMinuteAggregate>, Long) -> Unit)? = null,
+    private val resetMinutes: Lazy<SharedPreferences> = lazy { AppState.preferences(context, "auto-brightness-runtime") },
 ) : AutoCloseable {
     private val storeOwner = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         store ?: EntityCatalogStore(context.applicationContext)
@@ -102,6 +106,7 @@ internal class AmbientHistoryRuntime(
     fun currentSourceId(): String = sourceId
 
     fun reset() {
+        val resetMinute = wallClockMs() / AMBIENT_MINUTE_MS
         val target = synchronized(pendingLock) {
             flushFuture?.cancel(false)
             flushFuture = null
@@ -112,11 +117,27 @@ internal class AmbientHistoryRuntime(
             contextId to sourceId
         }
         if (!closed) executor.execute {
+            runCatching { rememberReset(target.second, resetMinute) }
+                .onFailure { Log.w(TAG, "ambient history reset time was not saved", it) }
             runCatching {
                 deleteRows?.invoke(target.first, target.second) ?: store.resetAmbientHistory(target.first, target.second)
             }
                 .onFailure { Log.w(TAG, "ambient history reset failed", it) }
         }
+    }
+
+    /**
+     * Home Assistant still holds the week a reset deletes, so [seed] skips it by this minute. Kept by source
+     * alone, because the site can change after the reset, and only while a seed could still reach behind it.
+     */
+    private fun rememberReset(source: String, minute: Long) {
+        if (!source.startsWith("ha:")) return
+        val saved = resetMinutes.value
+        val edit = saved.edit()
+        saved.all.forEach { (key, value) ->
+            if (key.startsWith(RESET_KEY) && (value as? Long ?: 0L) < minute - AMBIENT_RETENTION_MINUTES) edit.remove(key)
+        }
+        check(edit.putLong(RESET_KEY + source, minute).commit()) { "app state refused the write" }
     }
 
     /** Flush live evidence first, then fill only missing minutes from an external bootstrap. */
@@ -140,6 +161,9 @@ internal class AmbientHistoryRuntime(
             if (closed || run != generation.get() || contextId != expectedContextId || sourceId != expectedSourceId) return@execute
             if (!flush(reloadAfter = false)) return@execute
             runCatching {
+                // The minute under way at the reset is skipped whole: Home Assistant's row for it mixes both sides.
+                val resetMinute = resetMinutes.value.getLong(RESET_KEY + expectedSourceId, Long.MIN_VALUE)
+                val admitted = samples.filter { it.key.minute > resetMinute }
                 synchronized(pendingLock) {
                     if (closed || run != generation.get() || contextId != expectedContextId || sourceId != expectedSourceId) {
                         return@execute
@@ -147,12 +171,9 @@ internal class AmbientHistoryRuntime(
                     // Source changes are rare and seed/prune is a bounded one-shot operation. Keep
                     // the identity lock through it so configure() cannot make another partition
                     // current while this transaction still applies active-first retention.
-                    store.seedAmbientHistory(samples, wallClockMs())
+                    seedRows?.invoke(admitted, wallClockMs()) ?: store.seedAmbientHistory(admitted, wallClockMs())
                     val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
-                    Snapshot(
-                        store.ambientHistory(expectedContextId, expectedSourceId, nowMinute - AMBIENT_RETENTION_MINUTES, nowMinute),
-                        nowMinute,
-                    )
+                    Snapshot(readWeek(expectedContextId, expectedSourceId, nowMinute), nowMinute)
                 }
             }.onSuccess {
                 if (run == generation.get() && contextId == expectedContextId && sourceId == expectedSourceId) {
@@ -179,18 +200,19 @@ internal class AmbientHistoryRuntime(
         val contextSnapshot = contextId
         val sourceSnapshot = sourceId
         val nowMinute = wallClockMs() / AMBIENT_MINUTE_MS
-        // Stop at the current minute: rows a fast clock wrote stay hidden until the clock reaches them.
-        runCatching {
-            val since = nowMinute - AMBIENT_RETENTION_MINUTES
-            readRows?.invoke(contextSnapshot, sourceSnapshot, since, nowMinute)
-                ?: store.ambientHistory(contextSnapshot, sourceSnapshot, since, nowMinute)
-        }.onSuccess { rows ->
+        runCatching { readWeek(contextSnapshot, sourceSnapshot, nowMinute) }.onSuccess { rows ->
             synchronized(pendingLock) {
                 if (run == generation.get() && contextSnapshot == contextId && sourceSnapshot == sourceId) {
                     cached = Snapshot(rows, nowMinute)
                 }
             }
         }.onFailure { Log.w(TAG, failMessage, it) }
+    }
+
+    /** Stops at the current minute: rows a fast clock wrote stay hidden until the clock reaches them. */
+    private fun readWeek(context: String, source: String, nowMinute: Long): List<AmbientHistoryMinute> {
+        val since = nowMinute - AMBIENT_RETENTION_MINUTES
+        return readRows?.invoke(context, source, since, nowMinute) ?: store.ambientHistory(context, source, since, nowMinute)
     }
 
     private fun flushAsync(reloadAfter: Boolean = false) {
@@ -268,6 +290,7 @@ internal class AmbientHistoryRuntime(
         private const val FLUSH_MS = 5L * 60_000L
         private const val CLOSE_TIMEOUT_MS = 3_000L
         private const val MAX_PENDING = 24
+        private const val RESET_KEY = "ambient_reset_minute:"
         private const val NOT_READ = Long.MIN_VALUE
         private val EMPTY = Snapshot(emptyList(), NOT_READ)
         /** Twice the flush interval: an active source re-reads at every flush, well inside it. */

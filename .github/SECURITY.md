@@ -34,7 +34,7 @@ The Panel Assistant app treats every library, build plugin, GitHub Action and do
 Project-controlled dependency inputs are reproducibly selected rather than fetched from floating release channels:
 
 - Gradle dependencies use explicit versions, dependency lock state and artifact verification metadata. The Gradle distribution is versioned and checksum-pinned.
-- npm dependencies use exact direct versions and a committed lockfile. Automated and release builds use the lockfile without resolving newer versions.
+- npm dependencies use exact direct versions and a committed lockfile. Automated builds use the lockfile without resolving newer versions.
 - GitHub Actions are pinned to full commit hashes. The workflow records the corresponding release tag in a comment so updates remain reviewable.
 - A curated external APK uses an exact version and download location, a recorded SHA-256 checksum, and an expected Android package name and signing certificate. Updaters that discover version-specific assets from a fixed upstream repository still require the expected package and signing certificate before installation; release discovery never overrides that identity check.
 
@@ -42,7 +42,7 @@ Automated tools may propose dependency updates, but they do not merge them. Each
 
 An accepted update must pass the same build, unit, lint, shell and UI checks as application code. Changes to generated bundles must be reproducible from their committed manifests and lockfiles. High-privilege workflow changes and release-tool updates receive additional scrutiny because they can access signing material or publish artifacts.
 
-Release APKs are signed with the project release key and published with a SHA-256 checksum. The release workflow also attempts to produce machine-verifiable provenance and publishes separately scoped CycloneDX inventories for the Android/Gradle runtime and the locked npm runtime graph used to build the embedded profile editor. Hosting-platform attestation failure is advisory and does not block an otherwise signed and verified APK, checksum and scoped inventories from being published. These inventories complement one another; neither is presented as a complete inventory of the Android platform or hosted build runner. These controls improve traceability; they do not guarantee that upstream software is free of vulnerabilities or malicious behavior.
+Release APKs are signed with the project release key and published with a SHA-256 checksum. The release workflow also attempts to produce machine-verifiable provenance and publishes a separately scoped CycloneDX inventory of the Android/Gradle runtime of each APK. Hosting-platform attestation failure is advisory and does not block an otherwise signed and verified APK, checksum and scoped inventories from being published. None of these inventories is presented as a complete inventory of the Android platform or hosted build runner. These controls improve traceability; they do not guarantee that upstream software is free of vulnerabilities or malicious behavior.
 
 Hosted CI runner images and operating-system package repositories remain external moving inputs. The project pins the higher-authority build and publishing components and records release provenance, but it does not claim that the complete hosted runner is bit-for-bit reproducible.
 

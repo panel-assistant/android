@@ -136,6 +136,8 @@ class SystemController(
     internal fun isBuiltinDashboardTarget(dashboardPkg: String): Boolean =
         isBuiltin(resolveDashboard(dashboardPkg))
 
+    internal fun isDashboardInstalled(dashboardPkg: String): Boolean = env.isInstalled(resolveDashboard(dashboardPkg))
+
     /** Bring the built-in DashboardActivity up (or, if already running, to the foreground — a singleTask
      *  relaunch reaches onNewIntent, which only reloads when [BuiltinDashboard.requestExplicitReload] was set).
      *  Refuses while the renderer is crash-latched so the kiosk/watchdog return loops can't churn a
@@ -232,6 +234,12 @@ class SystemController(
         val pkg = resolveDashboard(dashboardPkg)
         return isBuiltin(pkg) || AndroidInput.isPackage(pkg) && privilegedRouteAvailable.get()
     }
+
+    // After process death there is no live activity. Require a HOME start that works from
+    // the background without relying on a surviving task or a privileged fallback.
+    internal fun canRelaunchDashboard(): Boolean =
+        sdkInt >= Build.VERSION_CODES.Q && env.homeTakeoverAllowed() &&
+            screenLockSecure() == false && builtinInHomeTask()
 
     /** The same helper and root routes [reboot] will try. */
     fun canReboot(): Boolean = privilegedRouteAvailable.get()
@@ -449,10 +457,13 @@ class SystemController(
         }
         val curPkg = current?.pkg
         if (curPkg != null && curPkg != "android" && curPkg != env.ownPackage &&
-            curPkg !in KNOWN_RENDERER_HOMES && !isSystemFallbackHome(current) && !env.homeTakeoverPending()) return
+            !reclaimsRendererHome(curPkg) && !isSystemFallbackHome(current) && !env.homeTakeoverPending()) return
         Log.i(TAG, "ensureHome(builtin): default home was '${current?.component}' -> $comp")
         setHomeActivity(comp)
     }
+
+    /** A Companion HOME is ours to take back, unless the owner handed HOME back to it. */
+    private fun reclaimsRendererHome(pkg: String): Boolean = pkg in KNOWN_RENDERER_HOMES && !env.homeHandedBack()
 
     /** Bring the configured surface back in front of what covered it (a vendor launch, an abandoned install
      *  prompt), with its matching foreground proof. */
@@ -549,7 +560,7 @@ class SystemController(
         val expectedHome = if (builtin) env.ownPackage else target
         // Existing HOME policy preserves a deliberate foreign launcher, but reclaims our own
         // launcher or an old Companion renderer when the configured dashboard has changed.
-        if (home.pkg != expectedHome && (home.pkg == env.ownPackage || builtin && home.pkg in KNOWN_RENDERER_HOMES)) {
+        if (home.pkg != expectedHome && (home.pkg == env.ownPackage || builtin && reclaimsRendererHome(home.pkg))) {
             return HomeUiProof("blocked", "home_mismatch", "home_resolve")
         }
         val evidence = if (builtin) "builtin_lifecycle" else "dashboard_appstate"

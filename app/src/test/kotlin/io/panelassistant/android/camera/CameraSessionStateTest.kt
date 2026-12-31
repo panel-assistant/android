@@ -87,6 +87,29 @@ class CameraSessionStateTest {
         assertEquals(Phase.IDLE, state.phase)
     }
 
+    @Test fun aPageAndASessionNeverHaveTheCameraTogether() {
+        val first = open()
+        assertFalse("a session is opening", state.reservePage())
+        assertTrue(state.openSucceeded(first.attempt))
+        assertFalse("a session is live", state.reservePage())
+        state.release(first.lease)
+
+        assertTrue(state.reservePage())
+        assertFalse("a page already has it", state.reservePage())
+        for (kind in LeaseKind.entries) {
+            assertEquals(Admission.Refused(CameraRefusal.DASHBOARD), state.acquire(null, 2_000L, kind, binding))
+        }
+        assertEquals("no open was tried, so none failed", 0, state.consecutiveFailures)
+
+        state.releasePage()
+        open(nowMs = 2_001L)
+    }
+
+    @Test fun aServiceThatIsStoppingLendsNoPageItsCamera() {
+        state.stopping()
+        assertFalse(state.reservePage())
+    }
+
     @Test fun disablingEndsTheSessionAtOnceSettlesWaitersAndAQuickReenableStartsARealAttempt() {
         val first = open()
         val waiting = requireNotNull(state.awaitOpen())

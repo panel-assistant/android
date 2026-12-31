@@ -12,7 +12,7 @@
       typeof statusLux === "number" && isFinite(statusLux));
     if (!selected) return statusReady && !statusEntity;
     if (statusReady && statusEntity === selected) return true;
-    return cfg.haSourceItems.some(function (item) {
+    return cfg.chosenSourceItems.some(function (item) {
       var id = item.entity_id || item.entityId || "";
       var lux = item.current_lux != null ? item.current_lux : item.currentLux;
       return id === selected && item.available === true && typeof lux === "number" && isFinite(lux);
@@ -331,9 +331,13 @@
 
   function autoBrightnessSummary() {
     if (cfg.autoBrightSourceTransition) return cfg.i18nText("configure.brightness.source_updating", "Updating ambient-light source… · Source: {source}", { source: autoBrightnessSelectedSource() });
-    if (!cfg.autoBrightStatus) return cfg.autoBrightLoading ? cfg.i18nText("configure.brightness.loading", "Loading adaptive brightness…") : cfg.i18nText("configure.brightness.status_unavailable", "Adaptive brightness status is unavailable.");
-    if (cfg.autoBrightStatus.available === false) return cfg.i18nText("configure.brightness.runtime_unavailable", "Adaptive brightness runtime is unavailable.");
+    if (!cfg.autoBrightStatus) return cfg.i18nText("configure.brightness.loading", "Loading adaptive brightness…");
+    if (cfg.autoBrightStatus.available === false) return cfg.i18nText("configure.brightness.load_failed", "The brightness chart could not be read from this panel. No settings were changed. This page tries again within 5 minutes; reload it to try now.");
     if (cfg.autoBrightStatus.sourceAvailable === false || cfg.autoBrightStatus.source_available === false) {
+      if (cfg.autoBrightStatus.sourcePhase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Home Assistant refused this panel’s sign-in. Select Reconnect under Configure → Home Assistant connection.");
+      if (cfg.autoBrightStatus.sourcePhase === "source_missing" || cfg.autoBrightStatus.sourcePhase === "source_unavailable") {
+        return cfg.i18nText("configure.brightness.source_no_level", "Home Assistant has no light level for {source}. Check that sensor in Home Assistant, or choose another one under Ambient light source.", { source: autoBrightnessSelectedSource() });
+      }
       return cfg.i18nText("configure.brightness.waiting", "Waiting for ambient light… · Source: {source}", { source: autoBrightnessSelectedSource() });
     }
     var state = cfg.autoBrightStatus.state || "learning";
@@ -461,6 +465,16 @@
     var read = function (op, args) {
       return window.PaneldTransport.request(op, args).then(function (r) { if (r.outcome !== "applied") throw r.code || r.outcome; return r.result; });
     };
+    // While Auto-brightness is off the panel does not read its chosen sensor, so ask whether that sensor reports.
+    var chosenSource = String(cfg.values.auto_brightness_ha_entity || "").trim();
+    if (chosenSource && cfg.values.auto_brightness === "false") {
+      read("auto_brightness.sources", { q: chosenSource, limit: 200 }).then(function (body) {
+        // Without an answer from Home Assistant the panel repeats its earlier list, which says nothing about now.
+        var wasReady = ambientLightSourceReady();
+        cfg.chosenSourceItems = body && body.available !== false && body.items || [];
+        if (ambientLightSourceReady() !== wasReady) cfg.render();
+      }).catch(function () {});
+    }
     var succeeded = false;
     Promise.all([
       read("auto_brightness"),
@@ -479,7 +493,7 @@
         cfg.autoBrightHistory = { points: [] };
         if (cfg.autoBrightTransitionAttempts >= cfg.AUTO_BRIGHTNESS_TRANSITION_MAX_ATTEMPTS) {
           finishAutoBrightnessSourceTransition();
-          cfg.autoBrightMessage = cfg.i18nText("configure.brightness.history_preparing", "History is still preparing for the selected source; it will retry on the normal refresh.");
+          cfg.autoBrightMessage = cfg.i18nText("configure.brightness.history_preparing", "The chart for this light source is not ready yet. This page tries again within 5 minutes; reload it to try now.");
         } else {
           cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_history_loading", "Loading history for the selected source…");
           scheduleAutoBrightnessTransitionPoll();
@@ -499,14 +513,14 @@
     }).catch(function () {
       if (request !== cfg.autoBrightRequest) return;
       if (typeof window !== "undefined" && window.configCardSizeGeometryInvalid) window.configCardSizeGeometryInvalid();
-      if (!cfg.autoBrightSourceTransition) cfg.autoBrightStatus = { available: false, detail: cfg.i18nText("configure.brightness.load_failed", "Could not load adaptive brightness.") };
+      if (!cfg.autoBrightSourceTransition) cfg.autoBrightStatus = Object.assign({}, cfg.autoBrightStatus, { available: false });
       cfg.autoBrightHistory = { points: [] };
       if (cfg.autoBrightSourceTransition && cfg.autoBrightTransitionAttempts < cfg.AUTO_BRIGHTNESS_TRANSITION_MAX_ATTEMPTS) {
         cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_source_loading", "The selected source is still loading…");
         scheduleAutoBrightnessTransitionPoll();
       } else if (cfg.autoBrightSourceTransition) {
         finishAutoBrightnessSourceTransition();
-        cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_source_failed", "The selected source could not be loaded; it will retry on the normal refresh.");
+        cfg.autoBrightMessage = cfg.i18nText("configure.brightness.selected_source_failed", "The chart for this light source could not be read from the panel. This page tries again within 5 minutes; reload it to try now.");
       }
     }).then(function () {
       if (request !== cfg.autoBrightRequest) return;
@@ -519,11 +533,16 @@
     });
   }
 
+  // While off, only a failed read is tried again: without a status the switch cannot be turned on.
+  function autoBrightnessRefreshWanted() {
+    return cfg.values.auto_brightness === "true" || !!cfg.autoBrightStatus && cfg.autoBrightStatus.available === false;
+  }
+
   function scheduleAutoBrightnessRefresh() {
     if (cfg.autoBrightRefreshTimer) clearTimeout(cfg.autoBrightRefreshTimer);
     cfg.autoBrightRefreshTimer = null;
     if (cfg.autoBrightSourceTransition) return;
-    if (cfg.values.auto_brightness !== "true" || document.hidden) return;
+    if (!autoBrightnessRefreshWanted() || document.hidden) return;
     cfg.autoBrightRefreshTimer = setTimeout(function () {
       cfg.autoBrightRefreshTimer = null;
       if (document.hidden) return;
@@ -538,7 +557,7 @@
         cfg.autoBrightRefreshTimer = null;
         if (cfg.autoBrightTransitionTimer) clearTimeout(cfg.autoBrightTransitionTimer);
         cfg.autoBrightTransitionTimer = null;
-      } else if (cfg.values.auto_brightness === "true") {
+      } else if (autoBrightnessRefreshWanted()) {
         loadAutoBrightnessData(false);
       }
     });
@@ -558,11 +577,23 @@
   }
 
   function runAutoBrightnessAction(op, button) {
-    button.disabled = true; cfg.autoBrightMessage = cfg.i18nText("configure.action.working", "Working…"); cfg.render();
+    button.disabled = true; cfg.autoBrightMessage = cfg.i18nText("configure.action.working", "Working…"); cfg.announce(cfg.autoBrightMessage); cfg.render();
     window.PaneldTransport.request(op)
       .then(function (r) { var body = r.result || {}; if (r.outcome !== "applied") throw (body.error || r.code || r.outcome); return body; })
-      .then(function () { cfg.autoBrightMessage = cfg.i18nText("configure.action.updated", "Updated."); loadAutoBrightnessData(true); })
-      .catch(function (error) { cfg.autoBrightMessage = cfg.i18nText("configure.action.failed", "Action failed ({error}).", { error: error }); button.disabled = false; cfg.render(); });
+      .then(function () { cfg.autoBrightMessage = cfg.i18nText("configure.action.updated", "Updated."); cfg.announce(cfg.autoBrightMessage); loadAutoBrightnessData(true); })
+      .catch(function (error) { cfg.autoBrightMessage = cfg.autoBrightFailure = cfg.i18nText("configure.action.failed", "The panel did not confirm this action. Check that the panel is on and connected, then try again. ({error})", { error: error }); cfg.announce(cfg.autoBrightMessage); button.disabled = false; cfg.render(); });
+  }
+
+  // What the chart is, then its newest readings, which the canvas only paints.
+  function autoBrightnessChartLabel() {
+    var label = cfg.i18nText("configure.brightness.chart_label", "24-hour ambient-light pattern: the three most recent days drawn individually, with the rest of the week shown as a shaded minimum-to-maximum range").replace(/[.。]$/, "");   // some translations end with a full stop
+    var points = normalizedChartPoints();
+    if (!points.length) return label + ". " + cfg.i18nText("configure.brightness.history_none", "No ambient-light history yet");
+    var latest = points.reduce(function (a, b) { return b.minute > a.minute ? b : a; });
+    var readings = [cfg.i18nText("configure.brightness.observed", "Observed") + ": " + Math.round(latest.mean) + " lx"];
+    if (latest.expected != null) readings.push(cfg.i18nText("configure.brightness.learned_baseline", "Learned baseline") + ": " + Math.round(latest.expected) + " lx");
+    if (latest.brightness != null) readings.push(cfg.i18nText("configure.brightness.proposed_level", "Proposed level") + ": " + Math.round(latest.brightness / 255 * 100) + "%");
+    return label + ". " + readings.join(", ");
   }
 
   function autoBrightnessPanel() {
@@ -588,16 +619,16 @@
     if (projectionSensitivity != null) detail += cfg.i18nText("configure.brightness.sensitivity", " · Sensitivity {percent}%", { percent: projectionSensitivity });
     detail += " · " + autoBrightnessFreshness();
     var message = cfg.el("div", { class: "autobright-message" });
-    if (cfg.autoBrightMessage.indexOf("failed") >= 0) {
+    if (cfg.autoBrightMessage && cfg.autoBrightMessage === cfg.autoBrightFailure) {
       message.appendChild(window.HaNotice.row("warning", "", cfg.autoBrightMessage));
       message.firstChild.classList.add("notice-inline");
     } else message.textContent = cfg.autoBrightMessage;
     var panel = cfg.el("div", { class: "autobright-panel", id: "auto-brightness-learning" }, [
       cfg.el("div", { class: "autobright-head" }, [
-        cfg.el("div", {}, [cfg.el("strong", { text: cfg.i18nText("configure.brightness.daily_learning", "Daily ambient learning") }), cfg.el("small", { text: autoBrightnessSummary() })]),
+        cfg.el("div", {}, [cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.brightness.daily_learning", "Daily ambient learning") }), cfg.el("small", { text: autoBrightnessSummary() })]),
         cfg.el("div", { class: "autobright-actions" }, [reset, resume])
       ]),
-      cfg.el("canvas", { id: "auto-brightness-chart", class: "autobright-chart", role: "img", "aria-label": cfg.i18nText("configure.brightness.chart_label", "24-hour ambient-light pattern: the three most recent days drawn individually, with the rest of the week shown as a shaded minimum-to-maximum range") }),
+      cfg.el("canvas", { id: "auto-brightness-chart", class: "autobright-chart", role: "img", "aria-label": autoBrightnessChartLabel() }),
       cfg.el("div", { class: "autobright-legend" }, [
         cfg.el("span", { class: "observed", text: cfg.i18nText("configure.brightness.observed", "Observed") }),
         cfg.el("span", { class: "expected", text: cfg.i18nText("configure.brightness.learned_baseline", "Learned baseline") }),

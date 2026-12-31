@@ -85,6 +85,14 @@ int   sysexec_capture_argv_io_len(const char *path, const char *const argv[], ch
                                   size_t capacity, unsigned timeout_ms, int *timed_out,
                                   int stdin_fd, int merge_stderr, size_t *used);
 
+// Execute /system/bin/app_process directly for the embedded APK verifier with clean_env plus
+// CLASSPATH=<verifier_path> and platform runtime roots read only from platform init files
+// (/init.environ.rc, fallback /system/etc/init/hw/init.environ.rc, and Android 12+
+// /data/system/environ/classpath), never from a caller or the helper's own environment.
+int   sysexec_capture_apk_verifier(const char *verifier_path, const char *sdk,
+                                   const char *apk_path, char *output, size_t capacity,
+                                   unsigned timeout_ms, size_t *used);
+
 /* Capture merged stdout/stderr under the same deadline. Reports the exact byte count, or zero
  * if output exceeds the buffer. Excess output is drained without aborting the command. */
 int   sysexec_capture_argv_result(const char *path, const char *const argv[], char *output,

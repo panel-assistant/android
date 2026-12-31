@@ -156,7 +156,7 @@ internal class ZigbeeJoinRequestTest : PanelRuntimeRig() {
             panel.releaseRead.countDown()
             assertTrue(panel.looked.await(20, TimeUnit.SECONDS), "the look ended")
             assertEquals(1, ArrayList(panel.fake.ran).count { search in it }, "one search, no OFF actuated")
-            assertEquals(io.panelassistant.android.control.ZigbeeJoinOutcome.UNOBSERVED, panel.controller.lastJoin!!.outcome)
+            assertEquals(io.panelassistant.android.control.ZigbeeJoinOutcome.CANCELLED, panel.controller.lastJoin!!.outcome)
         } finally {
             panel.releaseHeld.countDown()
             panel.releaseRead.countDown()

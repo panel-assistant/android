@@ -32,6 +32,15 @@ internal data class PanelBleConditions(
 internal object PanelBleWire {
     const val COMMAND = "panel_assistant/report_ble"
     const val CODE_NOT_GRANTED = "bluetooth_not_granted"
+
+    /** Connections (section 27): the offer and grant `gatt`, the panel's report, and what Panel Assistant asks. */
+    const val GATT_VERSION = 1
+    const val COMMAND_GATT = "panel_assistant/report_gatt"
+    const val CONNECT = "bluetooth.connect"
+    const val DISCONNECT = "bluetooth.disconnect"
+    const val OPERATE = "bluetooth.gatt"
+    val GATT_OPERATIONS = setOf(CONNECT, DISCONNECT, OPERATE)
+
     const val VERSION = 1
     const val MAX_ADVERTS = 256
     const val MAX_AGE_MS = 60_000L
@@ -58,12 +67,19 @@ internal object PanelBleWire {
     fun address(value: String?): String? =
         value?.trim()?.uppercase()?.takeIf { MAC.matches(it) && it != HIDDEN_ADDRESS && it != "00:00:00:00:00:00" }
 
-    /** The hello offer (section 2); `source` only when a real address is known. */
-    fun offer(source: String?): JSONObject = JSONObject().put("version", VERSION)
+    /**
+     * The hello offer (section 2); `source` only when a real address is known. `gatt` offers connections, which
+     * an older Panel Assistant drops without losing the rest.
+     */
+    fun offer(source: String?): JSONObject = JSONObject().put("version", VERSION).put("gatt", GATT_VERSION)
         .apply { address(source)?.let { put("source", it) } }
 
     /** Whether a hello result grants v1. Anything else, including an older Panel Assistant's silence, is no grant. */
     fun granted(result: JSONObject?): Boolean = result?.optJSONObject("bluetooth")?.opt("version") == VERSION
+
+    /** Whether it also grants connections, so Panel Assistant may ask for them and `report_gatt` may be sent. */
+    fun connectionsGranted(result: JSONObject?): Boolean =
+        granted(result) && result?.optJSONObject("bluetooth")?.opt("gatt") == GATT_VERSION
 
     /**
      * The complete AD structures of a scan record. Android pads the record with zeros, so it ends at the first

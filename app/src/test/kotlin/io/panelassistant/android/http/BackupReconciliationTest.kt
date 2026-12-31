@@ -99,12 +99,13 @@ class BackupReconciliationTest {
         PaneldServerHttpFixture(wakeWords = catalog).use { fixture ->
             testApplication {
                 application { fixture.mount(this) }
-                for (section in listOf("{}", "null", "1")) {
+                for ((section, error) in listOf("{}" to "invalid backup archive metadata",
+                    "null" to "invalid wake_words object", "1" to "invalid wake_words object")) {
                     val response = client.post("/api/v1/restore?dry_run=1") {
-                        setBody("""{"kind":"ha-paneld-backup","schema":1,"config":{},"wake_words":$section}""")
+                        setBody(backupArchive("""{"kind":"ha-paneld-backup","schema":19,"config":{"dark_mode":"true"},"wake_words":$section}"""))
                     }
                     assertEquals(HttpStatusCode.BadRequest, response.status)
-                    assertEquals("invalid wake_words object", JSONObject(response.bodyAsText()).getString("error"))
+                    assertEquals(error, JSONObject(response.bodyAsText()).getString("error"))
                 }
                 val malformed = archive("not-json")
                 val rejected = client.post("/api/v1/restore?dry_run=1") { setBody(malformed.readBytes()) }
@@ -141,7 +142,7 @@ class BackupReconciliationTest {
             outputStream().use {
                 PanelBackup.writeArchive(
                     it,
-                    """{"kind":"ha-paneld-backup","schema":1,"config":{},"wake_words":$section}""",
+                    """{"kind":"ha-paneld-backup","schema":19,"config":{"dark_mode":"true"},"wake_words":$section}""",
                     listOf(PanelBackup.ArchiveSource(WakeWordBackup.ENTRY, entry)),
                 )
             }

@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.util.LocalAdminReadiness
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -13,11 +14,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Where a cover goes in the dashboard's frame: immediately over the page, which need not be the first child. */
+internal fun ViewGroup.overPage(): Int = (0 until childCount).indexOfFirst { getChildAt(it) is SwipeRefreshLayout } + 1
+
 /**
  * The native full-screen Notice standing over the dashboard's WebView while the WebView has nothing of
  * Home Assistant's to show: the reconnecting state, or a sign-in the panel has stopped retrying. It is a
- * cover, not a replacement: the WebView keeps its document and every retry path behind it. The caller's
- * two state flags own its life; the caller hides it whenever neither holds.
+ * cover, not a replacement: the WebView keeps its document and every retry path behind it. [DashboardCovers]
+ * keeps the reconnecting screen in place as a retry starts.
  *
  * Its clock ticks only while the screen is lit: nobody can read it in the dark, so it stops there (even on a
  * cover first put up in the dark) and repaints from its unchanged origin as the screen wakes.
@@ -36,6 +40,8 @@ internal class DashboardWebCover(
 ) {
     private var cover: StatusSurface? = null
     private var hero: TextView? = null
+    /** What a cover last had read out. It outlives [hide] when a failed retry redraws the notice. */
+    var said: String? = null
     private var sinceMs = 0L
     private val tick = object : Runnable {
         override fun run() {
@@ -56,8 +62,11 @@ internal class DashboardWebCover(
         // A status screen, not a see-through layer: touches stop here rather than reaching the page behind.
         next.root.isClickable = true
         fill(next)
-        container.addView(next.root, 1, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        container.addView(next.root, container.overPage(), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         cover = next
+        next.notice.announced = said
+        next.notice.announce()
+        said = next.notice.announced
     }
 
     /** Count [view] up from [fromMs] (elapsed-realtime) once a second while the cover shows it and the screen is lit. */

@@ -3,90 +3,64 @@ package io.panelassistant.android
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Shader
 import android.view.View
 import android.widget.FrameLayout
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
 
-/** The fixed mark, the petals and the current segment have independent display lists. */
+/**
+ * The Home Assistant mark in its flower. While a dashboard loads, four rings of petals turn, the innermost
+ * fastest, so their bright patches start as one sector and wind into a spiral.
+ * Each step only turns cached layers, about six times a second: more steps show the dashboard later on a slow panel,
+ * and with fewer the innermost ring would step more than half a petal and seem to turn backwards.
+ */
 internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(context) {
     private val colours = if (dark) PanelTokens.Bloom.DARK else PanelTokens.Bloom.LIGHT
-    private val accent = (if (dark) PanelTokens.Notice.DARK else PanelTokens.Notice.LIGHT).accent
     private val mark = requireNotNull(context.getDrawable(R.drawable.dashboard_bloom_mark))
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 3.6f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private var current = 0
     private var moving = true
     private var visible = false
 
-    private val petals = object : View(context) {
-        private val layers = with(colours) {
-            arrayOf(
-                Petals(98f, 24, 0f, 10f, violetRoot, violetTip),
-                Petals(88f, 24, 7.5f, 11f, blueRoot, blueTip),
-                Petals(78f, 20, 1f, 11f, cyanRoot, cyanTip),
-                Petals(68f, 16, 10f, 10f, mintRoot, mintTip),
-            )
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            canvas.centre()
-            for (layer in layers) layer.draw(canvas)
-        }
+    // From the outermost in. Fixed steps, so a busy panel slows the rings and never makes them jump.
+    private val rings = with(colours) {
+        listOf(
+            Ring(3.2f, mintTip, Petals(98f, 28, 0f, 10f, violetRoot, violetTip)),
+            Ring(4.8f, mintTip, Petals(88f, 24, 7.5f, 11f, blueRoot, blueTip)),
+            Ring(7.2f, mintTip, Petals(78f, 20, 1f, 11f, cyanRoot, cyanTip)),
+            Ring(9.6f, Color.WHITE, Petals(68f, 16, 10f, 10f, mintRoot, mintTip)),
+        )
     }
-    private val activeArc = object : View(context) {
-        override fun onDraw(canvas: Canvas) {
-            canvas.centre()
-            canvas.segment(current, accent)
+    private val step = object : Runnable {
+        override fun run() {
+            for (ring in rings) ring.rotation = (ring.rotation + ring.degrees) % 360f
+            postDelayed(this, STEP_MS)
         }
     }
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         setWillNotDraw(false)
-        addView(petals)
-        addView(activeArc)
+        for (ring in rings) addView(ring)
     }
 
-    fun stage(index: Int, connected: Boolean) {
-        if (current == index) return
-        if (!connected && current > index) settle()
-        current = index
-        // Leave startup and the handshake free of motion. Bloom once when Home Assistant connects.
-        if (connected && visible && moving && isHardwareAccelerated && ValueAnimator.areAnimatorsEnabled()) {
-            val duration = resources.getInteger(android.R.integer.config_shortAnimTime).toLong()
-            petals.rotation = -2f
-            petals.alpha = .64f
-            activeArc.alpha = .32f
-            petals.animate().rotation(0f).alpha(1f).setDuration(duration).withLayer().start()
-            activeArc.animate().alpha(1f).setDuration(duration).start()
-        }
-        activeArc.invalidate()
-        invalidate()
-    }
-
-    // Artboard diameter 220 includes the rounded stroke at radius 107.
+    // Artboard diameter 220.
     private fun Canvas.centre() {
         translate(this@DashboardBloom.width / 2f, this@DashboardBloom.height / 2f)
         val scale = this@DashboardBloom.width / 220f
         scale(scale, scale)
     }
 
-    private fun Canvas.segment(index: Int, colour: Int) {
-        stroke.color = colour
-        drawArc(-107f, -107f, 107f, 107f, -86f + 90f * index, 82f, false, stroke)
-    }
-
     override fun onDraw(canvas: Canvas) {
         canvas.save()
         canvas.centre()
-        for (i in 0..3) if (i != current) canvas.segment(i, if (i < current) accent else colours.track)
-        canvas.translate(-24.5f, -24.5f)
+        // Up by a tenth of its height: the house shape carries its weight low.
+        canvas.translate(-24.5f, -29.4f)
         mark.setBounds(0, 0, 49, 49)
         mark.draw(canvas)
         canvas.restore()
@@ -95,28 +69,37 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
         visible = isVisible
-        if (!visible) settle()
+        animateIfShown()
     }
 
     fun motion(enabled: Boolean) {
         moving = enabled
-        if (!enabled) settle()
+        animateIfShown()
     }
 
-    private fun settle() {
-        petals.animate().cancel()
-        activeArc.animate().cancel()
-        petals.alpha = 1f
-        petals.rotation = 0f
-        activeArc.alpha = 1f
+    private fun animateIfShown() {
+        removeCallbacks(step)
+        if (moving && visible && ValueAnimator.areAnimatorsEnabled()) postDelayed(step, STEP_MS)
     }
 
     override fun onDetachedFromWindow() {
-        settle()
+        removeCallbacks(step)
         super.onDetachedFromWindow()
     }
 
-    /** One reusable curved petal per layer. At radius 54 even the corners of the 49-unit
+    /** Petals that turn together by [degrees] a step, drawn once with their [glow] at the upper right. */
+    private inner class Ring(val degrees: Float, private val glow: Int, private val petals: Petals) : View(context) {
+        init {
+            setLayerType(LAYER_TYPE_HARDWARE, null)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            canvas.centre()
+            petals.draw(canvas, glow)
+        }
+    }
+
+    /** One reusable curved petal per ring. At radius 54 even the lower corners of the 49-unit
      * mark retain more than a quarter of its height in clear space. */
     private class Petals(
         radius: Float, private val count: Int, private val offset: Float, width: Float, root: Int, tip: Int,
@@ -134,14 +117,28 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
             alpha = 230
         }
 
-        fun draw(canvas: Canvas) {
+        /** Every petal, then the ones within 60 degrees of the upper right again in [glow], fading to both sides. */
+        fun draw(canvas: Canvas, glow: Int) {
             canvas.save()
             canvas.rotate(offset)
             repeat(count) {
                 canvas.drawPath(path, paint)
                 canvas.rotate(360f / count)
             }
+            val bright = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = glow }
+            repeat(count) { index ->
+                val away = abs((offset + index * 360f / count + 135f) % 360f - 180f)
+                if (away < 60f) {
+                    bright.alpha = (75 * (1 + cos(away * PI / 60))).roundToInt()
+                    canvas.drawPath(path, bright)
+                }
+                canvas.rotate(360f / count)
+            }
             canvas.restore()
         }
+    }
+
+    private companion object {
+        const val STEP_MS = 160L
     }
 }

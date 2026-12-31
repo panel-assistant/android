@@ -75,7 +75,7 @@ static const char *const PA_APP_LABELS[] PA_UNUSED = { "Panel Assistant", "ha-pa
 #define PA_SHELLY_SPLASH "cloud.shelly.stargate/.activities.SplashActivity"
 
 // Meta Portal codenames and Meta's own values, recorded in place of an already blank value.
-static const char *const PA_META_DEVICES[] PA_UNUSED = { "omni", "aloha", NULL };
+static const char *const PA_META_DEVICES[] PA_UNUSED = { "omni", "aloha", "cipher", "terry", NULL };
 #define PA_META_CONTROL_CENTER "com.facebook.alohaapps.controlcenter"
 #define PA_META_SCREENSAVER_COMPONENTS \
     "com.facebook.alohaapps.launcher/com.facebook.aloha.app.home.touch.HomeDreamService," \

@@ -5,8 +5,17 @@ import java.net.URI
 
 /** One `media` channel command (protocol section 18). */
 internal sealed interface PanelMediaCommand {
-    /** [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url]. */
-    data class Play(val url: String, val announce: Boolean, val stream: String? = null) : PanelMediaCommand
+    /**
+     * [stream]: the stream id of an announcement Panel Assistant plays on the voice stream rather than at [url].
+     * [broadcast]: a person is speaking on that stream now. [sender]: who, when Panel Assistant knows a name.
+     */
+    data class Play(
+        val url: String,
+        val announce: Boolean,
+        val stream: String? = null,
+        val sender: String? = null,
+        val broadcast: Boolean = false,
+    ) : PanelMediaCommand
     data object Pause : PanelMediaCommand
     data object Resume : PanelMediaCommand
     data object Stop : PanelMediaCommand
@@ -15,20 +24,31 @@ internal sealed interface PanelMediaCommand {
     companion object {
         private val CONTROL = Regex("[\\x00-\\x20\\x7f]")
         private const val MAX_URL_CHARS = 16 * 1024
+        private const val MAX_SENDER_CHARS = 64
 
-        /** The command [value] carries, or null when it is malformed. */
-        fun parse(value: Any?): PanelMediaCommand? {
+        /**
+         * The address beside every broadcast's stream. It is never played, and it is the one mark every Panel
+         * Assistant that broadcasts sends: a Home Assistant user without a name gives a broadcast no sender. It is
+         * read as sent, because resolving puts the path Home Assistant may live under in front of it.
+         */
+        private const val BROADCAST_PATH = "/panel_assistant/broadcast"
+
+        /** The command [value] carries, its address made absolute by [resolve], or null when it is malformed. */
+        fun parse(value: Any?, resolve: (String) -> String = { it }): PanelMediaCommand? {
             val json = value as? JSONObject ?: return null
             return when (json.opt("action")) {
                 "play" -> {
-                    val url = (json.opt("url") as? String)?.takeIf(::absoluteHttp) ?: return null
+                    val sent = json.opt("url") as? String ?: return null
+                    val url = resolve(sent).takeIf(::absoluteHttp) ?: return null
                     val announce = when (val raw = json.opt("announce")) {
                         null -> false
                         is Boolean -> raw
                         else -> return null
                     }
                     if (json.opt("stream").let { it != null && it !is Boolean }) return null
-                    Play(url, announce, if (announce) streamedId(json) else null)
+                    val stream = if (announce) streamedId(json) else null
+                    if (stream == null) Play(url, announce)
+                    else Play(url, announce, stream, senderOf(json.opt("sender")), broadcast = URI(sent).path == BROADCAST_PATH)
                 }
                 "pause" -> Pause
                 "resume" -> Resume
@@ -37,6 +57,10 @@ internal sealed interface PanelMediaCommand {
                 else -> null
             }
         }
+
+        /** A name to show, or null when there is none that fits: a bad name never costs the sound. */
+        private fun senderOf(raw: Any?): String? =
+            (raw as? String)?.takeIf { it.isNotBlank() && it.codePointCount(0, it.length) <= MAX_SENDER_CHARS }
 
         private fun absoluteHttp(url: String): Boolean {
             if (url.length > MAX_URL_CHARS || CONTROL.containsMatchIn(url)) return false
@@ -64,7 +88,7 @@ internal fun interface MediaStreamFactory {
 
 /**
  * The panel's general-purpose media player: streams a URL directly (an endless stream included), and
- * steps aside for the announcement lane and a voice turn. While either holds, playing media is paused
+ * steps aside for the announcement lane, a voice turn and a caller's voice. While any holds, playing media is paused
  * and resumed afterwards; a stream without a known end is re-opened from its URL so it resumes at the
  * live point. Announcements themselves go to the existing lane.
  *
@@ -84,7 +108,7 @@ internal class PanelMediaPlayer(
     private val setMuted: (Boolean) -> Unit,
     private val log: (String) -> Unit = {},
 ) {
-    enum class Hold { ANNOUNCEMENT, VOICE }
+    enum class Hold { ANNOUNCEMENT, VOICE, TALK_BACK }
 
     private enum class Phase { IDLE, BUFFERING, PLAYING, PAUSED }
 
@@ -139,6 +163,9 @@ internal class PanelMediaPlayer(
         }
         return true
     }
+
+    /** Pause the current media, or carry on with it once paused; nothing without any. */
+    fun playPause() = owner { if (userPaused) resume() else pause() }
 
     /** End media and the current announcement for a teardown, which is no owner's Stop. */
     fun halt() {

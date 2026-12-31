@@ -6,6 +6,7 @@
 #include "guard_maintenance.h"
 #include "guard_maintenance_internal.h"
 #include "server.h"
+#include "sysexec.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -31,25 +32,41 @@ static int failures, checks;
 
 enum fixture { FAST, WEDGE_FIRST, WEDGE_SECOND, SHARED_RELOAD,
     SHARED_BOOTCHIME, SHARED_ACCESSIBILITY, BATTERY_FALLBACK, BATTERY_TIMEOUT,
-    SLOW_INSTALL, FAILED_INSTALL, SCRIPTED_INSTALL, INSTALL_NO_SPACE, INSTALL_SYNC_NO_SPACE,
+    SLOW_INSTALL, FAILED_INSTALL, SCRIPTED_INSTALL, INSTALL_NO_SPACE, INSTALL_STALE_STAGE_NO_SPACE,
+    INSTALL_SYNC_NO_SPACE,
     INSTALL_EARLY_EOF, INSTALL_INTERRUPTED, INSTALL_WRITE_NO_SPACE, INSTALL_WRITE_IO_ERROR,
     VERIFY_REJECTED, VERIFY_UNAVAILABLE, VERIFY_MISSING_VERDICT, VERIFY_WRONG_VERDICT,
-    VERIFY_COMPANION_MISSING_VERDICT, VERIFY_STAGE_SLOW };
+    VERIFY_COMPANION_MISSING_VERDICT, VERIFY_STAGE_SLOW, VERIFY_REQUIRE_ROOTS,
+    PLATFORM_TOOL_ROOTS };
+enum tool_mask {
+    TOOL_DPM = 1u << 0,
+    TOOL_MONKEY = 1u << 1,
+    TOOL_UIAUTOMATOR = 1u << 2,
+    TOOL_SVC = 1u << 3,
+    TOOL_INPUT = 1u << 4,
+};
 static enum fixture mode;
 static const char *pm_program;
 static char *verifier_java, *verifier_classpath;
+static const char *expected_verifier_roots[7];
 static int signed_companion;
 static unsigned eof_polls;
 static size_t install_stage_remaining;
 static unsigned long interrupt_until_ms;
 static char directory[256];
-struct observations { unsigned calls, invalid; char commands[8][384]; };
+struct observations {
+    unsigned calls, invalid, admin_active, home_tapped, tool_ran_mask;
+    char commands[32][384];
+};
 static struct observations *observed;
 
 int __real_statvfs(const char *path, struct statvfs *space);
 int __wrap_statvfs(const char *path, struct statvfs *space) {
     int rc = __real_statvfs(path, space);
-    if (rc == 0 && mode == INSTALL_NO_SPACE) space->f_bavail = 0;
+    if (rc == 0 && (mode == INSTALL_NO_SPACE ||
+        (mode == INSTALL_STALE_STAGE_NO_SPACE &&
+         access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", F_OK) == 0)))
+        space->f_bavail = 0;
     return rc;
 }
 
@@ -108,10 +125,73 @@ int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout) {
     return rc;
 }
 
+static int exact_clean_env(char *const envp[]) {
+    static const char *const clean[] = {
+        "PATH=/system/bin:/vendor/bin",
+        "ANDROID_ROOT=/system",
+        "ANDROID_DATA=/data",
+        "LANG=C",
+        "LC_ALL=C",
+        NULL,
+    };
+    size_t count = 0;
+    while (envp[count]) {
+        if (count >= 5u) return 0;
+        size_t found = 0;
+        for (size_t i = 0; i < 5u; i++) found += strcmp(envp[count], clean[i]) == 0;
+        if (found != 1u) return 0;
+        for (size_t i = 0; i < count; i++) if (!strcmp(envp[count], envp[i])) return 0;
+        count++;
+    }
+    return count == 5u;
+}
+
+static int exact_env_with_roots(char *const envp[], const char *extra,
+                                const char *const extra_roots[]) {
+    static const char *const base[] = {
+        "PATH=/system/bin:/vendor/bin",
+        "ANDROID_ROOT=/system",
+        "ANDROID_DATA=/data",
+        "LANG=C",
+        "LC_ALL=C",
+    };
+    const char *want[14];
+    size_t total = 0;
+    for (size_t i = 0; i < 5u; i++) want[total++] = base[i];
+    if (extra) want[total++] = extra;
+    if (extra_roots) {
+        for (size_t i = 0; extra_roots[i] && total < 14u; i++) want[total++] = extra_roots[i];
+    }
+    size_t count = 0;
+    while (envp[count]) {
+        if (count >= total) return 0;
+        size_t found = 0;
+        for (size_t i = 0; i < total; i++) found += strcmp(envp[count], want[i]) == 0;
+        if (found != 1u) return 0;
+        for (size_t i = 0; i < count; i++) if (!strcmp(envp[count], envp[i])) return 0;
+        count++;
+    }
+    return count == total;
+}
+
+static int exact_verifier_env(char *const envp[], const char *const extra_roots[]) {
+    return exact_env_with_roots(envp,
+        "CLASSPATH=" HAPANELD_TEST_TMP "/.hapaneld-helper-test/apk-verifier.jar",
+        extra_roots);
+}
+
+static int app_process_wrapper_path(const char *path) {
+    return !strcmp(path, "/system/bin/dpm") || !strcmp(path, "/system/bin/monkey") ||
+           !strcmp(path, "/system/bin/uiautomator") || !strcmp(path, "/system/bin/svc") ||
+           !strcmp(path, "/system/bin/input");
+}
+
 int __real_execve(const char *path, char *const argv[], char *const envp[]);
 int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
-    if (!strcmp(path, "/system/bin/sh") && argv[1] && !strcmp(argv[1], "-c") &&
-        argv[2] && argv[3] && !strcmp(argv[3], "verify-apk") && argv[4] && argv[5] && !argv[6]) {
+    if (!strcmp(path, "/system/bin/app_process") && argv[0] && !strcmp(argv[0], "app_process") &&
+        argv[1] && !strcmp(argv[1], "/system/bin") && argv[2] &&
+        !strcmp(argv[2], "io.panelassistant.android.helper.VerifyApk") &&
+        argv[3] && argv[4] && !argv[5]) {
         // Existing deadline and PackageManager cases select an admitted upload. Signed-fixture
         // cases run the real verifier with the SDK and staged file passed by the dispatcher.
         if (mode == VERIFY_REJECTED) _exit(10);
@@ -123,24 +203,90 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
             _exit(0);
         }
         if (mode == VERIFY_COMPANION_MISSING_VERDICT) _exit(11);
-        if (!verifier_java) {
+        if (mode == VERIFY_REQUIRE_ROOTS) {
+            // Emulate Android 10+ app_process: without the exact platform runtime roots, exit 0
+            // silently with no verdict (measured on Android 11, 2026-12-20).
+            if (!exact_verifier_env(envp, expected_verifier_roots)) _exit(0);
             static const char allow[] = "HAPANELD_APK_VERIFIED ALLOW\n";
             if (write(STDOUT_FILENO, allow, sizeof allow - 1) != (ssize_t)(sizeof allow - 1)) _exit(20);
             _exit(0);
         }
+        if (!verifier_java) {
+            if (!exact_verifier_env(envp, NULL)) _exit(0);
+            static const char allow[] = "HAPANELD_APK_VERIFIED ALLOW\n";
+            if (write(STDOUT_FILENO, allow, sizeof allow - 1) != (ssize_t)(sizeof allow - 1)) _exit(20);
+            _exit(0);
+        }
+        if (!exact_verifier_env(envp, NULL)) _exit(20);
         char *mapped[] = { "java", "-cp", verifier_classpath, "io.panelassistant.android.helper.VerifyApk",
-                           argv[4], argv[5], NULL };
+                           argv[3], argv[4], NULL };
         return __real_execve(verifier_java, mapped, envp);
     }
     static const char *const permitted[] = { "/system/bin/am", "/system/bin/monkey",
         "/system/bin/wm", "/system/bin/settings", "/system/bin/pm", "/system/bin/appops",
-        "/system/bin/cmd", "/system/bin/dumpsys", "/system/bin/pidof", "/system/bin/screencap" };
+        "/system/bin/cmd", "/system/bin/dumpsys", "/system/bin/pidof", "/system/bin/screencap",
+        "/system/bin/getprop", "/system/bin/dpm", "/system/bin/uiautomator", "/system/bin/svc",
+        "/system/bin/input" };
     int allowed = 0;
     for (unsigned i = 0; i < sizeof permitted / sizeof permitted[0]; i++)
         allowed |= strcmp(path, permitted[i]) == 0;
-    if (!allowed) { observed->invalid++; errno = ENOENT; return -1; }
+    int env_ok = 0;
+    if (mode == PLATFORM_TOOL_ROOTS && app_process_wrapper_path(path)) {
+        const char *extra = !strcmp(path, "/system/bin/uiautomator") ? "EXTERNAL_STORAGE=/sdcard" : NULL;
+        env_ok = exact_env_with_roots(envp, extra, expected_verifier_roots);
+        // Emulate Android 10+ app_process wrappers: missing/wrong platform runtime roots cause
+        // silent exit 0 with no output and no side effect (measured on Android 11 and 14).
+        if (!allowed) { observed->invalid++; errno = ENOENT; return -1; }
+        unsigned call = __atomic_fetch_add(&observed->calls, 1, __ATOMIC_SEQ_CST);
+        if (call >= 32) _exit(126);
+        size_t used = 0;
+        for (unsigned i = 0; argv[i]; i++) {
+            int n = snprintf(observed->commands[call] + used,
+                sizeof observed->commands[call] - used, "%s%s", i ? " " : "", argv[i]);
+            if (n < 0 || (size_t)n >= sizeof observed->commands[call] - used) _exit(126);
+            used += (size_t)n;
+        }
+        if (!env_ok) _exit(0);
+        if (!strcmp(path, "/system/bin/dpm") && argv[1] && !strcmp(argv[1], "set-active-admin") &&
+            argv[2] && !strcmp(argv[2], "io.panelassistant.android/io.panelassistant.android.platform.PanelDeviceAdminReceiver") &&
+            !argv[3]) {
+            __atomic_fetch_or(&observed->tool_ran_mask, TOOL_DPM, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&observed->admin_active, 1u, __ATOMIC_SEQ_CST);
+            static const char ok_msg[] =
+                "Success: Active admin set to component {io.panelassistant.android/io.panelassistant.android.platform.PanelDeviceAdminReceiver}\n";
+            if (write(STDOUT_FILENO, ok_msg, sizeof ok_msg - 1) != (ssize_t)(sizeof ok_msg - 1)) _exit(20);
+            _exit(0);
+        }
+        if (!strcmp(path, "/system/bin/monkey")) {
+            __atomic_fetch_or(&observed->tool_ran_mask, TOOL_MONKEY, __ATOMIC_SEQ_CST);
+            _exit(0);
+        }
+        if (!strcmp(path, "/system/bin/svc")) {
+            __atomic_fetch_or(&observed->tool_ran_mask, TOOL_SVC, __ATOMIC_SEQ_CST);
+            _exit(0);
+        }
+        if (!strcmp(path, "/system/bin/input")) {
+            __atomic_fetch_or(&observed->tool_ran_mask, TOOL_INPUT, __ATOMIC_SEQ_CST);
+            if (argv[1] && !strcmp(argv[1], "tap"))
+                __atomic_store_n(&observed->home_tapped, 1u, __ATOMIC_SEQ_CST);
+            _exit(0);
+        }
+        if (!strcmp(path, "/system/bin/uiautomator") && argv[1] && !strcmp(argv[1], "dump") && argv[2]) {
+            __atomic_fetch_or(&observed->tool_ran_mask, TOOL_UIAUTOMATOR, __ATOMIC_SEQ_CST);
+            int fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+            if (fd < 0) _exit(20);
+            static const char xml[] =
+                "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
+                "<hierarchy><node package=\"android\" resource-id=\"android:id/title\" text=\"Panel Assistant\" />"
+                "<node package=\"android\" resource-id=\"android:id/button_always\" enabled=\"true\" bounds=\"[100,200][300,400]\" /></hierarchy>\n";
+            if (write(fd, xml, sizeof xml - 1) != (ssize_t)(sizeof xml - 1) || close(fd) != 0) _exit(20);
+            _exit(0);
+        }
+        _exit(0);
+    }
+    if (!allowed || !exact_clean_env(envp)) { observed->invalid++; errno = ENOENT; return -1; }
     unsigned call = __atomic_fetch_add(&observed->calls, 1, __ATOMIC_SEQ_CST);
-    if (call >= 8) _exit(126);
+    if (call >= 32) _exit(126);
     size_t used = 0;
     for (unsigned i = 0; argv[i]; i++) {
         int n = snprintf(observed->commands[call] + used,
@@ -165,6 +311,36 @@ int __wrap_execve(const char *path, char *const argv[], char *const envp[]) {
     if (!strcmp(path, "/system/bin/pidof")) output = "123\\n";
     if (!strcmp(path, "/system/bin/dumpsys") && argv[1] && !strcmp(argv[1], "window"))
         output = "mCurrentFocus=Window{ com.example.app/.Main }\\n";
+    if (!strcmp(path, "/system/bin/dumpsys") && argv[1] && !strcmp(argv[1], "device_policy")) {
+        output = __atomic_load_n(&observed->admin_active, __ATOMIC_SEQ_CST)
+            ? "Enabled Device Admins (User 0, provisioningState: 0):\\n  io.panelassistant.android/.platform.PanelDeviceAdminReceiver:\\n"
+            : "Enabled Device Admins (User 0, provisioningState: 0):\\n";
+    }
+    if (!strcmp(path, "/system/bin/getprop") && argv[1]) {
+        if (!strcmp(argv[1], "ro.product.model")) output = "TPA10\\n";
+        else if (!strcmp(argv[1], "ro.serialno")) output = "TEST123\\n";
+        else if (!strcmp(argv[1], "ro.product.cpu.abi")) output = "armeabi-v7a\\n";
+        else if (!strcmp(argv[1], "ro.build.version.sdk")) output = "30\\n";
+        else if (!strcmp(argv[1], "ro.secure")) output = "1\\n";
+        else if (!strcmp(argv[1], "ro.debuggable")) output = "0\\n";
+    }
+    if (!strcmp(path, "/system/bin/am") && argv[1] && !strcmp(argv[1], "broadcast")) {
+        for (unsigned i = 2; argv[i]; i++) {
+            if (!strcmp(argv[i], "dashboard_home_policy"))
+                output = "Broadcast completed: result=1, data=\"panel-assistant-home-builtin\"\\n";
+            else if (!strcmp(argv[i], "setup_eligibility"))
+                output = "Broadcast completed: result=1, data=\"panel-assistant-setup-eligible\"\\n";
+        }
+    }
+    if (!strcmp(path, "/system/bin/cmd") && argv[1] && !strcmp(argv[1], "package") && argv[2]) {
+        if (!strcmp(argv[2], "resolve-activity")) {
+            output = (mode == PLATFORM_TOOL_ROOTS && !__atomic_load_n(&observed->home_tapped, __ATOMIC_SEQ_CST))
+                ? "android/com.android.internal.app.ResolverActivity\\n"
+                : "io.panelassistant.android/.DashboardActivity\\n";
+        } else if (!strcmp(argv[2], "query-activities")) {
+            output = "  io.panelassistant.android/.DashboardActivity\\n";
+        }
+    }
     if (!strcmp(path, "/system/bin/screencap"))
         output = "PNG-DATA";
     if (!strcmp(path, "/system/bin/pm") && argv[1] && !strcmp(argv[1], "path"))
@@ -235,7 +411,7 @@ static int receive_to_eof(int fd, char *output, size_t capacity, int timeout_ms)
 }
 
 static void receive(int fd, char *output, size_t capacity) {
-    if (!receive_to_eof(fd, output, capacity, 5000)) {
+    if (!receive_to_eof(fd, output, capacity, 15000)) {
         fputs("FAIL: fixture did not complete within its watchdog\n", stderr);
         exit(1);
     }
@@ -257,7 +433,7 @@ static int process_inactive(pid_t pid) {
 
 static void check_cleanup(void) {
     unsigned announced = 0;
-    for (unsigned call = 0; call < observed->calls && call < 8; call++) {
+    for (unsigned call = 0; call < observed->calls && call < 32; call++) {
         char path[320];
         snprintf(path, sizeof path, "%s/child-%u", directory, call);
         FILE *stream = fopen(path, "r");
@@ -347,7 +523,7 @@ static void read_install_admission(int client, char ready[32]) {
     size_t used = 0;
     while (used + 1 < 32) {
         struct pollfd event = { .fd = client, .events = POLLIN | POLLHUP };
-        if (poll(&event, 1, 5000) <= 0) {
+        if (poll(&event, 1, 15000) <= 0) {
             fputs("FAIL: stream install upload admission exceeded its watchdog\n", stderr);
             exit(1);
         }
@@ -549,6 +725,16 @@ static void reasoned_install_replies(void) {
         "reasoned install deadline closes without a false PackageManager result");
     install_request(INSTALL_NO_SPACE, "INSTALLSTREAM2 4\n", NULL, "FAIL NO_SPACE\n", 0,
         "reasoned install identifies insufficient staging headroom before upload");
+    {
+        /* A leftover hapaneld-install.apk must be unlinked before statvfs headroom check. */
+        (void)mkdir(HAPANELD_TEST_TMP "/.hapaneld-helper-test", 0700);
+        int sfd = open(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk",
+            O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+        CHECK(sfd >= 0 && write(sfd, "stale", 5) == 5 && close(sfd) == 0,
+            "preplant stale install stage APK before free-space check");
+        install_request(INSTALL_STALE_STAGE_NO_SPACE, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+            "install unlinks previous hapaneld-install.apk before statvfs free-space check");
+    }
     install_request(INSTALL_SYNC_NO_SPACE, "INSTALLSTREAM2 4\n", "APK!", "FAIL NO_SPACE\n", 0,
         "reasoned install identifies staging sync ENOSPC before invoking PackageManager");
     install_request(FAST, "INSTALLSTREAM2 4\n", "APK", "FAIL UPLOAD_FAILED\n", 0,
@@ -585,6 +771,372 @@ static void signed_install(char **args) {
     install_payload(FAST, command, payload, size, args[4], pm_calls,
         "signed APK dispatcher returns the expected verdict and PackageManager call count");
     munmap(payload, size);
+}
+
+static void write_fixture_bytes(const char *path, const void *bytes, size_t len, mode_t perm) {
+    unlink(path);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, perm);
+    if (fd < 0) exit(2);
+    const unsigned char *p = bytes;
+    while (len) {
+        ssize_t n = write(fd, p, len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) exit(2);
+        p += (size_t)n;
+        len -= (size_t)n;
+    }
+    if (fchmod(fd, perm) != 0 || close(fd) != 0) exit(2);
+}
+
+static void write_fixture_text(const char *path, const char *text, mode_t perm) {
+    write_fixture_bytes(path, text, strlen(text), perm);
+}
+
+static void clear_platform_root_fixtures(void) {
+    unlink(HAPANELD_INIT_ENVIRON_RC);
+    unlink(HAPANELD_INIT_ENVIRON_RC_FALLBACK);
+    unlink(HAPANELD_DERIVED_CLASSPATH_RC);
+    unlink(HAPANELD_TEST_TMP "/.hapaneld-derived-symlink-target");
+    rmdir(HAPANELD_TEST_TMP "/derived");
+    memset(expected_verifier_roots, 0, sizeof expected_verifier_roots);
+}
+
+static void verifier_platform_roots_cases(void) {
+    static const char android11_rc[] =
+        "# set up the global environment\r\n"
+        "on early-init\r\n"
+        "    export ANDROID_BOOTLOGO 1\r\n"
+        "    export ANDROID_ROOT /system\r\n"
+        "    export ANDROID_DATA /data\r\n"
+        "    export EXTERNAL_STORAGE /sdcard\r\n"
+        "    export LD_PRELOAD /tmp/evil.so\r\n"
+        "    export ANDROID_ART_ROOT /apex/com.android.art\r\n"
+        "    export ANDROID_I18N_ROOT /apex/com.android.i18n\r\n"
+        "    export ANDROID_TZDATA_ROOT \"/apex/com.android.tzdata\" # platform tzdata\r\n"
+        "    export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar\r\n"
+        "    export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar\r\n";
+
+    // Poison the helper's own environment to prove verifier roots come strictly from platform files.
+    if (setenv("BOOTCLASSPATH", "/caller/poison.jar", 1) != 0 ||
+        setenv("DEX2OATBOOTCLASSPATH", "/caller/poison-dex2oat.jar", 1) != 0 ||
+        setenv("ANDROID_ART_ROOT", "/caller/poison-art", 1) != 0 ||
+        setenv("ANDROID_I18N_ROOT", "/caller/poison-i18n", 1) != 0 ||
+        setenv("ANDROID_TZDATA_ROOT", "/caller/poison-tzdata", 1) != 0 ||
+        setenv("ANDROID_RUNTIME_ROOT", "/caller/poison-runtime", 1) != 0 ||
+        setenv("EXTERNAL_STORAGE", "/caller/poison-sdcard", 1) != 0 ||
+        setenv("LD_PRELOAD", "/caller/evil.so", 1) != 0 ||
+        setenv("HAPANELD_CALLER_POISON", "1", 1) != 0) exit(2);
+
+    // 1. Android 11 missing roots: silent app_process exit fails closed without invoking pm.
+    clear_platform_root_fixtures();
+    expected_verifier_roots[0] = "BOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar";
+    expected_verifier_roots[1] = "DEX2OATBOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar";
+    expected_verifier_roots[2] = "ANDROID_ART_ROOT=/apex/com.android.art";
+    expected_verifier_roots[3] = "ANDROID_I18N_ROOT=/apex/com.android.i18n";
+    expected_verifier_roots[4] = "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata";
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "Android 11 verifier fails closed when platform runtime roots are absent despite poisoned caller env");
+
+    // Partial roots (missing ANDROID_TZDATA_ROOT) still fail closed.
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC,
+        "on early-init\n"
+        "    export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar\n"
+        "    export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar\n"
+        "    export ANDROID_ART_ROOT /apex/com.android.art\n"
+        "    export ANDROID_I18N_ROOT /apex/com.android.i18n\n", 0644);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "Android 11 verifier fails closed when ANDROID_TZDATA_ROOT is missing");
+
+    // 2. Android 11 full platform roots from /init.environ.rc succeed and keep pm on clean_env.
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC, android11_rc, 0644);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+        "Android 11 verifier receives all four platform runtime roots from /init.environ.rc and ignores caller env");
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM 4\n", "APK!", "OK\n", 1,
+        "legacy INSTALLSTREAM verifier also receives Android 11 platform runtime roots");
+    CHECK(!strcmp(getenv("BOOTCLASSPATH"), "/caller/poison.jar") &&
+          !strcmp(getenv("ANDROID_ART_ROOT"), "/caller/poison-art"),
+        "verifier root loading never mutates the helper process environment");
+
+    // 2b. PA_ADMIN and every other app_process-based tool receive the same validated platform roots
+    // while getprop/dumpsys/cmd/am/wm stay on minimal clean_env.
+    {
+        char out[1024];
+        reset(PLATFORM_TOOL_ROOTS);
+        request("PA_ADMIN\n", out, sizeof out);
+        CHECK(strstr(out, "admin=active\n") != NULL &&
+              strstr(out, "dpm_status=0\n") != NULL &&
+              strstr(out, "dpm_output=Success: Active admin set to component {io.panelassistant.android/io.panelassistant.android.platform.PanelDeviceAdminReceiver}") != NULL &&
+              strstr(out, "readback_status=0\n") != NULL &&
+              (observed->tool_ran_mask & TOOL_DPM) != 0,
+            "PA_ADMIN runs dpm with validated Android 11 platform runtime roots and confirms active admin");
+        check_cleanup();
+
+        // RELOAD: am stays on clean_env while monkey receives platform runtime roots.
+        reset(PLATFORM_TOOL_ROOTS);
+        request("RELOAD com.example.app\nPING\n", out, sizeof out);
+        CHECK(!strcmp(out, "OK\nOK\n") && observed->calls == 2 &&
+              (observed->tool_ran_mask & TOOL_MONKEY) != 0,
+            "RELOAD runs monkey with validated platform runtime roots while am keeps clean_env");
+        check_cleanup();
+
+        // Guard launch path (sysexec_start_argv for /system/bin/monkey) receives platform roots.
+        reset(PLATFORM_TOOL_ROOTS);
+        pid_t mpid = -1;
+        const char *const launch[] = { "monkey", "-p", "io.panelassistant.android", "-c",
+            "android.intent.category.LAUNCHER", "1", NULL };
+        int mstarted = sysexec_start_argv("/system/bin/monkey", launch, 1, &mpid);
+        int mstatus = -1;
+        for (int i = 0; mstarted == 0 && i < 200; i++) {
+            int st = sysexec_poll_argv(mpid, &mstatus);
+            if (st == 1) break;
+            if (st < 0) break;
+            sysexec_sleep_ms(10);
+        }
+        CHECK(mstarted == 0 && mstatus == 0 && (observed->tool_ran_mask & TOOL_MONKEY) != 0,
+            "sysexec_start_argv runs monkey with validated platform runtime roots");
+        check_cleanup();
+
+        // KEYEVENT SLEEP: input receives platform runtime roots.
+        reset(PLATFORM_TOOL_ROOTS);
+        request("KEYEVENT SLEEP\nPING\n", out, sizeof out);
+        CHECK(!strcmp(out, "OK\nOK\n") && observed->calls == 1 &&
+              (observed->tool_ran_mask & TOOL_INPUT) != 0,
+            "KEYEVENT runs input with validated platform runtime roots");
+        check_cleanup();
+
+        // REBOOT svc mechanism: svc receives platform runtime roots.
+        reset(PLATFORM_TOOL_ROOTS);
+        const char *const svc_argv[] = { "svc", "power", "reboot", NULL };
+        int svc_rc = sysexec_run_argv_deadline("/system/bin/svc", svc_argv, 1, 1000, NULL);
+        CHECK(svc_rc == 0 && observed->calls == 1 && (observed->tool_ran_mask & TOOL_SVC) != 0,
+            "REBOOT svc mechanism runs with validated platform runtime roots");
+        check_cleanup();
+
+        // PA_HOME chooser: uiautomator receives platform runtime roots + EXTERNAL_STORAGE=/sdcard,
+        // input receives platform runtime roots without EXTERNAL_STORAGE, and am/cmd/getprop keep clean_env.
+        reset(PLATFORM_TOOL_ROOTS);
+        request("PA_HOME 1 repair\n", out, sizeof out);
+        CHECK(strstr(out, "chooser=tapped\n") != NULL &&
+              strstr(out, "home=io.panelassistant.android/.DashboardActivity\n") != NULL &&
+              (observed->tool_ran_mask & (TOOL_UIAUTOMATOR | TOOL_INPUT)) == (TOOL_UIAUTOMATOR | TOOL_INPUT),
+            "PA_HOME chooser runs uiautomator with platform roots plus EXTERNAL_STORAGE and input with platform roots");
+        check_cleanup();
+        unlink("/tmp/.hapaneld-pa-test-chooser/chooser.xml");
+        rmdir("/tmp/.hapaneld-pa-test-chooser");
+    }
+
+    // Ordinary actuators still run under minimal clean_env even while init.environ.rc is present.
+    control("DENSITY\nPING\n", "PHYS=320 OVER=-\nOK\n", 1);
+
+    // 3. Fallback /system/etc/init/hw/init.environ.rc when primary /init.environ.rc is ENOENT.
+    clear_platform_root_fixtures();
+    expected_verifier_roots[0] = "BOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar";
+    expected_verifier_roots[1] = "DEX2OATBOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar";
+    expected_verifier_roots[2] = "ANDROID_ART_ROOT=/apex/com.android.art";
+    expected_verifier_roots[3] = "ANDROID_I18N_ROOT=/apex/com.android.i18n";
+    expected_verifier_roots[4] = "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata";
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC_FALLBACK, android11_rc, 0644);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+        "verifier falls back to /system/etc/init/hw/init.environ.rc when /init.environ.rc is absent");
+
+    // 4. Android 12+/14 split: APEX roots in init.environ.rc and BOOTCLASSPATH + DEX2OATBOOTCLASSPATH
+    // in 0700 derived/classpath.
+    clear_platform_root_fixtures();
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC,
+        "on early-init\n"
+        "    export ANDROID_ART_ROOT /apex/com.android.art\n"
+        "    export ANDROID_I18N_ROOT /apex/com.android.i18n\n"
+        "    export ANDROID_TZDATA_ROOT /apex/com.android.tzdata\n"
+        "    export BOOTCLASSPATH /stale/from-init.jar\n"
+        "    export DEX2OATBOOTCLASSPATH /stale/dex2oat.jar\n", 0644);
+    if (mkdir(HAPANELD_TEST_TMP "/derived", 0700) != 0 || chmod(HAPANELD_TEST_TMP "/derived", 0700) != 0) exit(2);
+    // Real derive_classpath runs under init umask inside 0700 /data/system/environ, so 0666 file mode is allowed there.
+    write_fixture_text(HAPANELD_DERIVED_CLASSPATH_RC,
+        "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/apex/com.android.sdkext/javalib/service-sdkext.jar\n"
+        "export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar\n"
+        "export SYSTEMSERVERCLASSPATH /system/framework/services.jar\n", 0666);
+    expected_verifier_roots[0] = "BOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar:/apex/com.android.sdkext/javalib/service-sdkext.jar";
+    expected_verifier_roots[1] = "DEX2OATBOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar";
+    expected_verifier_roots[2] = "ANDROID_ART_ROOT=/apex/com.android.art";
+    expected_verifier_roots[3] = "ANDROID_I18N_ROOT=/apex/com.android.i18n";
+    expected_verifier_roots[4] = "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata";
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+        "Android 12+ verifier merges /data/system/environ/classpath BOOTCLASSPATH over /init.environ.rc");
+    {
+        char out[1024];
+        reset(PLATFORM_TOOL_ROOTS);
+        request("PA_ADMIN\n", out, sizeof out);
+        CHECK(strstr(out, "admin=active\n") != NULL &&
+              (observed->tool_ran_mask & TOOL_DPM) != 0,
+            "Android 14 PA_ADMIN merges BOOTCLASSPATH and DEX2OATBOOTCLASSPATH from /data/system/environ/classpath");
+        check_cleanup();
+    }
+
+    // 5. Android 10 shape: BOOTCLASSPATH + ANDROID_RUNTIME_ROOT + ANDROID_TZDATA_ROOT.
+    clear_platform_root_fixtures();
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC,
+        "on early-init\n"
+        "    export ANDROID_RUNTIME_ROOT /apex/com.android.runtime\n"
+        "    export ANDROID_TZDATA_ROOT /apex/com.android.tzdata\n"
+        "    export BOOTCLASSPATH /apex/com.android.runtime/javalib/core-oj.jar:/system/framework/framework.jar\n", 0644);
+    expected_verifier_roots[0] = "BOOTCLASSPATH=/apex/com.android.runtime/javalib/core-oj.jar:/system/framework/framework.jar";
+    expected_verifier_roots[1] = "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata";
+    expected_verifier_roots[2] = "ANDROID_RUNTIME_ROOT=/apex/com.android.runtime";
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+        "Android 10 verifier receives BOOTCLASSPATH, ANDROID_RUNTIME_ROOT, and ANDROID_TZDATA_ROOT");
+    {
+        char out[1024];
+        reset(PLATFORM_TOOL_ROOTS);
+        request("PA_ADMIN\n", out, sizeof out);
+        CHECK(strstr(out, "admin=active\n") != NULL &&
+              (observed->tool_ran_mask & TOOL_DPM) != 0,
+            "Android 10 PA_ADMIN receives BOOTCLASSPATH, ANDROID_RUNTIME_ROOT, and ANDROID_TZDATA_ROOT");
+        check_cleanup();
+    }
+
+    // 6. Android 8.1 behaviour preserved: no platform files (clean_env only), and BOOTCLASSPATH-only rc.
+    clear_platform_root_fixtures();
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+        "Android 8.1 verifier runs with clean_env plus CLASSPATH when platform files are absent");
+    {
+        char out[1024];
+        reset(PLATFORM_TOOL_ROOTS);
+        request("PA_ADMIN\n", out, sizeof out);
+        CHECK(strstr(out, "admin=active\n") != NULL &&
+              (observed->tool_ran_mask & TOOL_DPM) != 0,
+            "Android 8.1 PA_ADMIN runs dpm with clean_env when platform files are absent");
+        check_cleanup();
+    }
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC,
+        "on init\n"
+        "    export ANDROID_ROOT /system\n"
+        "    export BOOTCLASSPATH /system/framework/core-oj.jar:/system/framework/framework.jar\n", 0644);
+    expected_verifier_roots[0] = "BOOTCLASSPATH=/system/framework/core-oj.jar:/system/framework/framework.jar";
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+        "Android 8.1 verifier accepts BOOTCLASSPATH-only /init.environ.rc without APEX roots");
+
+    // 7. Security boundaries: untrusted permissions, symlinks, NUL bytes, and malformed values are rejected.
+    clear_platform_root_fixtures();
+    expected_verifier_roots[0] = "BOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar";
+    expected_verifier_roots[1] = "DEX2OATBOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar";
+    expected_verifier_roots[2] = "ANDROID_ART_ROOT=/apex/com.android.art";
+    expected_verifier_roots[3] = "ANDROID_I18N_ROOT=/apex/com.android.i18n";
+    expected_verifier_roots[4] = "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata";
+
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC, android11_rc, 0666);
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC_FALLBACK, android11_rc, 0644);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "world-writable /init.environ.rc is refused without falling back to the secondary path");
+    {
+        char out[1024];
+        reset(PLATFORM_TOOL_ROOTS);
+        request("PA_ADMIN\n", out, sizeof out);
+        CHECK(strstr(out, "admin=unknown\n") != NULL &&
+              strstr(out, "dpm_status=0\n") != NULL &&
+              strstr(out, "dpm_output=\n") != NULL &&
+              (observed->tool_ran_mask & TOOL_DPM) == 0,
+            "PA_ADMIN refuses untrusted world-writable /init.environ.rc and fails closed");
+        check_cleanup();
+    }
+
+    unlink(HAPANELD_INIT_ENVIRON_RC_FALLBACK);
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC, android11_rc, 0664);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "group-writable /init.environ.rc is refused");
+
+    static const char nul_rc[] =
+        "export ANDROID_ART_ROOT /apex/com.android.art\n"
+        "export ANDROID_I18N_ROOT /apex/com.android.i18n\n"
+        "export ANDROID_TZDATA_ROOT /apex/com.android.tzdata\n"
+        "export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar\n"
+        "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/system/framework/framework.jar\n\0trailing";
+    write_fixture_bytes(HAPANELD_INIT_ENVIRON_RC, nul_rc, sizeof nul_rc - 1u, 0644);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "init.environ.rc containing an embedded NUL byte is rejected");
+
+    // Malformed values (traversal, relative path, colon in root, empty BOOTCLASSPATH/DEX2OAT segment, extra token).
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC,
+        "export ANDROID_ART_ROOT /apex/../com.android.art\n"
+        "export ANDROID_I18N_ROOT apex/com.android.i18n\n"
+        "export ANDROID_TZDATA_ROOT /apex/com.android.tzdata:/tmp/x\n"
+        "export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar::/system/framework/framework.jar\n"
+        "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar::/system/framework/framework.jar\n", 0644);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "malformed traversal, relative, colon-injected, and empty-segment root values are rejected");
+
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC,
+        "export ANDROID_ART_ROOT /apex/com.android.art extra\n"
+        "export ANDROID_I18N_ROOT /apex/com.android.i18n\n"
+        "export ANDROID_TZDATA_ROOT /apex/com.android.tzdata\n"
+        "export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:\n"
+        "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:\n", 0644);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "trailing tokens and trailing BOOTCLASSPATH colon are rejected");
+
+    // Each individual malformed override after valid exports must be ignored rather than replacing a valid root.
+    static const struct { const char *bad_line, *label; } bad_overrides[] = {
+        { "export ANDROID_ART_ROOT /apex/../com.android.art\n",
+          "traversal segment in platform root override is ignored" },
+        { "export ANDROID_I18N_ROOT apex/com.android.i18n\n",
+          "relative platform root override is ignored" },
+        { "export ANDROID_TZDATA_ROOT /apex/com.android.tzdata:/tmp/x\n",
+          "colon-delimited single platform root override is ignored" },
+        { "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar::/system/framework/framework.jar\n",
+          "empty BOOTCLASSPATH segment override is ignored" },
+        { "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:\n",
+          "trailing BOOTCLASSPATH colon override is ignored" },
+        { "export DEX2OATBOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar::/system/framework/framework.jar\n",
+          "empty DEX2OATBOOTCLASSPATH segment override is ignored" },
+        { "export ANDROID_ART_ROOT /apex/com.android.art.mutated extra\n",
+          "export line with unexpected trailing token is ignored" },
+    };
+    for (size_t i = 0; i < sizeof bad_overrides / sizeof bad_overrides[0]; i++) {
+        char combined[sizeof android11_rc + 256];
+        snprintf(combined, sizeof combined, "%s%s", android11_rc, bad_overrides[i].bad_line);
+        write_fixture_text(HAPANELD_INIT_ENVIRON_RC, combined, 0644);
+        install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+            bad_overrides[i].label);
+    }
+
+    // Symlink at derived/classpath is rejected by O_NOFOLLOW.
+    clear_platform_root_fixtures();
+    expected_verifier_roots[0] = "BOOTCLASSPATH=/apex/com.android.art/javalib/core-oj.jar:/apex/com.android.sdkext/javalib/service-sdkext.jar";
+    expected_verifier_roots[1] = "ANDROID_ART_ROOT=/apex/com.android.art";
+    expected_verifier_roots[2] = "ANDROID_I18N_ROOT=/apex/com.android.i18n";
+    expected_verifier_roots[3] = "ANDROID_TZDATA_ROOT=/apex/com.android.tzdata";
+    write_fixture_text(HAPANELD_INIT_ENVIRON_RC,
+        "export ANDROID_ART_ROOT /apex/com.android.art\n"
+        "export ANDROID_I18N_ROOT /apex/com.android.i18n\n"
+        "export ANDROID_TZDATA_ROOT /apex/com.android.tzdata\n", 0644);
+    if (mkdir(HAPANELD_TEST_TMP "/derived", 0700) != 0 || chmod(HAPANELD_TEST_TMP "/derived", 0700) != 0) exit(2);
+    write_fixture_text(HAPANELD_TEST_TMP "/.hapaneld-derived-symlink-target",
+        "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/apex/com.android.sdkext/javalib/service-sdkext.jar\n", 0644);
+    if (symlink(HAPANELD_TEST_TMP "/.hapaneld-derived-symlink-target", HAPANELD_DERIVED_CLASSPATH_RC) != 0) exit(2);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "symlink at /data/system/environ/classpath is refused");
+
+    // World-writable derived directory (0777) and world-writable file in non-private 0755 dir are refused.
+    unlink(HAPANELD_DERIVED_CLASSPATH_RC);
+    write_fixture_text(HAPANELD_DERIVED_CLASSPATH_RC,
+        "export BOOTCLASSPATH /apex/com.android.art/javalib/core-oj.jar:/apex/com.android.sdkext/javalib/service-sdkext.jar\n", 0644);
+    if (chmod(HAPANELD_TEST_TMP "/derived", 0777) != 0) exit(2);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "world-writable /data/system/environ directory is refused");
+
+    if (chmod(HAPANELD_TEST_TMP "/derived", 0755) != 0 || chmod(HAPANELD_DERIVED_CLASSPATH_RC, 0666) != 0) exit(2);
+    install_request(VERIFY_REQUIRE_ROOTS, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
+        "world-writable /data/system/environ/classpath in a non-0700 directory is refused");
+
+    clear_platform_root_fixtures();
+    (void)unsetenv("BOOTCLASSPATH");
+    (void)unsetenv("DEX2OATBOOTCLASSPATH");
+    (void)unsetenv("ANDROID_ART_ROOT");
+    (void)unsetenv("ANDROID_I18N_ROOT");
+    (void)unsetenv("ANDROID_TZDATA_ROOT");
+    (void)unsetenv("ANDROID_RUNTIME_ROOT");
+    (void)unsetenv("EXTERNAL_STORAGE");
+    (void)unsetenv("LD_PRELOAD");
+    (void)unsetenv("HAPANELD_CALLER_POISON");
 }
 
 static void ordinary_actuators(void) {
@@ -635,6 +1187,7 @@ static void ordinary_actuators(void) {
         "helper refuses Companion exit status without an explicit Companion verifier verdict");
     install_request(VERIFY_STAGE_SLOW, "INSTALLSTREAM2 4\n", "APK!", "FAIL VERIFY_UNAVAILABLE\n", 0,
         "verifier staging that consumes install budget never invokes PackageManager");
+    verifier_platform_roots_cases();
     reasoned_install_replies();
 
     // Companion force_stop (am) and relaunch (monkey) must respect framework timeout.

@@ -7,7 +7,9 @@ import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.setDashboardDebugging
 import io.panelassistant.android.Config
+import io.panelassistant.android.isValidPanelBootIdentity
 import io.panelassistant.android.kernelBootIdentity
+import io.panelassistant.android.panelBootIdentity
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.HelperAdbState
 import io.panelassistant.android.util.GuardDbMaintenance
@@ -61,16 +63,13 @@ class AdbController internal constructor(
     private val reconcileRetirement: (GuardDbMaintenanceProtocol.AppRetireTicket, String) -> Boolean =
         GuardDbMaintenance.client::fenceAppRetireTicket,
     private val helperOwnsAdb: () -> Boolean = ManagedNetworkAdb::ownsRuntime,
+    private val bootIdentity: () -> String? = ::kernelBootIdentity,
 ) {
     constructor(context: Context, config: Config) : this(
         config = config,
-        disableMarker = NetworkAdbDisableTransitionMarker(
-            context.applicationContext.noBackupFilesDir.resolve(NETWORK_ADB_DISABLE_MARKER_FILE),
-        ),
-        managedOff = {
-            io.panelassistant.android.panelassistant.RootLocalAdbEndpoint().state()
-                ?.managedOff == true
-        },
+        disableMarker = NetworkAdbDisableTransitionMarker(context.applicationContext.noBackupFilesDir.resolve(NETWORK_ADB_DISABLE_MARKER_FILE)),
+        managedOff = { io.panelassistant.android.panelassistant.RootLocalAdbEndpoint().state()?.managedOff == true },
+        bootIdentity = { panelBootIdentity(context.applicationContext) },
     )
 
     /** Root present — required to set the props and restart adbd. */
@@ -128,9 +127,7 @@ class AdbController internal constructor(
         }
     }
 
-    private fun replacementBootIdentity(): String? = kernelBootIdentity()
-        ?: root.runOutputIsolatedBounded("cat /proc/sys/kernel/random/boot_id", 64L, 1_000L)?.trim()
-            ?.takeIf(::validUuid)
+    private fun replacementBootIdentity(): String? = bootIdentity()?.takeIf(::isValidPanelBootIdentity)
 
     private fun validUuid(value: String): Boolean =
         runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)

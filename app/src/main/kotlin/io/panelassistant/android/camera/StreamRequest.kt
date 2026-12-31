@@ -1,5 +1,7 @@
 package io.panelassistant.android.camera
 
+import io.panelassistant.android.config.SettingsRegistry
+
 /**
  * What a stream URL asked for — `rtsp://<panel>:8554/live?res=720p&fps=15&kbps=2000`. Unrecognised
  * parameters and unparsable values are ignored, and an omitted one takes the configured value.
@@ -27,8 +29,8 @@ data class StreamRequest(val resolution: CameraResolution? = null, val fps: Int?
         defaultKbps: Int,
     ): Bound = Bound(
         resolution = resolution ?: defaultResolution,
-        fps = (fps ?: defaultFps).coerceIn(MIN_FPS, MAX_FPS),
-        kbps = (kbps ?: defaultKbps).coerceIn(MIN_KBPS, MAX_KBPS),
+        fps = (fps ?: defaultFps).coerceIn(range("camera_fps")),
+        kbps = (kbps ?: defaultKbps).coerceIn(range("camera_kbps")),
     )
 
     data class Bound(val resolution: CameraResolution, val fps: Int, val kbps: Int) {
@@ -36,13 +38,7 @@ data class StreamRequest(val resolution: CameraResolution? = null, val fps: Int?
     }
 
     companion object {
-        const val MIN_FPS = 1
-        const val MAX_FPS = 30
-        /** The registry floor for the bitrate setting; below this H.264 at any size is not a picture. */
-        const val MIN_KBPS = 250
-
-        /** The registry ceiling for the bitrate setting; the product's bound, not an operator's. */
-        const val MAX_KBPS = 8_000
+        private fun range(key: String): IntRange = requireNotNull(SettingsRegistry.spec(key)).intRange
 
         fun parse(query: Map<String, String>): StreamRequest = StreamRequest(
             resolution = CameraResolution.parse(query["res"]),

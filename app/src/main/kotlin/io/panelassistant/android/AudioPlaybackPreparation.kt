@@ -22,7 +22,10 @@ internal interface AudioPlaybackPreparation {
 }
 
 /** Decodes through EOS and adds actual silent frames so speaker drain cannot eat the last syllable. */
-internal class AndroidPcmAudioPreparation : AudioPlaybackPreparation {
+internal class AndroidPcmAudioPreparation(
+    /** A compressed sound longer than this is copied as it is: decoding it all first would delay its start. */
+    private val maxDecodeUs: Long = Long.MAX_VALUE,
+) : AudioPlaybackPreparation {
     private val cancelled = AtomicBoolean(false)
 
     override fun cancel() { cancelled.set(true) }
@@ -47,6 +50,12 @@ internal class AndroidPcmAudioPreparation : AudioPlaybackPreparation {
             } ?: throw IOException("media contains no audio track")
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
+            if (format.getString(MediaFormat.KEY_MIME) != "audio/raw" &&
+                format.containsKey(MediaFormat.KEY_DURATION) && format.getLong(MediaFormat.KEY_DURATION) > maxDecodeUs
+            ) {
+                source.copyTo(destination, overwrite = true)
+                return@withContext
+            }
             fun openWriter(output: MediaFormat): PcmTailWaveWriter {
                 val encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                     output.getInteger(MediaFormat.KEY_PCM_ENCODING)

@@ -3,9 +3,9 @@ package io.panelassistant.android
 import android.content.Context
 import io.panelassistant.android.control.SystemController
 import io.panelassistant.android.device.DeviceProfile
-import io.panelassistant.android.platform.AndroidScreenPower
 import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.VendorSoftwareMonitor
+import io.panelassistant.android.platform.observeDeviceAdminActive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
@@ -63,14 +63,14 @@ internal class ServiceVendorSoftware(
         worker.start()
     }
 
-    private companion object {
-        const val RETRY_DELAY_MS = 1_000L
+    internal companion object {
+        private const val RETRY_DELAY_MS = 1_000L
 
         /**
          * The read-only self-checks after a change: the installer's HOME proof, active device admin,
          * and which profile the panel resolved.
          */
-        fun checks(
+        internal fun checks(
             context: Context,
             profile: () -> DeviceProfile,
             system: () -> SystemController,
@@ -84,11 +84,17 @@ internal class ServiceVendorSoftware(
                 )
                 if (proof.state == "ready") "ok" else "${proof.state}: ${proof.reason}"
             })
-            put("admin", result { if (AndroidScreenPower(context).isDeviceAdminActive()) "ok" else "inactive" })
+            put("admin", result {
+                when (observeDeviceAdminActive(context)) {
+                    true -> "ok"
+                    false -> if (profile().screenOff.usesDeviceAdmin) "inactive" else "not_needed"
+                    null -> "unknown"
+                }
+            })
             put("profile", result { profile().id })
         }
 
-        fun result(read: () -> String): String =
+        private fun result(read: () -> String): String =
             runCatching(read).getOrElse { "failed: ${it.javaClass.simpleName}" }
     }
 }

@@ -91,15 +91,14 @@ NoiseSession& NoiseSession::operator=(NoiseSession&& other) noexcept {
 
 /// @brief Allocate and configure a KKpsk2 responder handshakestate.
 /// Returns nullptr on any error; the caller must free on failure.
-static NoiseHandshakeState* build_responder_hs(const std::string& suite_name,
-                                               const uint8_t* local_priv, const uint8_t* remote_pub,
-                                               const uint8_t* prologue, size_t prologue_len,
-                                               const uint8_t* psk) {
+static NoiseHandshakeState* build_responder_hs(const char* suite_name, const uint8_t* local_priv,
+                                               const uint8_t* remote_pub, const uint8_t* prologue,
+                                               size_t prologue_len, const uint8_t* psk) {
     NoiseHandshakeState* hs = nullptr;
-    const int err = noise_handshakestate_new_by_name(&hs, suite_name.c_str(), NOISE_ROLE_RESPONDER);
+    const int err = noise_handshakestate_new_by_name(&hs, suite_name, NOISE_ROLE_RESPONDER);
     if (err != NOISE_ERROR_NONE) {
         SS_LOGE(TAG, "noise_handshakestate_new_by_name failed for suite %s (error 0x%04x)",
-                suite_name.c_str(), err);
+                suite_name, err);
         return nullptr;
     }
 
@@ -153,7 +152,7 @@ static NoiseHandshakeState* build_responder_hs(const std::string& suite_name,
 // Factory
 // ============================================================================
 
-std::optional<NoiseSession> NoiseSession::as_responder(const std::string& suite_name,
+std::optional<NoiseSession> NoiseSession::as_responder(const char* suite_name,
                                                        const uint8_t* local_priv,
                                                        const uint8_t* remote_pub,
                                                        const uint8_t* prologue, size_t prologue_len,
@@ -173,37 +172,28 @@ std::optional<NoiseSession> NoiseSession::as_responder(const std::string& suite_
 // Handshake
 // ============================================================================
 
-std::vector<uint8_t> NoiseSession::read_msg1(const uint8_t* msg1_bytes, size_t msg1_len) {
+std::optional<size_t> NoiseSession::read_msg1(std::span<uint8_t> msg1, std::span<uint8_t> payload) {
     if (!this->hs_) {
         SS_LOGE(TAG, "read_msg1: handshake state is null");
-        return {};
+        return std::nullopt;
     }
 
     if (noise_handshakestate_get_action(this->hs_) != NOISE_ACTION_READ_MESSAGE) {
         SS_LOGE(TAG, "read_msg1: unexpected handshake action (not READ_MESSAGE)");
-        return {};
+        return std::nullopt;
     }
-
-    // Payload buffer large enough for any handshake payload; see
-    // MAX_HANDSHAKE_MESSAGE_BYTES in crypto/constants.h.
-    std::vector<uint8_t> payload_buf(MAX_HANDSHAKE_MESSAGE_BYTES);
-
-    // Input buffer: noise-c needs a mutable copy
-    std::vector<uint8_t> in_buf(msg1_bytes, msg1_bytes + msg1_len);
 
     NoiseBuffer msg_in;
     NoiseBuffer payload_out;
-    noise_buffer_set_input(msg_in, in_buf.data(), in_buf.size());
-    noise_buffer_set_output(payload_out, payload_buf.data(), payload_buf.size());
+    noise_buffer_set_input(msg_in, msg1.data(), msg1.size());
+    noise_buffer_set_output(payload_out, payload.data(), payload.size());
 
     int err = noise_handshakestate_read_message(this->hs_, &msg_in, &payload_out);
     if (err != NOISE_ERROR_NONE) {
         SS_LOGW(TAG, "read_msg1: noise_handshakestate_read_message failed (err=%d)", err);
-        return {};
+        return std::nullopt;
     }
-
-    payload_buf.resize(payload_out.size);
-    return payload_buf;
+    return payload_out.size;
 }
 
 bool NoiseSession::set_psk(const uint8_t* psk) {
@@ -221,7 +211,7 @@ bool NoiseSession::set_psk(const uint8_t* psk) {
     return true;
 }
 
-bool NoiseSession::write_msg2_and_split(std::vector<uint8_t>& msg2_out) {
+bool NoiseSession::write_msg2_and_split(NoiseMsg2& msg2_out) {
     if (!this->hs_) {
         SS_LOGE(TAG, "write_msg2_and_split: handshake state is null");
         return false;
@@ -234,12 +224,9 @@ bool NoiseSession::write_msg2_and_split(std::vector<uint8_t>& msg2_out) {
 
     // msg2 plaintext payload: `{}` (2 bytes UTF-8)
     const uint8_t msg2_payload[] = {'{', '}'};
+    static_assert(NOISE_MSG2_BYTES == X25519_KEY_SIZE + sizeof(msg2_payload) + AEAD_TAG_SIZE);
     NoiseBuffer payload_in;
     noise_buffer_set_input(payload_in, const_cast<uint8_t*>(msg2_payload), sizeof(msg2_payload));
-
-    // Output buffer: handshake message 2 is small; see MAX_HANDSHAKE_MESSAGE_BYTES in
-    // crypto/constants.h.
-    msg2_out.resize(MAX_HANDSHAKE_MESSAGE_BYTES);
 
     NoiseBuffer msg_out;
     noise_buffer_set_output(msg_out, msg2_out.data(), msg2_out.size());
@@ -250,7 +237,6 @@ bool NoiseSession::write_msg2_and_split(std::vector<uint8_t>& msg2_out) {
                 err);
         return false;
     }
-    msg2_out.resize(msg_out.size);
 
     if (noise_handshakestate_get_action(this->hs_) != NOISE_ACTION_SPLIT) {
         SS_LOGE(TAG, "write_msg2_and_split: expected SPLIT action after write, got %d",
@@ -302,10 +288,10 @@ size_t NoiseSession::encrypt(uint8_t* plaintext, size_t len, size_t capacity) {
     return buf.size;
 }
 
-size_t NoiseSession::decrypt(uint8_t* ciphertext, size_t len) {
+std::optional<size_t> NoiseSession::decrypt(uint8_t* ciphertext, size_t len) {
     if (!this->recv_cipher_) {
         SS_LOGE(TAG, "decrypt: transport not ready");
-        return 0;
+        return std::nullopt;
     }
 
     NoiseBuffer buf;
@@ -313,7 +299,7 @@ size_t NoiseSession::decrypt(uint8_t* ciphertext, size_t len) {
     int err = noise_cipherstate_decrypt(this->recv_cipher_, &buf);
     if (err != NOISE_ERROR_NONE) {
         SS_LOGW(TAG, "decrypt: noise_cipherstate_decrypt failed (err=%d)", err);
-        return 0;
+        return std::nullopt;
     }
     return buf.size;
 }

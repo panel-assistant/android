@@ -11,8 +11,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.nio.ByteBuffer
-import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -23,6 +23,12 @@ internal interface SendspinApi {
     fun clientId(handle: Long): String
     fun connect(handle: Long, url: String)
     fun loop(handle: Long)
+
+    /** Loop thread only: returns once [loop] has work or [wake] is called, or after [timeoutMs]. */
+    fun awaitWork(handle: Long, timeoutMs: Int)
+
+    /** Ends [awaitWork] and [takeOutbound], or the next call of each if none is waiting. */
+    fun wake(handle: Long)
     fun nextEvent(handle: Long): Int
 
     /** Inbound receive timestamp of the event just popped on the loop thread. */
@@ -34,7 +40,7 @@ internal interface SendspinApi {
     fun destroy(handle: Long)
     fun writeRecord(stateDir: String, serverId: String, psk: ByteArray): Boolean
 
-    /** The library's next request: `[type, transport id (4 bytes, big-endian), payload]`, or null after [timeoutMs]. */
+    /** The library's next request: `[type, transport id (4 bytes, big-endian), payload]`, or null after [timeoutMs] or a [wake]. */
     fun takeOutbound(handle: Long, timeoutMs: Int): ByteArray?
 
     /** The connection [transportId] opened, received a message or closed ([type]: OPEN, TEXT, BINARY, CLOSE). */
@@ -58,6 +64,8 @@ internal object SendspinNative : SendspinApi {
     @JvmStatic external fun nClientId(handle: Long): String
     @JvmStatic external fun nConnect(handle: Long, url: String)
     @JvmStatic external fun nLoop(handle: Long)
+    @JvmStatic external fun nAwaitWork(handle: Long, timeoutMs: Int)
+    @JvmStatic external fun nWake(handle: Long)
     @JvmStatic external fun nNextEvent(handle: Long): Int
     @JvmStatic external fun nLastEventReceivedUs(handle: Long): Long
     @JvmStatic external fun nServerId(handle: Long): String?
@@ -74,6 +82,8 @@ internal object SendspinNative : SendspinApi {
     override fun clientId(handle: Long) = nClientId(handle)
     override fun connect(handle: Long, url: String) = nConnect(handle, url)
     override fun loop(handle: Long) = nLoop(handle)
+    override fun awaitWork(handle: Long, timeoutMs: Int) = nAwaitWork(handle, timeoutMs)
+    override fun wake(handle: Long) = nWake(handle)
     override fun nextEvent(handle: Long) = nNextEvent(handle)
     override fun lastEventReceivedUs(handle: Long) = nLastEventReceivedUs(handle)
     override fun serverId(handle: Long) = nServerId(handle)
@@ -88,8 +98,6 @@ internal object SendspinNative : SendspinApi {
 
     const val EVENT_STREAM_START = 1
     const val EVENT_STREAM_END = 2
-    const val EVENT_TRUST_USER = 3
-    const val EVENT_TRUST_NONE = 4
 
     /** Bridge request and delivery types (`transport/bridge.h`). */
     const val OPEN = 1
@@ -206,8 +214,19 @@ internal class PresentationClock(private val rate: Int) {
     }
 }
 
-/** [VoiceOutput] on an [AudioTrack] with the attributes today's speech uses, so the same volume applies. */
-internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
+/**
+ * [VoiceOutput] on an [AudioTrack] with the attributes today's speech uses, so the same volume applies.
+ *
+ * Android starts a track only once its buffer is full, so by default the sound begins a whole buffer late.
+ * With [startMs] it begins once that much is written, and the buffer, at least [bufferMs], opens up afterwards.
+ */
+internal class AudioTrackOutput(
+    rate: Int,
+    channels: Int,
+    bufferMs: Int = 100,
+    startMs: Int? = null,
+    private val gain: () -> Float = io.panelassistant.android.audio.SpeechGain::forStream,
+) : VoiceOutput {
     private val stamp = AudioTimestamp()
     private val clock = PresentationClock(rate)
     private val track: AudioTrack = run {
@@ -226,17 +245,28 @@ internal class AudioTrackOutput(rate: Int, channels: Int) : VoiceOutput {
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
-            .setBufferSizeInBytes(maxOf(minBuffer, rate / 10 * channels * 2))
+            .setBufferSizeInBytes(maxOf(minBuffer, rate / 10 * channels * 2 * bufferMs / 100))
             .build()
+    }
+    /** The whole buffer, until it has been opened up. */
+    private var held: Int? = startMs?.let {
+        val whole = track.bufferSizeInFrames
+        track.setBufferSizeInFrames(rate * it / 1_000)
+        whole
     }
 
     override fun play() {
         // Streamed replies and announcements follow adaptive volume, read as each starts; chimes do not.
-        track.setVolume(io.panelassistant.android.audio.SpeechGain.forStream())
+        track.setVolume(gain())
         track.play()
     }
-    override fun write(data: ByteArray, offset: Int, length: Int) =
-        track.write(data, offset, length, AudioTrack.WRITE_NON_BLOCKING)
+    override fun write(data: ByteArray, offset: Int, length: Int): Int {
+        held?.takeIf { playedFrames() > 0 }?.let {
+            track.setBufferSizeInFrames(it)
+            held = null
+        }
+        return track.write(data, offset, length, AudioTrack.WRITE_NON_BLOCKING)
+    }
     override fun pause() = track.pause()
     override fun flush() = track.flush()
     override fun stop() = track.stop()
@@ -275,8 +305,16 @@ internal class VoiceStreamPlayer(
     private val native: SendspinApi = SendspinNative,
     private val openOutput: (rate: Int, channels: Int) -> VoiceOutput = ::AudioTrackOutput,
     private val writerJoinMs: Long = WRITER_JOIN_MS,
+    /** Whether the speaker can be heard at all: not muted, and neither the volume nor the speech gain at zero. */
+    private val audible: () -> Boolean = { true },
 ) : PanelAssistantVoiceStreamPeer {
-    private val loop = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "sendspin-loop") }
+    /**
+     * One task at a time, each running a native client from start to stop. Its thread ends when no task is
+     * left, so a player whose service has gone keeps none.
+     */
+    private val loop = ThreadPoolExecutor(1, 1, LOOP_IDLE_MS, TimeUnit.MILLISECONDS, LinkedBlockingQueue()) { runnable ->
+        Thread(runnable, "sendspin-loop")
+    }.apply { allowCoreThreadTimeOut(true) }
 
     /** Bumped by every [open] and [close]; a session's loop runs while the value it started with is current. */
     private val session = AtomicLong()
@@ -293,13 +331,18 @@ internal class VoiceStreamPlayer(
 
     private class Inbound(val text: Boolean, val data: ByteArray, val receiveUs: Long)
 
-    private class OutputPermission(val streamId: String)
+    /** [broadcast]: a person is speaking on this stream, so a quiet voice is lifted. */
+    private class OutputPermission(val streamId: String, val broadcast: Boolean)
 
     private class InboundSession {
         val frames = LinkedBlockingQueue<Inbound>()
+
+        /** The native client, once created, so [wake] can reach it; guarded by [streams]. */
+        var handle: SendspinHandle? = null
         private val owners = ArrayDeque<FrameOwner>()
         private val pendingRetirements = LinkedHashSet<String>()
         private val declinedOutputs = LinkedHashSet<String>()
+        private val silentOutputs = LinkedHashSet<String>()
         var pendingPermission: OutputPermission? = null
         var outputPermission: OutputPermission? = null
         private var lastReceiveUs = 0L
@@ -330,6 +373,13 @@ internal class VoiceStreamPlayer(
         }
 
         fun outputDeclined(streamId: String): Boolean = streamId in declinedOutputs
+
+        fun openedSilent(streamId: String) {
+            silentOutputs.add(streamId)
+            if (silentOutputs.size > STREAM_HISTORY_SIZE) silentOutputs.remove(silentOutputs.first())
+        }
+
+        fun outputSilent(streamId: String): Boolean = streamId in silentOutputs
 
         fun nativeEnded(streamId: String): Boolean = owners.lastOrNull { it.streamId == streamId }?.ended == true
 
@@ -387,12 +437,15 @@ internal class VoiceStreamPlayer(
     override fun open(grant: PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (frame: ByteArray, text: Boolean) -> Unit) {
         if (!native.available) return
         val incoming = InboundSession()
+        val replaced: InboundSession?
         val mine = synchronized(streams) {
             streams.forEach { it.abort() }
+            replaced = inbound
             inbound = incoming
             muted = false
             session.incrementAndGet()
         }
+        wake(replaced)
         loop.execute { runSession(mine, grant, incoming, closed, send) }
     }
 
@@ -406,12 +459,12 @@ internal class VoiceStreamPlayer(
         synchronized(streams) { inbound?.receive(text, frame, native.nowUs(), streamId, attributed) }
     }
 
-    override fun permitOutput(streamId: String): () -> Unit {
-        val permission = OutputPermission(streamId)
-        synchronized(streams) {
-            val incoming = inbound
-            if (incoming != null && !incoming.outputDeclined(streamId)) incoming.pendingPermission = permission
+    override fun permitOutput(streamId: String, broadcast: Boolean): () -> Unit {
+        val permission = OutputPermission(streamId, broadcast)
+        val permitted = synchronized(streams) {
+            inbound?.takeUnless { it.outputDeclined(streamId) }?.also { it.pendingPermission = permission }
         }
+        wake(permitted)
         return {
             synchronized(streams) {
                 inbound?.let {
@@ -424,6 +477,9 @@ internal class VoiceStreamPlayer(
 
     override fun outputDeclined(streamId: String): Boolean =
         synchronized(streams) { inbound?.outputDeclined(streamId) != false }
+
+    override fun outputSilent(streamId: String): Boolean =
+        synchronized(streams) { inbound?.outputSilent(streamId) == true }
 
     override fun nativeEnded(streamId: String): Boolean =
         synchronized(streams) { inbound?.nativeEnded(streamId) == true }
@@ -485,11 +541,27 @@ internal class VoiceStreamPlayer(
     }
 
     override fun close() {
-        synchronized(streams) {
+        val closing = synchronized(streams) {
             streams.forEach { it.abort() }
             session.incrementAndGet()
-            inbound = null
+            inbound.also { inbound = null }
         }
+        wake(closing)
+    }
+
+    /**
+     * Makes [target]'s loop look again at the session number and the output permission. Not called under
+     * [streams]. Without a client there is nothing to wake: its loop has yet to make its first check.
+     */
+    private fun wake(target: InboundSession?) {
+        val handle = synchronized(streams) { target?.handle }
+        handle?.call(Unit) { native.wake(it) }
+    }
+
+    /** With nobody to read its frames the session takes none, and a reply is told its output is declined. */
+    private fun notStarted(mine: Long, why: String) {
+        Log.w(TAG, why)
+        synchronized(streams) { if (session.get() == mine) inbound = null }
     }
 
     private fun runSession(mine: Long, grant: PanelAssistantVoiceStreamGrant, incoming: InboundSession, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) {
@@ -500,16 +572,11 @@ internal class VoiceStreamPlayer(
         } finally {
             psk.fill(0)
         }
-        if (!written) {
-            Log.w(TAG, "voice stream pairing record was not stored")
-            return
-        }
+        if (!written) return notStarted(mine, "voice stream pairing record was not stored")
         val raw = native.create(stateDir.path, name(), softwareVersion, REQUIRED_LEAD_MS)
-        if (raw == 0L) {
-            Log.w(TAG, "voice stream client did not start")
-            return
-        }
+        if (raw == 0L) return notStarted(mine, "voice stream client did not start")
         val handle = SendspinHandle(raw, native::destroy)
+        synchronized(streams) { incoming.handle = handle }
         var verified = false
         val link = SessionLink(handle, mine, incoming.frames, closed, send)
         try {
@@ -570,8 +637,6 @@ internal class VoiceStreamPlayer(
                             }
                             current = null
                         }
-                        SendspinNative.EVENT_TRUST_USER -> Log.i(TAG, "voice stream paired with Panel Assistant")
-                        SendspinNative.EVENT_TRUST_NONE -> Log.w(TAG, "voice stream reached an unpaired server")
                     }
                 }
                 if (!verified) {
@@ -585,7 +650,8 @@ internal class VoiceStreamPlayer(
                         Log.i(TAG, "voice stream connected")
                     }
                 }
-                Thread.sleep(if (current != null) STREAMING_LOOP_MS else IDLE_LOOP_MS)
+                // Reaching the server is not signalled, so that alone is polled for.
+                native.awaitWork(raw, if (verified) IDLE_WAIT_MS else VERIFY_POLL_MS)
             }
         } catch (error: Throwable) {
             Log.w(TAG, "voice stream session failed: ${error.javaClass.simpleName}")
@@ -621,11 +687,12 @@ internal class VoiceStreamPlayer(
         private val send: (ByteArray, Boolean) -> Unit,
     ) {
         @Volatile private var transportId = 0
-        private val live get() = session.get() == mine
+        @Volatile private var stopped = false
+        private val live get() = !stopped && session.get() == mine
 
         private val outbound = Thread({
             while (live) {
-                val request = handle.call(null) { native.takeOutbound(it, TAKE_TIMEOUT_MS) } ?: continue
+                val request = handle.call(null) { native.takeOutbound(it, IDLE_WAIT_MS) } ?: continue
                 if (request.size < HEADER_BYTES) continue
                 val type = request[0].toInt()
                 val id = ((request[1].toInt() and 0xFF) shl 24) or ((request[2].toInt() and 0xFF) shl 16) or
@@ -651,7 +718,7 @@ internal class VoiceStreamPlayer(
         private val inbound = Thread({
             try {
                 while (live) {
-                    val frame = queue.poll(TAKE_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS) ?: continue
+                    val frame = queue.take()
                     val id = transportId
                     if (id == 0) {
                         Log.w(TAG, "voice stream frame before the connection opened; not delivered")
@@ -670,8 +737,10 @@ internal class VoiceStreamPlayer(
             inbound.start()
         }
 
-        /** Called once the session is no longer current: both threads leave within one poll. */
+        /** Ends both threads. Called before the client is destroyed, which waits for the outbound call. */
         fun stop() {
+            stopped = true
+            handle.call(Unit) { native.wake(it) }
             inbound.interrupt()
             outbound.join(writerJoinMs)
             inbound.join(writerJoinMs)
@@ -700,6 +769,7 @@ internal class VoiceStreamPlayer(
 
         // Reserve before opening the track, so retirement also fences a factory call already in flight.
         @Volatile private var outputPending = false
+        private var lift: BroadcastLift? = null
 
         private val retired get() = silenced || aborted
         // Read under streams so permission, reservation and retirement are ordered together.
@@ -731,6 +801,7 @@ internal class VoiceStreamPlayer(
                     // Keep this read buffered until the lane permits this stream and earlier writers release output.
                     val earlierOutput = streams.asSequence().takeWhile { it !== this }.any { it.canOwnOutput }
                     if (outputPermitted && !earlierOutput) {
+                        if (streamId != null && channels == 1 && inbound?.outputPermission?.broadcast == true) lift = BroadcastLift(rate)
                         outputPending = true
                         return true
                     }
@@ -770,6 +841,9 @@ internal class VoiceStreamPlayer(
                         synchronized(outputStart) {
                             if (!silenced && !aborted) speaker.play()
                         }
+                        if (streamId != null && !runCatching(audible).getOrDefault(true)) {
+                            synchronized(streams) { if (session.get() == sessionId) inbound?.openedSilent(streamId) }
+                        }
                     }
                     if (silenced) {
                         output?.let { releaseOutput(it, discard = true) }
@@ -788,6 +862,7 @@ internal class VoiceStreamPlayer(
                     val speaker = output ?: break
                     buffer.get(bytes, 0, read)
                     buffer.clear()
+                    lift?.apply(bytes, read)
                     val audible = !silent(bytes, read)
                     if (timed || audible) {
                         val count = writeFully(speaker, bytes, read)
@@ -870,8 +945,10 @@ internal class VoiceStreamPlayer(
         private const val CLIENT_ID_CHARS = 43
         private const val READ_WAIT_MS = 2
         private const val WRITE_POLL_MS = 2L
-        private const val STREAMING_LOOP_MS = 10L
-        private const val IDLE_LOOP_MS = 50L
+        private const val VERIFY_POLL_MS = 50
+
+        /** Work and stops end these waits at once; this only bounds what a full native event ring could drop. */
+        private const val IDLE_WAIT_MS = 10_000
         private const val TAIL_MS = 200
 
         /**
@@ -886,16 +963,17 @@ internal class VoiceStreamPlayer(
         private const val DRAIN_LIMIT_MS = 1_500L
         private const val LOCAL_END_LIMIT_MS = DRAIN_LIMIT_MS * 2
         private const val DRAIN_POLL_MS = 10L
+        private const val LOOP_IDLE_MS = 10L
         private const val WRITER_JOIN_MS = 2_000L
-        private const val TAKE_TIMEOUT_MS = 100
         private const val HEADER_BYTES = 5
         private const val STREAM_HISTORY_SIZE = 64
 
         /** The service's player: state beside the app's files, named for the device. */
-        fun forService(context: android.content.Context, softwareVersion: String) = VoiceStreamPlayer(
+        fun forService(context: android.content.Context, softwareVersion: String, audible: () -> Boolean) = VoiceStreamPlayer(
             stateDir = File(context.filesDir, "sendspin"),
             name = { android.os.Build.MODEL.orEmpty().ifBlank { "Panel" } },
             softwareVersion = softwareVersion,
+            audible = audible,
         )
     }
 }

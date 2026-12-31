@@ -2,6 +2,7 @@ package io.panelassistant.android
 
 import android.content.Context
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import io.panelassistant.android.dashboard.EntityLearningProtocol
@@ -29,7 +30,9 @@ internal class DashboardSubstituteChip private constructor(
             chip.hide()
             return
         }
+        val said = chip.view.contentDescription?.takeIf { chip.view.visibility == View.VISIBLE }
         chip.show(title, formatNamedTemplate(detail, mapOf("configured" to configuredPath.trim(), "shown" to shown)))
+        if (chip.view.contentDescription != said) chip.view.announceForAccessibility(chip.view.contentDescription)
     }
 
     fun detach() {
@@ -43,7 +46,7 @@ internal class DashboardSubstituteChip private constructor(
             val config = runCatching { Config(context) }.getOrNull()
             val strings = CatalogueLoader.assets(context).strings(CatalogueLoader.nativeLocale(config?.uiLanguage))
             val chip = CompactNotice(context, config?.dashboardThemeDark ?: true, inline = false, onDismiss = null)
-            chip.detail.maxLines = 2
+            chip.detail.maxLines = 3
             val margin = (12 * context.resources.displayMetrics.density).toInt()
             root.addView(
                 chip.view,

@@ -6,14 +6,21 @@ import android.os.Handler
 import android.os.Looper
 import io.panelassistant.android.media.AudioPlaybackRun
 import io.panelassistant.android.media.AudioPlaybackRunFactory
+import io.panelassistant.android.media.MediaStream
+import io.panelassistant.android.media.MediaStreamFactory
 import io.panelassistant.android.media.NotificationAudioRoute
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.closeBody
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -31,6 +38,13 @@ import kotlin.coroutines.resumeWithException
 /** Builds one resource-owned URL download and speaker playback run per accepted announcement. */
 object AudioPlayer {
     internal const val MAX_AUDIO_BYTES = 32L * 1024L * 1024L
+
+    /** Larger media streams directly: fetching all of it first would delay its start. */
+    internal const val MAX_SHORT_MEDIA_BYTES = 2L * 1024L * 1024L
+    private const val SHORT_MEDIA_TIMEOUT_MS = 15_000L
+
+    /** An NSPanel Pro decodes MP3 at about five times playing speed, so this is at most three seconds' wait. */
+    private const val MAX_MEDIA_DECODE_US = 15_000_000L
     internal const val TEMP_PREFIX = "ha-paneld-audio-"
     internal const val TEMP_SUFFIX = ".media"
 
@@ -91,6 +105,35 @@ object AudioPlayer {
         }
     }
 
+    /** Home Assistant's media: a short sound from a prepared copy, everything else straight from its URL. */
+    internal fun mediaStreams(cacheDir: File, scope: CoroutineScope, post: (() -> Unit) -> Unit) = MediaStreamFactory { url, onPrepared, onEnded ->
+        PreparedMediaStream(
+            scope = scope,
+            createRun = { clip ->
+                DownloadedAudioRun(
+                    url = url,
+                    createTemp = { File.createTempFile(TEMP_PREFIX, TEMP_SUFFIX, cacheDir) },
+                    transfer = HttpAudioTransfer(
+                        MAX_SHORT_MEDIA_BYTES,
+                        downloadTimeoutMs = SHORT_MEDIA_TIMEOUT_MS,
+                        requireLength = !isGeneratedSpeech(url),
+                    ),
+                    clip = clip,
+                    preparation = AndroidPcmAudioPreparation(MAX_MEDIA_DECODE_US),
+                )
+            },
+            open = ::AndroidMediaStream,
+            url = url,
+            onPrepared = onPrepared,
+            onEnded = onEnded,
+            post = post,
+        )
+    }
+
+    /** Home Assistant sends speech as it is made, so its length is not declared; it always ends. */
+    internal fun isGeneratedSpeech(url: String): Boolean =
+        runCatching { URL(url).path.contains("/api/tts_proxy/") }.getOrDefault(false)
+
     internal fun cleanupStale(cacheDir: File): Int {
         val stale = cacheDir.listFiles { file ->
             file.isFile && file.name.startsWith(TEMP_PREFIX) && file.name.endsWith(TEMP_SUFFIX)
@@ -119,9 +162,11 @@ internal class DownloadedAudioRun(
     private val preparation: AudioPlaybackPreparation? = null,
 ) : AudioPlaybackRun {
     override suspend fun execute() {
-        val file = withContext(dispatcher) { createTemp() }
+        // Set where the file is made: a run stopped at that moment never gets it back, but must still delete it.
+        var temp: File? = null
         var prepared: File? = null
         try {
+            val file = withContext(dispatcher) { createTemp().also { temp = it } }
             withContext(dispatcher) { transfer.download(url, file) }
             coroutineContext.ensureActive()
             if (preparation != null) {
@@ -138,7 +183,7 @@ internal class DownloadedAudioRun(
                 runCatching { transfer.close() }
                 runCatching { clip.close() }
                 prepared?.delete()
-                file.delete()
+                temp?.delete()
             }
         }
     }
@@ -156,6 +201,8 @@ internal class HttpAudioTransfer(
     private val downloadTimeoutMs: Long = DOWNLOAD_TIMEOUT_MS,
     private val nanoTime: () -> Long = System::nanoTime,
     private val followRedirects: Boolean = true,
+    /** Refuse a source that declares no length before reading it: it may never end. */
+    private val requireLength: Boolean = false,
 ) : AudioTransfer {
     private val cancelled = AtomicBoolean(false)
     private val connection = AtomicReference<HttpURLConnection?>()
@@ -182,6 +229,10 @@ internal class HttpAudioTransfer(
                 throw IOException("audio download redirected")
             }
             val declared = conn.contentLengthLong
+            if (requireLength && declared < 0) {
+                conn.closeBody()
+                throw IOException("audio length not declared")
+            }
             if (declared > maxBytes) {
                 conn.closeBody()
                 throw io.panelassistant.android.util.ByteLimitExceeded(maxBytes)
@@ -392,4 +443,74 @@ internal class AndroidMediaStream(
     override fun pause() = player.pause()
     override fun release() = player.release()
     override val durationMs: Int get() = runCatching { player.duration }.getOrDefault(-1)
+}
+
+/**
+ * Plays a short sound from a copy with silence after it. Some firmware players pause the speaker once they
+ * have read the last sample, with up to half a second still waiting to be heard; the silence is lost instead.
+ * A compressed sound too long to decode first plays from its copy without the silence, and a source that is
+ * endless, large or cannot be fetched plays straight from [url].
+ */
+internal class PreparedMediaStream(
+    scope: CoroutineScope,
+    createRun: (AudioClip) -> AudioPlaybackRun,
+    private val open: (source: String, onPrepared: () -> Unit, onEnded: () -> Unit) -> MediaStream,
+    private val url: String,
+    private val onPrepared: () -> Unit,
+    private val onEnded: () -> Unit,
+    /** Runs a block on the main thread, where `MediaPlayer` is made and [MediaStream] is called. */
+    private val post: (() -> Unit) -> Unit,
+    io: CoroutineDispatcher = Dispatchers.IO,
+) : MediaStream {
+    // Both belong to the main thread.
+    private var stream: MediaStream? = null
+    private var released = false
+
+    // Never waits for the main thread, which waits for this job when the service ends.
+    private val job = scope.launch(io) {
+        val copy = createRun(object : AudioClip {
+            override suspend fun play(file: File) {
+                val finished = CompletableDeferred<Unit>()
+                post {
+                    if (!released) {
+                        runCatching { stream = open(file.absolutePath, onPrepared) { finished.complete(Unit) } }
+                            .onFailure(finished::completeExceptionally)
+                    }
+                }
+                finished.await()
+            }
+            override fun cancel() = Unit
+            override suspend fun close() = Unit
+        })
+        // However this job is cancelled, its connection closes at once, so a stalled read cannot hold it.
+        val closer = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { copy.cancel() }
+        }
+        val played = try {
+            copy.execute()
+            true
+        } catch (_: Exception) {
+            // A download closed by release fails like any other: only a stream still wanted plays directly.
+            ensureActive()
+            false
+        }
+        closer.cancel()
+        post {
+            when {
+                released -> Unit
+                played -> onEnded()
+                else -> runCatching { stream = open(url, onPrepared, onEnded) }.onFailure { onEnded() }
+            }
+        }
+    }
+
+    override fun start() { stream?.start() }
+    override fun pause() { stream?.pause() }
+    override fun release() {
+        released = true
+        job.cancel()
+        stream?.release()
+        stream = null
+    }
+    override val durationMs: Int get() = stream?.durationMs ?: -1
 }

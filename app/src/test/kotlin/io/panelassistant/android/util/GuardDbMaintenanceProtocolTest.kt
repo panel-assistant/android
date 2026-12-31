@@ -237,6 +237,13 @@ class GuardDbMaintenanceProtocolTest {
             ),
         )
         assertEquals(
+            GuardDbMaintenanceProtocol.Result.Indeterminate,
+            GuardDbMaintenanceProtocol.parseMutationReply(
+                "GUARDCANCEL",
+                "ERR INDETERMINATE cancel",
+            ),
+        )
+        assertEquals(
             GuardDbMaintenanceProtocol.Result.Malformed,
             GuardDbMaintenanceProtocol.parseMutationReply("GUARDDEFINE", "ERR STALE GENERATION"),
         )

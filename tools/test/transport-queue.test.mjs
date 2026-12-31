@@ -36,7 +36,7 @@ test('a request that timed out before the socket opened is never sent', async ()
   const outcome = transport.request('display.density', { density: 320 }, { deadline_ms: 1 }).catch((error) => error.message);
   await ticks();
   timers.find((timer) => timer.ms === 5001).fn();
-  assert.equal(await outcome, 'no answer from the panel');
+  assert.equal(await outcome, 'This did not reach the panel, so nothing was changed. Check that the panel is on and connected to your network, then try again.');
 
   sockets[0].onopen();
 
@@ -48,13 +48,22 @@ test('a request failed by a closed socket is not sent on the reconnection', asyn
   const outcome = transport.request('display.density', { density: 320 }).catch((error) => error.message);
   await ticks();
   sockets[0].onclose();
-  assert.equal(await outcome, 'panel socket closed');
+  assert.equal(await outcome, 'This did not reach the panel, so nothing was changed. Check that the panel is on and connected to your network, then try again.');
 
   timers.filter((timer) => timer.ms !== 15000).at(-1).fn(); // the reconnection backoff
   assert.equal(sockets.length, 2, 'the transport reconnected');
   sockets[1].onopen();
 
   assert.deepEqual(sockets[1].sent, []);
+});
+
+test('a request that had left when the socket closed is reported as uncertain, not as never sent', async () => {
+  const { transport, sockets } = page();
+  const outcome = transport.request('display.density', { density: 320 }).catch((error) => error.message);
+  await ticks();
+  sockets[0].onopen();
+  sockets[0].onclose();
+  assert.match(await outcome, /connection to the panel was lost before it answered/);
 });
 
 test('a request still waiting is sent when the socket opens', async () => {

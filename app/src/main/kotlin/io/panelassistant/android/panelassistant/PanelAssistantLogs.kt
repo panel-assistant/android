@@ -23,10 +23,10 @@ import org.json.JSONObject
 /**
  * Capture policy outlives a reliable session; the transport loop alone selects and acknowledges batches.
  *
- * Locks: this monitor guards session state and the legacy queue; [spoolLock] guards the durable spool and its
- * disk I/O. A capture thread on the durable path takes neither: it stages its record and returns, and the one
- * [writer] writes everything staged in groups, one sync a group. The transport loop never waits for that write
- * either: [next], [result] and [deadline] try [spoolLock] and leave the work to the writer, which wakes them.
+ * Locks: this monitor guards session state and the legacy queue; [spoolLock] guards the spool and its
+ * disk I/O. A capture thread on the durable path takes neither, since a save may hold the spool: it stages its
+ * record and returns, and the one [writer] queues everything staged and saves the spool. The transport loop never
+ * waits for that either: [next], [result] and [deadline] try [spoolLock] and leave the work to the writer, which wakes them.
  * Control calls take [spoolLock] for their whole run and this monitor only around session state, never across disk
  * work or capture subscriptions; the sender and the legacy capture path take this monitor and only try [spoolLock]; the writer takes
  * [spoolLock] alone. No thread waits for [spoolLock], or writes the spool for another thread, while holding this monitor.
@@ -42,7 +42,8 @@ internal class PanelAssistantLogs(
 ) {
     constructor(config: Config, app: LogCapture, system: LogCapture, spoolDirectory: File? = null) :
         this(mapOf("app" to app, "system" to system), config::legacyLogSink, spoolDirectory = spoolDirectory) {
-        authority(config.haAuthSnapshot().stableOwner())
+        // Loading a full spool takes seconds on a slow panel, so the service's start does not wait for it.
+        writer.execute { spoolLock.withLock { if (!owned) authority(config.haAuthSnapshot().stableOwner()) } }
     }
 
     private data class Entry(val source: String, val priority: Int, val json: JSONObject, val bytes: Int)
@@ -52,11 +53,14 @@ internal class PanelAssistantLogs(
     private class Acknowledgement(val stream: Any?, val sequence: Any?)
     /** Fair, so a control call waiting on it gets it after the writer's current group. */
     private val spoolLock = ReentrantLock(true)
-    private val spool = PanelLogSpool(spoolDirectory, spoolSync)
+    /** Read from disk at its first use; use it only under [spoolLock]. */
+    private val spool by lazy(LazyThreadSafetyMode.NONE) { PanelLogSpool(spoolDirectory, spoolSync) }
+    /** Whether [authority] has named the owner; the start-up default must not undo a later one. */
+    private var owned = false
     @Volatile private var reliable = false
     @Volatile private var connected = false
-    /** Whether captures write to the spool; recomputed under [spoolLock] whenever the spool or [reliable] changes. */
-    @Volatile private var durableCapture = spool.healthy && spool.grant.isNotEmpty()
+    /** Whether captures go to the spool, which outlives a session; recomputed under [spoolLock] with the grant or [reliable]. */
+    @Volatile private var durableCapture = false
     private val staged = ArrayDeque<Staged>()
     private val writing = AtomicBoolean(false)
     private var stagedBytes = 0
@@ -85,7 +89,8 @@ internal class PanelAssistantLogs(
     fun hello(): JSONObject = spoolLock.withLock {
         JSONObject().apply {
             savedSink()?.let { put("saved_sink", it) }
-            if (spool.healthy) { put("reliable", 1); put("stream", spool.stream) }
+            put("reliable", 1)
+            put("stream", spool.stream)
         }
     }
 
@@ -96,6 +101,7 @@ internal class PanelAssistantLogs(
                 .joinToString("") { byte -> "%02x".format(byte) }
         }.orEmpty()
         spoolLock.withLock {
+            owned = true
             flushStaged()
             stopCaptures()
             synchronized(this) {
@@ -106,9 +112,9 @@ internal class PanelAssistantLogs(
                 bytes = 0
                 dropped = 0
             }
-            val authorized = spool.authority(key)
+            spool.authority(key)
             refreshDurable()
-            if (authorized) subscribe(spool.grant)
+            subscribe(spool.grant)
         }
     }
 
@@ -119,13 +125,13 @@ internal class PanelAssistantLogs(
             connected = true
             lease = Any()
             this.grant = grant
-            reliable = stream != null && stream == spool.stream && spool.healthy
+            reliable = stream != null && stream == spool.stream
         }
         if (reliable) {
-            // Durable before the first record can arrive, so none goes to the legacy queue.
-            val applied = spool.policy(grant)
+            // Before the first record can arrive, so none goes to the legacy queue.
+            spool.policy(grant)
             refreshDurable()
-            if (applied) subscribe(grant)
+            subscribe(grant)
             wake.trySend(Unit)
             return@withLock
         }
@@ -155,21 +161,19 @@ internal class PanelAssistantLogs(
     /**
      * Replace the live grant of the session [leased] in place (protocol section 25.3), with no reconnect: equal
      * sources change nothing, and the batch in flight stays this session's, so its answer is still taken. A
-     * reliable spool keeps that batch as sent and prunes only queued records. False when that session has ended
-     * or the spool could not record the new floors; the grant is then unchanged, so a repeat tries again.
+     * reliable spool keeps that batch as sent and prunes only queued records. False when that session has ended,
+     * or when a restart would forget the new floors because they could not be saved; a repeat tries that again.
      */
     fun regrant(leased: Any?, grant: Map<String, Int>): Boolean = spoolLock.withLock {
-        synchronized(this) {
+        val same = synchronized(this) {
             if (leased == null || leased !== lease) return false
-            if (grant == this.grant) return true
+            grant == this.grant
         }
+        if (same) return !reliable || spool.savePolicy()
         flushStaged()
+        var saved = true
         if (reliable) {
-            if (!spool.narrow(grant)) {
-                stopCaptures()
-                refreshDurable()
-                return false
-            }
+            saved = spool.narrow(grant)
             resubscribe(grant)
         } else if (grant.isEmpty()) {
             stopCaptures()
@@ -191,7 +195,7 @@ internal class PanelAssistantLogs(
         synchronized(this) { this.grant = grant }
         refreshDurable()
         wake.trySend(Unit)
-        return true
+        return saved
     }
 
     /** Subscribe the new floors before closing the old, so a capture both grants keep never idles out and restarts. */
@@ -237,15 +241,21 @@ internal class PanelAssistantLogs(
         }
     }
 
-    fun close() = spoolLock.withLock { disconnect(); stopCaptures() }
+    fun close() = spoolLock.withLock { disconnect(); stopCaptures(); spool.save(connected = false) }
 
-    /** Runs on capture threads. The durable path takes neither lock while another thread writes the spool. */
+    /** Every [SAVE_MS]. */
+    fun save() = saving { flushStaged(); spool.save(connected) }
+
+    /** Disk work on the [writer], after which the transport loop is woken in case it found the spool busy. */
+    private fun saving(work: () -> Unit) = writer.execute { spoolLock.withLock { work() }; wake.trySend(Unit) }
+
+    /** Runs on capture threads. The durable path takes neither lock, so a save never holds it up. */
     private fun enqueue(current: Any, source: String, minimum: Int, record: LogCaptureRecord) {
         if (generation !== current || record.priority < minimum) return
-        val json = if (record.pid < 0 || record.priority !in 2..7 || record.tag.length > 128 ||
-            record.message.toByteArray(Charsets.UTF_8).size > 8_192) null
+        val json = if (record.pid < 0 || record.priority !in 2..7 || record.tag.length > TAG_CHARS ||
+            record.message.toByteArray(Charsets.UTF_8).size > MESSAGE_BYTES) null
         else JSONObject().put("timestamp", record.timestamp).put("source", source)
-            .put("priority", record.priority).put("tag", record.tag).put("pid", record.pid)
+            .put("priority", record.priority).put("tag", sendableTag(record.tag)).put("pid", record.pid)
             .put("message", record.message)
         val size = json?.toString()?.toByteArray(Charsets.UTF_8)?.size ?: 0
         if (!durableCapture && enqueueLegacy(current, source, record.priority, json, size)) return
@@ -270,7 +280,7 @@ internal class PanelAssistantLogs(
         return true
     }
 
-    /** Bounded like the spool; a record pushed out here is counted as spool overflow at the next write. */
+    /** Bounded like the spool; a record pushed out here is counted as spool overflow with the next group. */
     private fun stage(item: Staged) = synchronized(staged) {
         staged.addLast(item)
         stagedBytes += item.bytes
@@ -281,8 +291,8 @@ internal class PanelAssistantLogs(
     }
 
     /**
-     * Group commit on the writer: everything staged, in order, a bounded group per sync. Records staged while
-     * a group is synced form the next group. A record staged after [writing] is cleared starts another task.
+     * On the writer: everything staged, in order, a bounded group at a time. Records staged while a group is
+     * queued form the next group. A record staged after [writing] is cleared starts another task.
      */
     private fun write() {
         writing.set(false)
@@ -294,7 +304,7 @@ internal class PanelAssistantLogs(
     /**
      * Under [spoolLock]: at most [groups] groups of the records staged when it was called, so a capture that keeps
      * staging cannot hold its caller. True when records remain staged. A record staged for a capture generation that
-     * has since ended is not written.
+     * has since ended is not queued.
      */
     private fun flushStaged(groups: Int = Int.MAX_VALUE): Boolean {
         check(spoolLock.isHeldByCurrentThread)
@@ -329,13 +339,17 @@ internal class PanelAssistantLogs(
     }
 
     private fun refreshDurable() {
-        durableCapture = reliable || (spool.healthy && spool.grant.isNotEmpty())
+        durableCapture = reliable || spool.grant.isNotEmpty()
     }
 
-    /** Reliable selection is durable until an exact acknowledgement; legacy selection transfers ownership. */
+    /**
+     * Reliable selection stays queued until an exact acknowledgement; legacy selection transfers ownership.
+     * A late answer never ends the session: the ping decides whether the connection is dead.
+     */
     @Synchronized fun next(id: Long, now: Long, session: String): JSONObject? {
         lastNow = now
-        if (!connected || generation == null || pending != null) return null
+        val waiting = pending
+        if (!connected || generation == null || (waiting != null && now < waiting.deadline)) return null
         if (reliable) {
             // The spool writer wakes this loop when it is done.
             if (!spoolLock.tryLock()) return null
@@ -351,13 +365,16 @@ internal class PanelAssistantLogs(
             }
             val frame = selected ?: return null
             frame.put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_REPORT_LOG).put("session", session)
-            pending = Pending(id, frame.getJSONArray("records").length(), now + ACK_TIMEOUT_MS)
+            // An unanswered batch is selected again as it was, and Panel Assistant stores a sequence only once.
+            pending = Pending(id, frame.getJSONArray("records").length(), now + ANSWER_WAIT_MS)
             return frame
         }
+        // Without a sequence a repeat would be stored twice, so an unanswered batch is given up and counted.
+        waiting?.let { drop(it.records); pending = null }
         if (queue.isEmpty() && dropped == 0) return null
         val records = JSONArray()
         var batchBytes = 2
-        while (queue.isNotEmpty() && records.length() < 200) {
+        while (queue.isNotEmpty() && records.length() < BATCH_RECORDS) {
             val entry = queue.first()
             if (batchBytes + entry.bytes + 1 > BATCH_BYTES) break
             queue.removeFirst()
@@ -368,7 +385,7 @@ internal class PanelAssistantLogs(
         val frame = JSONObject().put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_REPORT_LOG)
             .put("session", session).put("records", records).put("dropped", dropped)
         dropped = 0
-        pending = Pending(id, records.length(), now + ACK_TIMEOUT_MS)
+        pending = Pending(id, records.length(), now + ANSWER_WAIT_MS)
         return frame
     }
 
@@ -386,13 +403,15 @@ internal class PanelAssistantLogs(
         return true
     }
 
-    @Synchronized fun deadline(): Long? = pending?.deadline ?: if (connected && reliable) {
+    @Synchronized fun deadline(): Long? {
+        // Already due but not sent: whatever held [next] up wakes this loop.
+        pending?.let { batch -> return batch.deadline.takeIf { it > lastNow } }
+        if (!connected || !reliable) return null
+        if (retryAt > lastNow) return retryAt
         // A busy spool wakes this loop when its writer is done.
-        if (retryAt > lastNow) retryAt else if (spoolLock.tryLock()) {
-            try { spool.nextDeadline(lastNow) } finally { spoolLock.unlock() }
-        } else null
-    } else null
-    @Synchronized fun expire(now: Long): Boolean = pending?.let { now >= it.deadline } ?: false
+        if (!spoolLock.tryLock()) return null
+        return try { spool.nextDeadline(lastNow) } finally { spoolLock.unlock() }
+    }
 
     private fun acknowledge(ack: Acknowledgement) {
         acknowledgement = null
@@ -401,16 +420,27 @@ internal class PanelAssistantLogs(
 
     private fun drop(count: Int) { dropped = (dropped.toLong() + count).coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
 
-    private companion object {
+    companion object {
+        /** Panel Assistant refuses a batch over any of these. */
+        const val BATCH_RECORDS = 200
+        const val BATCH_BYTES = 262_144
+        const val MESSAGE_BYTES = 8_192
+        const val TAG_CHARS = 128
+        /** What a power cut may lose while Panel Assistant is away. */
+        const val SAVE_MS = 300_000L
+
         /** One daemon thread, started on demand and ended after 30 s idle. */
-        fun spoolWriter(): Executor = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
+        private fun spoolWriter(): Executor = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, LinkedBlockingQueue()) { task ->
             Thread(task, "panel-log-spool").apply { isDaemon = true }
         }
-        const val QUEUE_BYTES = 1_048_576
-        const val BATCH_BYTES = 262_144
-        const val ACK_TIMEOUT_MS = 15_000L
-        /** One spool write: about a select's batch, so a group's journal line stays far below the file budget. */
-        const val GROUP_RECORDS = 200
-        const val GROUP_BYTES = 262_144
+        /** Released Panel Assistant refuses a batch whose tag has one, and a reliable batch would then be sent for ever. */
+        private val TAG_CONTROL = Regex("[\\x00-\\x1f\\x7f]")
+        fun sendableTag(tag: String): String = tag.replace(TAG_CONTROL, " ")
+        private const val QUEUE_BYTES = 1_048_576
+        /** Longer than the ping takes to end a dead session (45 s) plus a delivery (10 s), so no answer is still due. */
+        private const val ANSWER_WAIT_MS = 60_000L
+        /** One turn of the spool lock: about a select's batch. */
+        private const val GROUP_RECORDS = 200
+        private const val GROUP_BYTES = 262_144
     }
 }

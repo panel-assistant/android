@@ -66,7 +66,11 @@ internal class MicrophoneMuteWatch(
                 observation.observe(privacyExtra(sticky))
             }.onFailure { Log.w("ha-paneld/voice", "hardware microphone privacy could not be followed", it) }
         }
+        registerMuteReceiver(scope)
         scope.launch { observation.refresh() }
+    }
+
+    private fun registerMuteReceiver(scope: CoroutineScope) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val listener = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {

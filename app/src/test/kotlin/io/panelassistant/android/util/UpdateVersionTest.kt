@@ -35,14 +35,4 @@ class UpdateVersionTest {
         assertNull(UpdateChecker.compareVersions("2026.x.4", "2026.5.4"))
         assertFalse(UpdateChecker.isNewer("release-next", "0.9.2"))
     }
-
-    @Test fun currentInstallStateDropsOrRefreshesCachedCompanionUpdate() {
-        val cached = UpdateChecker.UpdateInfo("HA Companion", "2026.5.4-minimal", "2026.6.5", "u")
-        assertTrue(UpdateChecker.filterCurrent(listOf(cached), null).isEmpty())
-        assertTrue(UpdateChecker.filterCurrent(listOf(cached), "2026.6.5-minimal").isEmpty())
-        assertEquals(
-            "2026.5.3-minimal",
-            UpdateChecker.filterCurrent(listOf(cached), "2026.5.3-minimal").single().currentVersion,
-        )
-    }
 }

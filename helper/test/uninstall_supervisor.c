@@ -13,6 +13,7 @@
 #include "../src/main.c"
 #undef main
 #define LIVE HAPANELD_TEST_TMP "/.hapaneld-helper-live-test"
+#define ORPHAN_APP_STAGE HAPANELD_TEST_TMP "/.hapaneld-helper.app-stage-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 #define STAGE HAPANELD_TEST_TMP "/.hapaneld-companion-stage-test"
 #define LEASE HAPANELD_TEST_TMP "/.hapaneld-helper-transaction-lock-test"
 #define BOOT HAPANELD_TEST_TMP "/.hapaneld-guard-db-test.boot-id"
@@ -58,18 +59,50 @@ int __wrap_unlinkat(int dir, const char *name, int flags) {
 static int remove_entry(const char *path, const struct stat *st, int type, struct FTW *walk) {
     (void)st; (void)type; (void)walk; return remove(path);
 }
-static void cleanup(void) {
-    if (supervisor > 1) { kill(supervisor, SIGKILL); waitpid(supervisor, NULL, 0); supervisor = -1; }
-    // A deliberately broken supervisor can fail to reap its worker. Own and reap that orphan too.
-    for (int i = 0; i < 20; i++) {
-        while (waitpid(-1, NULL, WNOHANG) > 0) { }
-        usleep(1000);
+static pid_t supervisor_worker_pid(void) {
+    if (supervisor <= 1) return -1;
+    char children[128];
+    snprintf(children, sizeof children, "/proc/%ld/task/%ld/children", (long)supervisor, (long)supervisor);
+    FILE *fp = fopen(children, "r");
+    long worker = -1;
+    if (fp) { if (fscanf(fp, "%ld", &worker) != 1) worker = -1; fclose(fp); }
+    return (pid_t)worker;
+}
+static void stop_supervisor(void) {
+    if (supervisor > 1) {
+        (void)kill(supervisor, SIGSTOP);
+        pid_t worker = supervisor_worker_pid();
+        if (worker > 1) (void)kill(worker, SIGKILL);
+        (void)kill(supervisor, SIGKILL);
+        while (waitpid(supervisor, NULL, 0) < 0 && errno == EINTR) { }
+        supervisor = -1;
     }
+    // Reap every child or reparented orphan before the next fixture binds the fixed socket.
+    long long deadline = monotonic_millis() + 10000;
+    for (;;) {
+        pid_t done = waitpid(-1, NULL, WNOHANG);
+        if (done > 0) continue;
+        if (done < 0 && errno == ECHILD) break;
+        if (done < 0 && errno == EINTR) continue;
+        char children[128];
+        snprintf(children, sizeof children, "/proc/self/task/%ld/children", (long)getpid());
+        FILE *fp = fopen(children, "r");
+        if (fp) {
+            long child;
+            while (fscanf(fp, "%ld", &child) == 1) if (child > 1) (void)kill((pid_t)child, SIGKILL);
+            fclose(fp);
+        }
+        if (monotonic_millis() >= deadline) break;
+        usleep(10000);
+    }
+}
+static void cleanup(void) {
+    stop_supervisor();
     if (companion_owned) {
         nftw(COMPANION_DATA, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
         companion_owned = 0;
     }
-    unlink(LIVE); unlink(LIVE ".new"); unlink(LIVE ".old");
+    unlink(LIVE); unlink(LIVE ".new"); unlink(LIVE ".old"); unlink(ORPHAN_APP_STAGE);
     nftw(STAGE, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
     nftw(LEASE, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
     nftw(APP_DATA, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
@@ -99,7 +132,7 @@ static void prepare(void) {
     if (mkdir(APP_DATA, 0700) || mkdir(APP_USER_DATA, 0700)) abort();
 }
 static void start(void) {
-    if (supervisor > 1) { kill(supervisor, SIGKILL); waitpid(supervisor, NULL, 0); supervisor = -1; }
+    stop_supervisor();
     supervisor = fork();
     if (supervisor == 0) { execl(LIVE, LIVE, "--supervise", NULL); _exit(99); }
     if (supervisor < 0) abort();
@@ -113,7 +146,7 @@ static int connect_worker(void) {
         if (fd >= 0) close(fd);
         return -1;
     }
-    struct timeval timeout = { .tv_sec = 1 };
+    struct timeval timeout = { .tv_sec = 5 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
     return fd;
 }
@@ -141,15 +174,32 @@ static int held_status_available(void) {
     return ok;
 }
 static int ready(void) {
-    for (int i = 0; i < 100; i++) { if (ping()) return 1; usleep(20000); }
+    long long deadline = monotonic_millis() + 15000;
+    while (monotonic_millis() < deadline) { if (ping()) return 1; usleep(20000); }
+    return 0;
+}
+static int wait_retirement_held(pid_t previous_worker) {
+    long long deadline = monotonic_millis() + 15000;
+    while (monotonic_millis() < deadline) {
+        if (previous_worker > 1 && kill(previous_worker, 0) < 0 && errno == ESRCH) return ready();
+        usleep(10000);
+    }
     return 0;
 }
 static int wait_exit(int expected) {
-    for (int i = 0; i < 150; i++) {
+    long long deadline = monotonic_millis() + 15000;
+    while (monotonic_millis() < deadline) {
         int status; pid_t done = waitpid(supervisor, &status, WNOHANG);
-        if (done == supervisor) { supervisor = -1; return WIFEXITED(status) && WEXITSTATUS(status) == expected; }
+        if (done == supervisor) {
+            supervisor = -1;
+            if (WIFEXITED(status) && WEXITSTATUS(status) == expected) return 1;
+            fprintf(stderr, "wait_exit: unexpected status=0x%x expected=%d\n", status, expected);
+            return 0;
+        }
         usleep(20000);
     }
+    fprintf(stderr, "wait_exit: timed out waiting for supervisor pid=%ld expected=%d\n",
+        (long)supervisor, expected);
     return 0;
 }
 static void absent(void) { rmdir(APP_DATA); rmdir(APP_USER_DATA); }
@@ -292,8 +342,9 @@ static void test_finalized_holds(void) {
         struct stat identities[RETAINED_COUNT];
         for (size_t i = 0; i < RETAINED_COUNT; i++)
             present[i] = retained_digest(retained[i], before[i], &identities[i]);
-        uninstall_finalized(); usleep(1200000);
-        CHECK(kill(supervisor, 0) == 0 && exists(LIVE) && ready(),
+        pid_t before_worker = supervisor_worker_pid();
+        uninstall_finalized();
+        CHECK(wait_retirement_held(before_worker) && kill(supervisor, 0) == 0 && exists(LIVE),
             "damaged finalized custody retains the supervisor and live recovery socket [damage=%d]", damage);
         int unchanged = exists(state) && (damage != 2 || exists(path));
         for (size_t i = 0; i < RETAINED_COUNT; i++) {
@@ -314,6 +365,7 @@ static void test_retirement(void) {
     CHECK(worker > 1, "supervisor owns a live worker before removal");
     mkdir(STAGE, 0700); write_file(STAGE "/companion-db.payload", "private backup");
     write_file(LIVE ".new", "orphan stage");
+    write_file(ORPHAN_APP_STAGE, "other build upload");
     rmdir(APP_DATA); usleep(200000);
     CHECK(ping() && exists(LIVE), "either app data address keeps the supervisor serving");
     rmdir(APP_USER_DATA);
@@ -321,8 +373,9 @@ static void test_retirement(void) {
     CHECK(worker > 1 && kill((pid_t)worker, 0) == -1 && errno == ESRCH,
         "uninstall stops and reaps the socket worker");
     char state[320]; snprintf(state, sizeof state, "%s/.hapaneld-guard-db-test", fixture);
-    CHECK(!exists(LIVE) && !exists(LIVE ".new") && !exists(state) && !exists(STAGE) && !exists(LEASE),
-        "uninstall deletes its binary, staging and both owned state compartments");
+    CHECK(!exists(LIVE) && !exists(LIVE ".new") && !exists(ORPHAN_APP_STAGE) &&
+        !exists(state) && !exists(STAGE) && !exists(LEASE),
+        "uninstall deletes its binary, staging, abandoned app-stages and both owned state compartments");
 }
 static void test_holds(void) {
     for (size_t i = 0; i < 7; i++) {
@@ -360,9 +413,16 @@ static void test_holds(void) {
             if (rename(held, saved_owner) != 0) abort();
             write_file(held, "another lease inode");
         }
+        pid_t before_worker = supervisor_worker_pid();
         absent(); if (i == 3) write_file(APP_DATA, "address still exists");
-        usleep(220000);
-        CHECK(kill(supervisor, 0) == 0 && exists(LIVE),
+        int held_alive;
+        if (i == 3 || i == 5) {
+            usleep(150000);
+            held_alive = kill(supervisor, 0) == 0 && exists(LIVE);
+        } else {
+            held_alive = wait_retirement_held(before_worker) && kill(supervisor, 0) == 0 && exists(LIVE);
+        }
+        CHECK(held_alive,
             "in-progress custody, lease or unproven absence retains the helper");
         if (i == 6) CHECK(exists(held) && exists(STAGE "/companion-db.payload") && ping(),
             "Companion rollback without a stage marker retains payloads and a serving helper");
@@ -405,7 +465,8 @@ static void test_interruption(void) {
 static void test_reappearance_and_replacement(void) {
     prepare(); setenv("HAPANELD_RETIRE_REAPPEAR", "1", 1);
     start(); CHECK(ready(), "reappearance fixture starts its worker"); absent();
-    usleep(250000);
+    long long reappear_deadline = monotonic_millis() + 15000;
+    while (!exists(APP_DATA) && monotonic_millis() < reappear_deadline) usleep(10000);
     CHECK(exists(APP_DATA) && exists(LIVE) && ready(),
         "data reappearing during cleanup retains a serving helper");
     unsetenv("HAPANELD_RETIRE_REAPPEAR");
@@ -413,9 +474,10 @@ static void test_reappearance_and_replacement(void) {
     CHECK(wait_exit(0), "supervisor retries after data reappearance clears");
 
     prepare(); start(); CHECK(ready(), "replacement fixture starts its worker");
+    pid_t before_worker = supervisor_worker_pid();
     if (rename(LIVE, LIVE ".old") != 0) abort();
-    write_file(LIVE, "a new helper inode"); absent(); usleep(220000);
-    CHECK(exists(LIVE) && kill(supervisor, 0) == 0,
+    write_file(LIVE, "a new helper inode"); absent();
+    CHECK(wait_retirement_held(before_worker) && exists(LIVE) && kill(supervisor, 0) == 0,
         "an old supervisor never unlinks a replacement helper inode");
     if (rename(LIVE ".old", LIVE) != 0) abort();
     CHECK(wait_exit(0), "supervisor retries after the binary identity hold clears");

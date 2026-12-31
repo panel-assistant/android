@@ -18,6 +18,7 @@ import io.panelassistant.android.sensors.HaProtocolException
 import io.ktor.util.AttributeKey
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.produce
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import org.json.JSONObject
 import java.net.Inet4Address
@@ -49,6 +50,7 @@ import javax.net.ssl.X509TrustManager
 internal object HaWebSocketClients {
 
     private val routeTrackerKey = AttributeKey<ConnectedRouteTracker>("HaWebSocketConnectedRouteTracker")
+    private val dispatcherKey = AttributeKey<Dispatcher>("HaWebSocketDispatcher")
 
     /**
      * Bound on one route attempt. Worst case before a live sibling family is reached under
@@ -167,6 +169,7 @@ internal object HaWebSocketClients {
     ): HttpClient {
         val routeTracker = onRouteConnected?.let { ConnectedRouteTracker(it) }
         val resolvedFamilies = routeTracker?.let { ResolvedFamilies() }
+        val dispatcher = Dispatcher()
         val client = HttpClient(OkHttp) {
         // No engine-level maxFrameSize: the OkHttp engine REJECTS any custom value at session
         // start ("Max frame size switch is not supported"), pinned by HaWebSocketClientsFailoverTest.
@@ -176,6 +179,7 @@ internal object HaWebSocketClients {
         install(WebSockets)
         engine {
             config {
+                dispatcher(dispatcher)
                 followRedirects(false)
                 followSslRedirects(false)
                 connectTimeout(routeConnectTimeoutMs, TimeUnit.MILLISECONDS)
@@ -205,8 +209,24 @@ internal object HaWebSocketClients {
             }
         }
         }
+        client.attributes.put(dispatcherKey, dispatcher)
         if (routeTracker != null) client.attributes.put(routeTrackerKey, routeTracker)
         return client
+    }
+
+    /**
+     * Close a [client] whose connect failed or was cancelled, dropping its socket at once. [HttpClient.close] alone
+     * waits for the socket to end, which a host that has gone silent never does.
+     *
+     * The shutdown comes first because the client starts its request in a scope of its own: a request that is still on
+     * its way when the caller gives up is then refused, where cancelling alone would miss it and leave its socket open.
+     */
+    fun abandon(client: HttpClient) {
+        client.close()
+        client.attributes[dispatcherKey].run {
+            executorService.shutdown()
+            cancelAll()
+        }
     }
 
     /**

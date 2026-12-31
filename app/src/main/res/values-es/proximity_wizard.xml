@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">El sensor no detecta con fiabilidad cuándo estás aquí, así que la presencia queda desactivada. Mantén las manos abajo.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">El sensor no pudo detectar con fiabilidad cuándo estás donde sueles usar el panel, así que la detección de presencia quedará desactivada. Quédate donde estás y mantén las manos abajo. A continuación probaré un gesto con la mano.</string>
     <string name="proximity_wizard_review_wave_only">Presencia no disponible.\nGesto verificado.</string>
-    <string name="proximity_wizard_review_neither">No se verificó la presencia ni el gesto. Se conservarán los ajustes anteriores.</string>
     <string name="proximity_wizard_saved_wave_only">Ajustes del gesto guardados.\nLa detección de presencia no está disponible.</string>
     <string name="proximity_wizard_prepare">Prepárate</string>
     <string name="proximity_wizard_prepare_hint">El siguiente paso empieza automáticamente.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Ajustes de proximidad guardados</string>
     <string name="proximity_wizard_saving">Guardando la calibración…</string>
     <string name="proximity_wizard_saving_hint">Espera mientras se guardan los ajustes.</string>
-    <string name="proximity_wizard_saved_hint">La activación por gesto usa estos ajustes cuando está habilitada. La activación por toque sigue disponible.</string>
-    <string name="proximity_wizard_cancelled">Configuración cancelada</string>
+    <string name="proximity_wizard_saved_hint">La activación por gesto usa estos ajustes cuando está habilitada.</string>
     <string name="proximity_wizard_unchanged">Se han conservado los ajustes de proximidad anteriores.</string>
     <string name="proximity_wizard_timed_out">Se agotó el tiempo de configuración</string>
-    <string name="proximity_wizard_failed">No se pudo verificar el sensor</string>
     <string name="proximity_wizard_unavailable">La configuración ya no está activa</string>
-    <string name="proximity_wizard_unavailable_hint">Se han conservado los ajustes anteriores. Puedes volver a iniciar el proceso desde la página de configuración.</string>
     <string name="proximity_wizard_binary">Este sensor solo detecta si hay algo cerca o si el espacio está despejado. Su distancia de detección no se puede ajustar.</string>
     <string name="proximity_wizard_progress">Pruebas superadas: %1$d de %2$d</string>
     <string name="proximity_wizard_time">Quedan %1$d segundos</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Guardar</string>
     <string name="proximity_wizard_cancel">Cancelar</string>
     <string name="proximity_wizard_done">Listo</string>
-    <string name="proximity_wizard_action_failed">No se pudo completar este paso. Los ajustes anteriores están a salvo.</string>
     <string name="proximity_wizard_speech_waiting">Acerca una mano al panel y vuelve a alejarla. Estoy comprobando que el sensor responda.</string>
     <string name="proximity_wizard_speech_intro">Primero aprenderé dónde sueles estar y después probaré un acercamiento rápido de la mano para activar la pantalla. Observa el valor bruto que aparece en grande para conocer el alcance útil del sensor. Pulsa Iniciar cuando estés listo.</string>
     <string name="proximity_wizard_speech_intro_binary">Este sensor solo indica cerca o despejado, por lo que no se puede ajustar su distancia de detección. Comprobaré su dirección y fiabilidad para la presencia y los gestos de activación. Pulsa Iniciar cuando estés listo.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Se han verificado la presencia y el gesto de activación. Selecciona Guardar para usar estas mediciones o Cancelar para conservar los ajustes anteriores.</string>
     <string name="proximity_wizard_speech_review_presence">Se verificó la presencia, pero no un gesto de activación independiente. Selecciona Guardar para usar la presencia o Cancelar para conservar los ajustes anteriores.</string>
     <string name="proximity_wizard_speech_review_wave">Se verificó el gesto de activación, pero no la presencia normal. Selecciona Guardar para usar la activación por gesto o Cancelar para conservar los ajustes anteriores.</string>
-    <string name="proximity_wizard_speech_review_neither">No pude verificar de forma fiable la presencia ni los gestos de activación. Se conservarán los ajustes anteriores.</string>
-    <string name="proximity_wizard_speech_saved_both">Los ajustes de proximidad están guardados. La presencia y la activación por gesto ya pueden usar estas mediciones. La activación por toque sigue disponible.</string>
-    <string name="proximity_wizard_speech_saved_presence">Los ajustes de presencia están guardados. No había un gesto de activación independiente disponible. La activación por toque sigue disponible.</string>
-    <string name="proximity_wizard_speech_saved_wave">Los ajustes del gesto de activación están guardados. La detección de presencia normal no estaba disponible. La activación por toque sigue disponible.</string>
-    <string name="proximity_wizard_speech_cancelled">La configuración se ha cancelado. Los ajustes de proximidad anteriores no han cambiado.</string>
-    <string name="proximity_wizard_speech_timed_out">Se agotó el tiempo antes de poder verificar el sensor. Los ajustes de proximidad anteriores no han cambiado.</string>
-    <string name="proximity_wizard_speech_failed">No pude verificar el sensor de forma fiable. Los ajustes de proximidad anteriores no han cambiado.</string>
+    <string name="proximity_wizard_speech_saved_both">Los ajustes de proximidad están guardados. La presencia y la activación por gesto ya pueden usar estas mediciones.</string>
+    <string name="proximity_wizard_speech_saved_presence">Los ajustes de presencia están guardados. No había un gesto de activación independiente disponible.</string>
+    <string name="proximity_wizard_speech_saved_wave">Los ajustes del gesto de activación están guardados. La detección de presencia normal no estaba disponible.</string>
     <string name="proximity_wizard_raw_label">Valor bruto en vivo</string>
     <string name="proximity_wizard_raw_waiting">esperando una lectura</string>
+    <string name="proximity_wizard_review_nothing_to_save">El sensor no detectó cuándo estabas aquí ni cuándo moviste la mano, así que no hay nada que guardar. Se conservan los ajustes anteriores. Para volver a intentarlo, toca Cancelar y reinicia la configuración desde Configurar.</string>
+    <string name="proximity_wizard_stopped">Configuración detenida</string>
+    <string name="proximity_wizard_not_finished">No se pudo completar la configuración</string>
+    <string name="proximity_wizard_run_again_hint">Para repetir la configuración, abre Configurar, busca Presencia y activación y selecciona Configurar proximidad en el panel.</string>
+    <string name="proximity_wizard_last_tap_pending">El panel sigue procesando tu último toque. Espera un momento y vuelve a tocar si nada cambia.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">No pude detectar cuándo estabas aquí ni cuándo moviste la mano, así que no hay nada que guardar. Se conservan los ajustes anteriores. Para volver a intentarlo, selecciona Cancelar e inicia de nuevo la configuración.</string>
+    <string name="proximity_wizard_speech_stopped">La configuración se ha detenido. Se conservan los ajustes de proximidad anteriores.</string>
+    <string name="proximity_wizard_speech_took_too_long">La configuración tardó más de cinco minutos y se detuvo. Se conservan los ajustes de proximidad anteriores. Selecciona Reintentar para empezar de nuevo.</string>
+    <string name="proximity_wizard_speech_not_finished">No se pudo completar la configuración. Se conservan los ajustes de proximidad anteriores. Selecciona Reintentar para volver a intentarlo.</string>
 </resources>

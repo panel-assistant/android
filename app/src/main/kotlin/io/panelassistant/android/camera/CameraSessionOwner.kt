@@ -16,6 +16,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.util.Range
@@ -100,7 +101,7 @@ class CameraSessionOwner(
     private val capabilityReason: () -> CameraCapabilityReason = {
         if (hasCamera()) CameraCapabilityReason.PRESENT else CameraCapabilityReason.NOT_ENUMERATED
     },
-) : CameraSurface, CameraStreamSource {
+) : CameraSurface, CameraStreamSource, PageCameraSource {
 
     private val lock = Any()
     private var policy = CameraSessionPolicy(frameIntervalMs = 1_000L / 15)
@@ -110,9 +111,21 @@ class CameraSessionOwner(
     private var faultDetail: String? = null
     private var recovery = "none"
     private var admissionClosed = false
+    /** The dashboard page that has the camera, exactly while [CameraSessionState.pageHeld]. */
+    private var page: PageCameraHold? = null
 
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
+    /** Only the open deadline runs here: the camera thread is what an open that never returns holds. */
+    private val main = Handler(Looper.getMainLooper())
+    /** The camera thread an overdue open was left on. While it lives, Android's camera calls would block too. */
+    private var stuckThread: Thread? = null
+    /** True until that thread lets go: it may still open the camera, so the light and the standing stay up. */
+    private var stuckHoldsCamera = false
+    /** How to put the light out once it has let go, if a session asked meanwhile. */
+    private var hideOwed: (() -> Unit)? = null
+    /** Completed once it has let go: a stop is not done, and no new service may start, while the camera may be held. */
+    private var stopOwed: CompletableFuture<Unit>? = null
     /** The attempt whose hardware is current, or null. Only ever replaced under [lock]. */
     private var current: Attempt? = null
     private var boundTarget: CameraResolution? = null
@@ -137,7 +150,7 @@ class CameraSessionOwner(
     private var deliveryPacer = FramePacer(15)
 
     /** One open attempt and the hardware it alone owns. */
-    private inner class Attempt(val id: Long) {
+    private inner class Attempt(val id: Long, private val holdsStanding: Boolean = true) {
         /**
          * Whether the device has reported converged auto-exposure for this attempt. Written from the
          * capture callback on the camera thread and read under no lock, so it is volatile; a stale read
@@ -184,7 +197,7 @@ class CameraSessionOwner(
          * ended session's finish can reach here after the next session has opened and promoted — so
          * the release names this attempt and does nothing once a newer one holds standing.
          */
-        fun releaseStanding() = foreground.demote(id)
+        fun releaseStanding() { if (holdsStanding) foreground.demote(id) }
 
         /**
          * Close this attempt's codec, and retract what it advertised through the transport — but only
@@ -269,7 +282,7 @@ class CameraSessionOwner(
                 generation = state.generation
             }
             when (release) {
-                Release.Close -> post { finishAttempt(ended, stopping = false, endedGeneration = generation) }
+                Release.Close -> postAfterLateOpen(ended) { finishAttempt(ended, stopping = false, endedGeneration = generation) }
                 Release.StopEncoder -> post { stopEncoderIfUnwanted() }
                 Release.None -> Unit
             }
@@ -289,10 +302,11 @@ class CameraSessionOwner(
         return synchronized(lock) {
             when {
                 !present -> CameraPresentation.absent(reason)
-                state.phase == Phase.STOPPING -> current(facts, address)
+                // A page may still have the camera, and the light on, after the setting goes off.
+                state.phase == Phase.STOPPING || state.pageHeld -> current(facts, address, reason)
                 !enabled() -> CameraPresentation.disabled()
                 !permissionGranted() -> CameraPresentation.permissionNeeded(streamPort = facts.port)
-                else -> current(facts, address)
+                else -> current(facts, address, reason)
             }
         }
     }
@@ -301,7 +315,10 @@ class CameraSessionOwner(
         val lease = acquire(requested) ?: return SnapshotResult.Refused(lastRefusal())
         val waiter = CompletableFuture<ByteArray?>()
         try {
-            synchronized(lock) { state.addWaiter(waiter, nowMs()) }
+            synchronized(lock) {
+                // A session that ended since the lease has already answered its waiters; nobody would answer this one.
+                if (lease.generation == state.generation) state.addWaiter(waiter, nowMs()) else waiter.complete(null)
+            }
             val bytes = runCatching { waiter.get(SNAPSHOT_WAIT_MS, TimeUnit.MILLISECONDS) }.getOrNull()
             if (bytes != null) return synchronized(lock) {
                 when {
@@ -389,6 +406,7 @@ class CameraSessionOwner(
         }
         publishPermissionPrompt(freshEnable = false)
         transport.setListening(false)
+        synchronized(lock) { page }?.refuse()
         val disabled: Boolean
         val ended: Attempt?
         val generation: Long
@@ -400,7 +418,7 @@ class CameraSessionOwner(
         }
         // Decide on the ending, not on whether an attempt was current: inside a reopen window there is
         // no attempt, but the session still ended and its waiters, encoder and thread must be settled.
-        if (disabled) post { finishAttempt(ended, stopping = false, endedGeneration = generation) }
+        if (disabled) postAfterLateOpen(ended) { finishAttempt(ended, stopping = false, endedGeneration = generation) }
     }
 
     /** Refuse new leases; existing ones drain through [stop]. */
@@ -417,27 +435,43 @@ class CameraSessionOwner(
         val h: Handler?
         val generation: Long
         synchronized(lock) {
+            page?.refuse()
             state.stopping()
             outcome = CameraRefusal.STOPPING.token
             ended = takeCurrentLocked()
             h = handler
             generation = state.generation
         }
-        if (ended == null || h == null) {
+        val finish = {
             finishAttempt(ended, stopping = true, endedGeneration = generation)
-            done.complete(Unit)
-            return done
+            if (!synchronized(lock) { stuckHoldsCamera.also { if (it) stopOwed = done } }) done.complete(Unit)
         }
-        val posted = h.post {
-            finishAttempt(ended, stopping = true, endedGeneration = generation)
-            done.complete(Unit)
-        }
-        if (!posted) {
-            // The looper quit between the read and the post: close inline rather than never.
-            finishAttempt(ended, stopping = true, endedGeneration = generation)
-            done.complete(Unit)
-        }
+        // On the camera thread even without a current attempt: an open that ended early may still be blocking it.
+        postAfterLateOpen(ended, h, finish)
         return done
+    }
+
+    // ---- a dashboard page ---------------------------------------------------------------------------
+
+    override fun reserveForPage(refused: () -> Unit): PageCameraHold? {
+        if (!hasCamera()) return null
+        val hold = synchronized(lock) {
+            // Read under the lock [onEnabledChanged] takes to find the page: a switch going off is seen here, or sees the page.
+            if (!enabled() || !permissionGranted()) return null
+            // An ended session keeps its thread until it has closed the camera and put its light out.
+            if (admissionClosed || handler != null || stuckHoldsCamera || !state.reservePage()) return null
+            PageCameraHold(
+                context.getSystemService(Context.CAMERA_SERVICE) as CameraManager, indicator, refused, freed = ::pageDone,
+            ).also { page = it }
+        }
+        hold.begin()
+        return hold
+    }
+
+    private fun pageDone() = synchronized(lock) {
+        page = null
+        state.releasePage()
+        if (outcome == CameraRefusal.DASHBOARD.token) outcome = CameraOutcome.OK
     }
 
     // ---- leases -------------------------------------------------------------------------------------
@@ -504,12 +538,13 @@ class CameraSessionOwner(
             val ended: Attempt?
             val generation: Long
             synchronized(lock) {
+                pending?.let(state::abandonOpen)
                 release = state.release(leaseId)
                 ended = if (release == Release.Close) takeCurrentLocked() else null
                 generation = state.generation
             }
             when (release) {
-                Release.Close -> post { finishAttempt(ended, stopping = false, endedGeneration = generation) }
+                Release.Close -> postAfterLateOpen(ended) { finishAttempt(ended, stopping = false, endedGeneration = generation) }
                 Release.StopEncoder -> post { stopEncoderIfUnwanted() }
                 Release.None -> Unit
             }
@@ -535,13 +570,9 @@ class CameraSessionOwner(
      * follow — the first stream client binds them — and the reason is the same: there is one session.
      */
     private fun beginOpenLocked(attemptId: Long, requested: CameraResolution?, bindingFps: Int?) {
-        val h = handler ?: HandlerThread("ha-paneld-camera").let { t ->
-            t.start()
-            thread = t
-            Handler(t.looper).also { handler = it }
-        }
+        val h = handler ?: startThreadLocked()
         boundTarget = requested ?: defaultResolution()
-        boundFps = (bindingFps ?: defaultFps()).coerceIn(1, 30)
+        boundFps = bindingFps ?: defaultFps()
         policy = CameraSessionPolicy(frameIntervalMs = 1_000L / boundFps)
         deliveryPacer = FramePacer(boundFps)
         // The finish of the session that ended may still be pending, and it will not touch a readiness
@@ -549,12 +580,126 @@ class CameraSessionOwner(
         // joiner waits for its encoder's sets rather than being granted the ended encoder's.
         if (streamReady.isDone) streamReady = CompletableFuture()
         h.post { open(attemptId) }
+        watchOpen(attemptId)
     }
 
-    private fun open(attemptId: Long) {
+    /** Under [lock]: a fresh camera thread, replacing whatever [thread] and [handler] named. */
+    private fun startThreadLocked(): Handler {
+        val t = HandlerThread("ha-paneld-camera")
+        t.start()
+        thread = t
+        return Handler(t.looper).also { handler = it }
+    }
+
+    private fun watchOpen(attemptId: Long) {
+        main.postDelayed({ openOverdue(attemptId) }, OPEN_DEADLINE_MS)
+    }
+
+    /**
+     * Attempt [attemptId] never answered. The watchdog runs only on a live session, so without this the
+     * session would stay opening for as long as callers overlap. A camera call can block the camera thread
+     * itself, so the failure continues on a new one and its callers are answered now. The old thread may still
+     * hold the camera: the light and the standing stay until it has let go of everything, and then it ends.
+     */
+    internal fun openOverdue(attemptId: Long) {
+        synchronized(lock) {
+            if (!state.isCurrent(attemptId) || state.phase != Phase.OPENING) return
+            val stuck = thread
+            val late = current
+            current = null
+            stuckThread = stuck
+            stuckHoldsCamera = true
+            val h = handler
+            val letGo = {
+                late?.release()
+                late?.releaseStanding()
+                val hide: (() -> Unit)?
+                val stop: CompletableFuture<Unit>?
+                synchronized(lock) {
+                    stuckHoldsCamera = false
+                    hide = hideOwed; hideOwed = null
+                    stop = stopOwed; stopOwed = null
+                }
+                hide?.invoke()
+                stop?.complete(Unit)
+                stuck?.quitSafely()
+            }
+            postAfterLateOpen(null, h) { letGo() }
+            startThreadLocked()
+        }
+        Log.w(TAG, "camera open did not answer within ${OPEN_DEADLINE_MS}ms")
+        // An empty attempt: what the late one holds may be locked by the stuck call, so only its own thread frees it.
+        post { openFailed(Attempt(attemptId, holdsStanding = false), CameraFault.OPEN, CameraRefusal.FAILED, "open_timeout") }
+    }
+
+    /**
+     * Runs [action] on [h] once a blocked open there has let go of the camera. Posted twice: an `openCamera` that
+     * returns late has queued its `onOpened`, which closes the device, behind the first post and so ahead of the
+     * second. Inline when there is no thread, or its looper has quit. An [ended] attempt that already has its device
+     * has no open to wait for, and must close it before an open the next session may have posted meanwhile.
+     */
+    private fun postAfterLateOpen(ended: Attempt?, h: Handler? = synchronized(lock) { handler }, action: () -> Unit) {
+        val opened = synchronized(lock) { ended?.device != null }
+        if (h == null || !h.post { if (opened || !h.post(action)) action() }) action()
+    }
+
+    /** Put the light out, or leave that to whatever may still hold the camera: the stuck thread, or a page. */
+    private fun hideLight(hide: () -> Unit = indicator::hide) {
+        if (synchronized(lock) { state.pageHeld }) return
+        if (synchronized(lock) { stuckHoldsCamera.also { if (it) hideOwed = hide } }) return
+        hide()
+    }
+
+    /** False, giving back what [attempt] took, once a deadline, a close or a newer attempt has overtaken it. */
+    private fun stillWanted(attempt: Attempt): Boolean {
+        if (synchronized(lock) { current === attempt && state.isCurrent(attempt.id) }) return true
+        attempt.release()
+        attempt.releaseStanding()
+        return false
+    }
+
+    internal fun open(attemptId: Long) = keepingTheLight { openNow(attemptId) }
+
+    /**
+     * Runs [step], which may block in Android's camera service, while another thread moves the light to wherever the
+     * room can see it, as [tick] does for a live session. A step that returns at once never needs a refresh.
+     */
+    private fun keepingTheLight(step: () -> Unit) {
+        val gate = java.lang.Object()
+        var over = false
+        Thread({
+            synchronized(gate) {
+                gate.wait(OPENING_REFRESH_MS)
+                while (!over) {
+                    runCatching { indicator.refresh() }
+                    gate.wait(OPENING_REFRESH_MS)
+                }
+            }
+        }, "ha-paneld-camera-light").start()
+        try {
+            step()
+        } finally {
+            // Waits out a refresh in progress, so none can land after the light has been put out.
+            synchronized(gate) { over = true; gate.notifyAll() }
+        }
+    }
+
+    /** The same while nothing blocks and Android has yet to answer; [tick] takes over once the session is live. */
+    private fun refreshWhileOpening(attemptId: Long, h: Handler) {
+        h.postDelayed({
+            if (synchronized(lock) { state.isCurrent(attemptId) && state.phase == Phase.OPENING }) {
+                indicator.refresh()
+                refreshWhileOpening(attemptId, h)
+            }
+        }, OPENING_REFRESH_MS)
+    }
+
+    private fun openNow(attemptId: Long) {
         val attempt: Attempt
         val target: CameraResolution
         val fps: Int
+        val h: Handler
+        val blocked: Boolean
         synchronized(lock) {
             // A reopen posted before a close, a disable or a stop is a no-op: the attempt is not current.
             if (!state.isCurrent(attemptId) || state.phase != Phase.OPENING) return
@@ -562,13 +707,19 @@ class CameraSessionOwner(
             current = attempt
             target = boundTarget ?: defaultResolution()
             fps = boundFps
+            h = handler ?: return
+            blocked = stuckThread?.isAlive == true
+            if (!blocked) stuckThread = null
         }
+        // One lost thread at most: another open would block behind the first and be lost as well.
+        if (blocked) return openFailed(attempt, CameraFault.OPEN, CameraRefusal.FAILED, "open_still_blocked")
         if (!indicator.show()) return openFailed(attempt, CameraFault.INDICATION, CameraRefusal.INDICATION, null)
+        if (!stillWanted(attempt)) return
+        refreshWhileOpening(attemptId, h)
         if (!foreground.promote(attempt.id, FOREGROUND_WAIT_MS)) {
             return openFailed(attempt, CameraFault.FOREGROUND, CameraRefusal.FOREGROUND, null)
         }
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val h = synchronized(lock) { handler } ?: return openFailed(attempt, CameraFault.NONE, CameraRefusal.STOPPING, null)
         val chosen = runCatching { chooseCamera(manager) }.getOrNull()
             ?: return openFailed(attempt, CameraFault.OPEN, CameraRefusal.FAILED, "no_camera_id")
         // Both caps are ceilings. A board that cannot stay under the resolution cap is refused rather
@@ -583,15 +734,16 @@ class CameraSessionOwner(
             attempt.reader = r
             attempt.size = size
         }
+        if (!stillWanted(attempt)) return
         try {
             @Suppress("MissingPermission")
             manager.openCamera(chosen.first, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     val live = synchronized(lock) {
-                        if (state.isCurrent(attempt.id) && state.phase == Phase.OPENING) { attempt.device = camera; true } else false
+                        if (current === attempt && state.isCurrent(attempt.id) && state.phase == Phase.OPENING) { attempt.device = camera; true } else false
                     }
                     if (!live) { camera.close(); return }
-                    configure(attempt, camera, r, fpsRange, chosen.second)
+                    keepingTheLight { configure(attempt, camera, r, fpsRange, chosen.second) }
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
@@ -631,9 +783,11 @@ class CameraSessionOwner(
         try {
             @Suppress("DEPRECATION")
             camera.createCaptureSession(listOf(r.surface), object : CameraCaptureSession.StateCallback() {
-                override fun onConfigured(s: CameraCaptureSession) {
+                override fun onConfigured(s: CameraCaptureSession) = keepingTheLight { configured(s) }
+
+                private fun configured(s: CameraCaptureSession) {
                     val live = synchronized(lock) {
-                        if (state.isCurrent(attempt.id) && state.phase == Phase.OPENING) {
+                        if (current === attempt && state.isCurrent(attempt.id) && state.phase == Phase.OPENING) {
                             attempt.session = s
                             attempt.characteristics = characteristics
                             attempt.fpsRange = fpsRange
@@ -653,6 +807,8 @@ class CameraSessionOwner(
                             fpsRange?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
                             applyProcessing(this, characteristics, applied)
                         }.build()
+                        // The calls above can block past the deadline; a late one must not start capturing.
+                        if (!stillWanted(attempt)) return
                         // A real callback, where there used to be null. Without it the session had no
                         // way to know whether exposure had converged, so a snapshot could only answer
                         // with the first frame that arrived — which off a cold sensor is taken before
@@ -669,7 +825,7 @@ class CameraSessionOwner(
                     val became: Boolean
                     val encoderWanted: Boolean
                     synchronized(lock) {
-                        became = state.openSucceeded(attempt.id)
+                        became = current === attempt && state.openSucceeded(attempt.id)
                         if (became) { outcome = "ok"; fault = CameraFault.NONE; faultDetail = null; recovery = "none" }
                         encoderWanted = became && state.encoderWanted
                     }
@@ -714,7 +870,7 @@ class CameraSessionOwner(
             Failure.Ignored -> Unit
             Failure.Close -> {
                 attempt.releaseStanding()
-                indicator.hide()
+                hideLight()
                 synchronized(lock) {
                     recovery = if (state.phase == Phase.DEGRADED) "reattach a client after the hold"
                     else "next open retries after ${state.retryNotBeforeMs - nowMs()}ms"
@@ -724,7 +880,7 @@ class CameraSessionOwner(
             }
             is Failure.Reopen -> {
                 attempt.releaseStanding()
-                indicator.hide()
+                hideLight()
                 synchronized(lock) { recovery = "reopening in ${decision.afterMs}ms (attempt ${decision.attempt})" }
                 scheduleReopen(decision.afterMs)
             }
@@ -737,6 +893,7 @@ class CameraSessionOwner(
         val h = synchronized(lock) { handler } ?: return
         h.postDelayed({
             val next = synchronized(lock) { state.reopenAttempt(nowMs()) } ?: return@postDelayed
+            watchOpen(next)
             open(next)
         }, afterMs)
     }
@@ -1168,14 +1325,14 @@ class CameraSessionOwner(
                 stopEncoder(attempt, ownsSession = true)
                 attempt.release()
                 attempt.releaseStanding()
-                indicator.hide()
+                hideLight()
                 scheduleReopen(action.afterMs)
             }
             is TickAction.Degrade -> {
                 stopEncoder(attempt, ownsSession = true)
                 attempt.release()
                 attempt.releaseStanding()
-                indicator.hide()
+                hideLight()
                 quitThread()
                 endStream(CameraRefusal.FAILED, action.generation)
                 Log.w(TAG, "camera session degraded after ${action.attempt} failures: ${action.fault.wire}")
@@ -1203,7 +1360,7 @@ class CameraSessionOwner(
         // openFailed() has already moved the state machine to DEGRADED for this attempt; this only
         // brings the hardware side down and records the presentation.
         attempt.releaseStanding()
-        indicator.hide()
+        hideLight()
         val generation: Long
         synchronized(lock) {
             fault = f
@@ -1241,14 +1398,16 @@ class CameraSessionOwner(
         attempt?.release()
         // Stopping outright takes standing whoever holds it, because nothing newer can be coming; a
         // session merely ending releases only its own, because a newer session may already hold it.
-        if (stopping) foreground.demoteAll() else attempt?.releaseStanding()
+        // A stuck thread still holding the camera releases its own.
+        if (stopping && !synchronized(lock) { stuckHoldsCamera }) foreground.demoteAll() else attempt?.releaseStanding()
         // The light goes out only for the session that still owns it. Putting it out while a newer
         // session has the camera open would leave the room uninformed with the camera running, which
         // is the one thing the indicator exists to prevent.
         if (ownsGlobals) {
-            if (stopping) indicator.forceHide() else indicator.hide()
+            if (stopping) hideLight(indicator::forceHide) else hideLight()
+            // The same goes for the thread: a newer session's own finish may still have work to post to it.
+            quitThread()
         }
-        quitThread()
         endStream(if (stopping) CameraRefusal.STOPPING else lastRefusal(), endedGeneration)
     }
 
@@ -1277,7 +1436,7 @@ class CameraSessionOwner(
         )
     }
 
-    private fun current(facts: StreamTransportFacts, address: String?): CameraPresentation {
+    private fun current(facts: StreamTransportFacts, address: String?, reason: CameraCapabilityReason): CameraPresentation {
         val now = nowMs()
         val last = state.lastFrameAtMs
         val phase = state.phase
@@ -1307,7 +1466,7 @@ class CameraSessionOwner(
             // camera taking the exposure fallback?" is asked precisely when nobody is watching.
             snapshotExposure = state.lastSnapshotExposure,
             snapshotExposureFallbacks = state.snapshotExposureFallbacks,
-            summary = when (phase) {
+            summary = if (state.pageHeld) "camera in use by this panel's dashboard; $stream" else when (phase) {
                 Phase.LIVE -> "camera open for $clients client${if (clients == 1) "" else "s"}" +
                     (if (streaming > 0) " ($streaming streaming)" else "") + "; $stream"
                 Phase.OPENING -> "camera opening; $stream"
@@ -1316,19 +1475,26 @@ class CameraSessionOwner(
                 Phase.IDLE -> "camera closed; nobody is watching; $stream"
             },
             action = when {
-                // Ahead of the degraded branch on purpose: when the profile declares a camera the board
-                // does not expose, every open fails here and "check the camera hardware" sends somebody
-                // to look for a fault in a board that is behaving correctly. The profile is the fault.
-                faultDetail == "no_camera_id" ->
+                state.pageHeld -> "a dashboard page is using the camera; retry when it stops"
+                // The causes the panel knows come ahead of the degraded branch on purpose: "check the camera
+                // hardware" would send somebody to look for a fault in a board that is behaving correctly.
+                // A camera service that failed to answer also leaves no_camera_id, so the profile is
+                // blamed only when Android really listed no camera.
+                faultDetail == "no_camera_id" && reason == CameraCapabilityReason.MISDECLARED ->
                     "the profile declares a camera this board does not expose; correct hardware.camera in the profile"
+                fault == CameraFault.FOREGROUND -> "wake the panel: a camera session can only start while the dashboard is visible"
+                fault == CameraFault.INDICATION -> "the camera-in-use light could not be shown; check overlay permission and the LED"
+                phase != Phase.LIVE && (faultDetail == "error_1" || faultDetail == "cae_4") ->
+                    "another app is using the camera; close it, then retry after the hold"
                 // The switch is deliberately not offered as a remedy: endSession clears neither the retry
                 // backoff nor the degraded phase, so toggling it does not retry, and the text used to say
                 // it did (privacy contract §6).
                 phase == Phase.DEGRADED -> "check the camera hardware; a new client after the hold retries"
-                fault == CameraFault.FOREGROUND -> "wake the panel: a camera session can only start while the dashboard is visible"
-                fault == CameraFault.INDICATION -> "the camera-in-use light could not be shown; check overlay permission and the LED"
-                fault == CameraFault.ENCODE -> "the camera delivers frames but they could not be encoded; report this with the panel's diagnostics"
-                fault == CameraFault.STREAM_ENCODER -> "no hardware H.264 encoder fits the camera bitrate cap; snapshots still work, streaming does not"
+                fault == CameraFault.STREAM_ENCODER -> when (faultDetail) {
+                    "no_hardware_encoder" -> "this panel has no hardware H.264 encoder, so its camera cannot stream"
+                    "size_unsupported" -> "the hardware H.264 encoder does not support the stream's picture size; choose another resolution"
+                    else -> "the H.264 encoder failed or did not start; a new client after the hold retries"
+                }
                 else -> "none"
             },
             streamClients = streaming,
@@ -1393,6 +1559,10 @@ class CameraSessionOwner(
     companion object {
         private const val TAG = "ha-paneld/camera"
         private const val OPEN_WAIT_MS = 8_000L
+        /** Inside [OPEN_WAIT_MS], so an open that never answers is failed while its callers still wait. */
+        private const val OPEN_DEADLINE_MS = 7_000L
+        /** How soon the light follows a screen that goes dark while a session opens. */
+        private const val OPENING_REFRESH_MS = 1_000L
         private const val FOREGROUND_WAIT_MS = 3_000L
         private const val SNAPSHOT_WAIT_MS = 5_000L
         /** Codec start plus its first config buffer is well under a second; a bound, not a budget. */

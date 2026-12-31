@@ -1,5 +1,6 @@
 package io.panelassistant.android.audio
 
+import io.panelassistant.android.util.MonotonicDeadline
 import java.util.ArrayDeque
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +48,22 @@ interface PcmCaptureDevice {
      * made only from audio not yet read. Read only by the capture thread, between reads.
      */
     val carriedSamples: Int get() = 0
+}
+
+/**
+ * Cleans the microphone for the leases somebody at the other end listens to ([MicPurpose.conversation]). The
+ * others, the wake word and Assist among them, always get the sound as captured.
+ *
+ * One stage lives for one capture generation: only the capture thread touches it. It is closed whenever no such
+ * lease is listening, so nothing it heard reaches the next conversation, and as the thread leaves.
+ * A stage that throws is closed and the generation carries on without it, so a fault never costs the audio.
+ */
+interface CaptureStage : AutoCloseable {
+    /** The cleaned copy of [samples], or null when there is nothing to clean; never changes [samples]. */
+    fun process(samples: ShortArray, timestampNs: Long): ShortArray?
+
+    /** Frees what it holds, if anything; a later [process] starts afresh. */
+    override fun close()
 }
 
 /**
@@ -165,8 +182,8 @@ class MicrophoneFanOut(
      * what makes a missed stop impossible rather than merely unlikely.
      */
     private val deviceFactory: () -> PcmCaptureDevice,
-    /** Clock for the open-retry backoff only; thread joins deliberately use wall time. */
-    private val backoffClockMs: () -> Long = System::currentTimeMillis,
+    /** Clock for the open-retry backoff. Monotonic: a wall clock set back would hold the microphone shut until it caught up. */
+    private val backoffClockMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val nanoTime: () -> Long = System::nanoTime,
     private val threadNamePrefix: String = "ha-paneld-mic",
     /** Seam for tests that need to hold a thread between being admitted and running its body. */
@@ -183,6 +200,8 @@ class MicrophoneFanOut(
      * and must never call back into this source. Call [holdChanged] whenever it changes.
      */
     private val held: () -> Boolean = { false },
+    /** Builds one generation's cleaning, or null for none; see [CaptureStage]. */
+    private val stageFactory: () -> CaptureStage? = { null },
 ) : MicrophoneSource, MicrophoneSourceLifecycle {
 
     private val scheduler: (Long, () -> Unit) -> AutoCloseable = rebuildScheduler ?: ::scheduleOnThread
@@ -269,7 +288,7 @@ class MicrophoneFanOut(
     }
 
     override fun shutdown(timeoutMs: Long): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs.coerceAtLeast(0L)
+        val deadline = MonotonicDeadline(timeoutMs)
         val retiring: List<LeaseImpl>
         val capture: Thread?
         val device: PcmCaptureDevice?
@@ -417,6 +436,9 @@ class MicrophoneFanOut(
         var failedReads = 0
         var settledResume = resumeSeen
         var carried = 0
+        var stage = runCatching(stageFactory)
+            .onFailure { logger("a conversation's cleaning could not start; it goes on as captured", it) }
+            .getOrNull()
         try {
             while (capturing) {
                 // One allocation per 10 ms period: the array handed over to the fan-out. Delivery
@@ -466,11 +488,27 @@ class MicrophoneFanOut(
                     synchronized(lock) { consecutiveFailures = 0 }
                 }
                 val snapshot = targets
+                var cleaned: ShortArray? = null
+                if (stage != null) {
+                    try {
+                        if (snapshot.any { it.purpose.conversation && it.deliverable }) {
+                            cleaned = stage.process(samples, timestampNs)
+                        } else {
+                            stage.close()
+                        }
+                    } catch (t: Throwable) {
+                        logger("cleaning the microphone for a conversation failed; it goes on as captured", t)
+                        runCatching { stage?.close() }
+                        stage = null
+                    }
+                }
                 for (target in snapshot) {
-                    target.enqueue(PcmFrame(samples, MicrophoneSource.SAMPLE_RATE_HZ, timestampNs), thisGeneration, heardAfter)
+                    val heard = if (target.purpose.conversation) cleaned ?: samples else samples
+                    target.enqueue(PcmFrame(heard, MicrophoneSource.SAMPLE_RATE_HZ, timestampNs), thisGeneration, heardAfter)
                 }
             }
         } finally {
+            stage?.let { runCatching { it.close() } }
             device.close()
             finishCapture()
         }
@@ -592,11 +630,10 @@ class MicrophoneFanOut(
         }
     }
 
-    private fun joinBounded(thread: Thread, deadlineMs: Long): Boolean {
-        val remaining = deadlineMs - System.currentTimeMillis()
+    private fun joinBounded(thread: Thread, deadline: MonotonicDeadline): Boolean {
         try {
             // join(0) waits forever; a spent budget still gets the shortest real wait, never that.
-            thread.join(if (remaining > 0L) remaining else 1L)
+            thread.join(deadline.remainingMs().coerceAtLeast(1L))
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -791,7 +828,7 @@ class MicrophoneFanOut(
                 device?.stop()
                 // The capture thread releases the hardware in its own finally, so the lease that
                 // closes last can prove the microphone is shut before it returns.
-                joinBounded(capture, System.currentTimeMillis() + CAPTURE_JOIN_MS)
+                joinBounded(capture, MonotonicDeadline(CAPTURE_JOIN_MS))
             }
         }
 

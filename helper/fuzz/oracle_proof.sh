@@ -46,6 +46,18 @@ MUTATIONS=(
     close(fd);'
   'cdprelay-port~cdprelay~argument-gate~cdprelay.c~parsed_port > 65535~parsed_port > 65536'
   'gov-no-newline~parser~reply-line~src/sysctl.c~    reply(ctx->fd, set_governor(gov) == 0 ? "OK\n" : "ERR\n");~    reply(ctx->fd, set_governor(gov) == 0 ? "OK" : "ERR");'
+  'verifier-bad-sdk~parser~caller-shell~src/sysctl.c~    strcpy(sdk, "26"); // Host fixtures have no Android property area.~    strcpy(sdk, "25"); // Broken sdk below audited 26..99 range.'
+  'emmcstat-write-open~sensors~emmcstat-readonly~src/sysfs_read.c~    int fd = open(SYSFS_READ_PROC_MOUNTS, O_RDONLY | O_CLOEXEC | O_NONBLOCK);~    int fd = open(SYSFS_READ_PROC_MOUNTS, O_RDWR | O_CLOEXEC | O_NONBLOCK);'
+  'led-avsux-select~sensors~led-forbidden-attr~src/led.c~        "avsux_select",
+        "custom_animation",~        "custom_animation",'
+  'led-escape-containment~sensors~led-forbidden-attr~src/led.c~    if (!path_is_contained_in(dev_real, root_real) &&
+        !(allow_sys_devices && path_is_contained_in(dev_real, "/sys/devices"))) {
+        return -1;
+    }~    if (0 && !path_is_contained_in(dev_real, root_real) &&
+        !(allow_sys_devices && path_is_contained_in(dev_real, "/sys/devices"))) {
+        return -1;
+    }'
+  'zbmqtt-non-loopback~sensors~zbmqtt-loopback-only~src/zigbee_mqtt.c~        .sin_addr = { .s_addr = htonl(INADDR_LOOPBACK) },~        .sin_addr = { .s_addr = htonl(INADDR_ANY) },'
 )
 
 run_corpus() { # target helper-dir out-dir log

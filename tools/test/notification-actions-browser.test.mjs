@@ -54,7 +54,6 @@ const click = (p, label) => p.evaluate((label) => {
   const s = document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot;
   Array.from(s.querySelectorAll('button')).find((b) => b.textContent === label && !b.hidden).click();
 }, label);
-const closeCard = (p) => p.evaluate(() => document.querySelector('home-assistant').shadowRoot.querySelector('panel-assistant-notification-surface').shadowRoot.getElementById('notification-close').click());
 const taps = (p) => p.evaluate(() => window.bridged.filter((m) => m.type === 'notificationCallback').map((m) => m.payload));
 
 for (const engine of Object.keys(engines)) {
@@ -128,19 +127,19 @@ for (const engine of Object.keys(engines)) {
     assert.equal((await card(p)).title, 'door');
     assert.equal((await card(p)).actions.length, 0);
     await p.clock.runFor(20_000);
-    assert.equal((await card(p)).title, 'door', 'a plain card stays until it is closed');
-    await closeCard(p);
+    assert.equal((await card(p)).title, 'door', 'a plain card stays until it is dismissed');
+    await remove(p, 'door');
     let state = await card(p);
-    assert.equal(state.title, 'garage', 'the held card returns when the arrival is closed');
+    assert.equal(state.title, 'garage', 'the held card returns when the arrival is gone');
     assert.equal(state.actions.length, 2);
     await add(p, 'washer'); await show(p, { id: 'washer', actions: [{ action: 'OK', title: 'OK' }] });
     assert.equal((await card(p)).title, 'washer');
     await remove(p, 'washer');
     assert.equal((await card(p)).title, 'garage', 'removing the newest shows the next still listed');
-    // A quiet plain arrival is newer, so it shows; the held card returns when it is closed.
+    // A quiet plain arrival is newer, so it shows; the held card returns when it is gone.
     await add(p, 'quiet'); await show(p, { id: 'quiet' });
     assert.equal((await card(p)).title, 'quiet');
-    await closeCard(p);
+    await remove(p, 'quiet');
     assert.equal((await card(p)).title, 'garage');
   });
 
@@ -230,9 +229,9 @@ for (const engine of Object.keys(engines)) {
     await add(p, 'unrelated');
     assert.equal((await card(p)).title, 'door', 'plain arrival not cut short');
     await p.clock.runFor(5_100);
-    assert.equal((await card(p)).title, 'door', 'a plain card stays until it is closed');
-    await closeCard(p);
-    assert.equal((await card(p)).title, 'garage', 'the held card returns when it is closed');
+    assert.equal((await card(p)).title, 'door', 'a plain card stays until it is dismissed');
+    await remove(p, 'door');
+    assert.equal((await card(p)).title, 'garage', 'the held card returns when it is gone');
     await add(p, 'links');
     assert.equal(await show(p, { id: 'links', actions: [{ action: 'URI', title: 'Cameras', uri: '/lovelace/cameras' }, { action: 'URI', title: 'Map', uri: '/map' }] }), true);
     assert.deepEqual((await card(p)).actions.map((a) => a.title), ['Cameras', 'Map']);

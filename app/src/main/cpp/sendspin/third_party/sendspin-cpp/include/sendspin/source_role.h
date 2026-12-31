@@ -47,8 +47,8 @@ public:
     virtual void on_streaming_started() {}
 
     /// @brief Called when the input stream has closed (a server stop, the role being removed, the
-    /// client becoming unavailable, the connection ending, or the client stopping);
-    /// write_audio() rejects audio again
+    /// server dropping the 'playback' activity, the client becoming unavailable, the connection
+    /// ending, or the client stopping); write_audio() rejects audio again
     virtual void on_streaming_stopped() {}
 };
 
@@ -89,8 +89,8 @@ public:
     SourceRole(SourceRoleConfig config, SendspinClient* client);
     ~SourceRole();
 
-    /// @brief Sets the listener for source events; it must outlive this role. Main loop, before
-    /// SendspinClient::start().
+    /// @brief Sets the listener for source events; it must outlive this role. Main loop only:
+    /// set it before SendspinClient::start() and leave it in place while the client runs.
     void set_listener(SourceRoleListener* listener);
 
     /// @brief Writes captured audio into the input stream

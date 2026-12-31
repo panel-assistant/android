@@ -87,7 +87,7 @@ if(ESP_IDF_BUILD)
 # ==============================================================================
 
 else()
-    project(micro_flac VERSION 0.1.1 LANGUAGES CXX)
+    project(micro_flac VERSION 0.3.1 LANGUAGES CXX)
 
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/host.cmake)
 
@@ -105,6 +105,17 @@ else()
         target_link_libraries(micro_flac PRIVATE micro_ogg_demuxer)
     else()
         target_compile_definitions(micro_flac PUBLIC MICRO_FLAC_DISABLE_OGG)
+    endif()
+
+    # Encoder features (default ON); each OFF compiles its code out
+    option(MICRO_FLAC_ENCODER_ENABLE_LPC "Enable encoder LPC (FLACEncoderOptions::lpc)" ON)
+    if(NOT MICRO_FLAC_ENCODER_ENABLE_LPC)
+        target_compile_definitions(micro_flac PUBLIC MICRO_FLAC_ENCODER_DISABLE_LPC)
+    endif()
+    option(MICRO_FLAC_ENCODER_ENABLE_RICE_PARTITIONS
+           "Enable encoder Rice partitioning (FLACEncoderOptions::max_rice_partition_order)" ON)
+    if(NOT MICRO_FLAC_ENCODER_ENABLE_RICE_PARTITIONS)
+        target_compile_definitions(micro_flac PUBLIC MICRO_FLAC_ENCODER_DISABLE_RICE_PARTITIONS)
     endif()
 
     # Host build options

@@ -35,6 +35,7 @@ import io.panelassistant.android.dashboardEntityFilterEnabled
 import io.panelassistant.android.dashboardEntityFilterIds
 import io.panelassistant.android.dashboardEntityInitialActivationPending
 import io.panelassistant.android.dashboardEntityInstanceKey
+import io.panelassistant.android.dashboardEntityInstanceOf
 import io.panelassistant.android.dashboardEntityInstanceOrigin
 import io.panelassistant.android.dashboardEntityInstanceUuid
 import io.panelassistant.android.dashboardEntityLearningApplied
@@ -498,8 +499,11 @@ class EntityLearningManager(
             // at all and trusts a startup sync that skips when a persisted catalog exists: full catalog,
             // zero applied ids, eternal "Preparing" hold. A store read and a commit close the class; the
             // scheduled/background sync refreshes afterwards as usual.
-            if (!config.dashboardEntityLearningApplied && catalogCount() != null) {
+            if (!config.dashboardEntityLearningApplied) {
                 runCatching {
+                    // The setup count also persists incomplete scans. Only a safe count can start filtering.
+                    val snapshot = store.snapshot(instance(), dashboardPath())
+                    if (snapshot.catalogCount == 0 || snapshot.blockingIssueCount > 0) return@runCatching
                     val active = desiredIds(System.currentTimeMillis())
                     if (active.isNotEmpty()) {
                         check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
@@ -527,18 +531,18 @@ class EntityLearningManager(
     @Synchronized fun activate(confirm: Boolean): String {
         requireLocalFilterAuthority()
         ensureInitialized()
-        require(config.dashboardEntityLearningEnabled) { "automatic learning is not enabled" }
+        require(config.dashboardEntityLearningEnabled) { "Automatic learning is off for this panel." }
         require(canActivateLearnedEntitySet(config.dashboardEntityDefaultResolverRebootstrapPending)) {
-            "a fresh default-dashboard scan must complete before activation"
+            "Run Scan dashboard now and wait for it to finish, then apply again."
         }
         require(store.snapshot(instance(), dashboardPath()).blockingIssueCount == 0) {
-            "automatic activation is blocked by dashboard configuration issues"
+            "Some dashboard checks still need a choice. Allow or fix them on this page, then apply again."
         }
         if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
         val active = desiredIds(System.currentTimeMillis())
         val preview = subscriptionPreview(active)
         check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
-            "failed to commit learned entity set"
+            "The panel could not store the change. Try again."
         }
         invalidateEffects()
         if (preview.streamChange) onFilterChanged()
@@ -1217,7 +1221,16 @@ class EntityLearningManager(
             commitOverridePreferences = { config.setDashboardEntityOverrides(encoded) },
             applyStoreOverride = { store.setOverrides(targetInstance, targetPath, ids, override) },
             commitActiveFilter = {
-                active = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
+                val desired = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
+                active = if (applied && store.snapshot(targetInstance, targetPath).blockingIssueCount > 0) {
+                    // Incomplete evidence cannot justify removing a card, even on a return to Auto.
+                    val edited = ids.toSet()
+                    when (override) {
+                        "forced_exclude" -> previousFilter.filterNot(edited::contains)
+                        "pinned" -> EntityFilterProtocol.normalize(previousFilter + desired.filter(edited::contains))
+                        else -> previousFilter
+                    }
+                } else desired
                 !applied || config.commitDashboardEntitySubscription(true, active, applied = true)
             },
             restoreStoreOverride = {
@@ -1258,7 +1271,7 @@ class EntityLearningManager(
             if (!confirm) return JSONObject().put("ok", false).put("confirmation_required", true).toString()
             ensureInitialized()
             requireSavedOverridesVisible()
-            check(syncJob?.isActive != true) { "synchronization is running" }
+            check(syncJob?.isActive != true) { "A scan is still running. Wait for it to finish, then reset again." }
             val preferenceSnapshot = config.dashboardEntityBackupState()
             val previousBootstrapPending = resetBootstrapPending
             runEntityEvidenceResetTransaction(
@@ -1300,18 +1313,20 @@ class EntityLearningManager(
         requireLocalFilterAuthority()
         ensureInitialized()
         val applied = config.dashboardEntityLearningApplied
-        val active = desiredIds(
+        // Save the choices now. Only a complete scan can replace the installed list.
+        val blocked = applied && store.snapshot(instance(), dashboardPath()).blockingIssueCount > 0
+        val active = if (blocked) config.dashboardEntityFilterIds else desiredIds(
             System.currentTimeMillis(),
             includeStatic = staticRefs,
             includeRuntime = runtimeRefs,
         )
-        val changed = applied && (active != config.dashboardEntityFilterIds || !config.dashboardEntityFilterEnabled)
+        val changed = applied && !blocked && (active != config.dashboardEntityFilterIds || !config.dashboardEntityFilterEnabled)
         check(config.commitDashboardEntityPromotionPolicy(
             staticRefs = staticRefs,
             runtimeRefs = runtimeRefs,
             activeEntityIds = active.takeIf { changed },
             applied = applied,
-        )) { "failed to commit promotion policy" }
+        )) { "The panel could not store the Automatic promotion choice. Try again." }
         invalidateEffects(reopensAutoScope = false)
         if (changed) onFilterChanged()
         return JSONObject().put("ok", true).put("auto_static", staticRefs)
@@ -1346,10 +1361,11 @@ class EntityLearningManager(
             // reason is what it waits for, and the stream is what Home Assistant actually sends.
             val rendererHold = RendererEntityHold.snapshot()
             val released = rendererHold?.released == true
+            val problem = classifyEntityBootstrapProblem(s.state, s.error)
             val holdReason = entityBootstrapHoldReason(
                 held = entityLearningHold(config),
                 blockingIssues = s.blockingIssueCount,
-                problem = classifyEntityBootstrapProblem(s.state, s.error),
+                problem = problem,
             )
             val desired = desiredIds(
                 System.currentTimeMillis(), currentInstance, currentPath,
@@ -1392,7 +1408,7 @@ class EntityLearningManager(
                 .put("stream_entity_count", when { held -> 0; filtered && !released -> filterIds.size; else -> s.catalogCount })
                 .put("stream_filter_hash", if (filtered && !released) EntityFilterProtocol.hash(filterIds) else "")
                 .put("unresolved_count", s.unresolvedCount)
-                .put("error", s.error).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
+                .put("error", s.error).put("problem", problem?.name?.lowercase() ?: JSONObject.NULL).put("states_notice", statesNotice.textFor(currentInstance, currentPath) ?: JSONObject.NULL).put("db_bytes", s.dbBytes).put("sync_running", syncJob?.isActive == true)
                 .toString()
         } catch (error: Exception) {
             span.outcome(FeatureCostOutcome.FAILURE)
@@ -1446,7 +1462,7 @@ class EntityLearningManager(
         val targetPath = dashboardPath()
         invalidateEffects()
         require(store.setIssueIgnored(targetInstance, targetPath, fingerprint, ignored, System.currentTimeMillis())) {
-            "dashboard issue is no longer present"
+            "This check has changed since the page loaded, so your choice was not saved. Choose again if it is still in the list."
         }
         bootstrapBlockingIssues = store.snapshot(targetInstance, targetPath).blockingIssueCount
         val syncStarted = syncNow(if (ignored) "ignore-issue" else "restore-issue")
@@ -1930,27 +1946,65 @@ class EntityLearningManager(
             "entity-learning target changed during discovery"
         }
         check(credentialFingerprint(config) == target.credentialFingerprint) { "Home Assistant credential changed during discovery" }
-        val stableKey = EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
-        // Publishing the new key and moving the lookup's reads to it are one step under the manager lock:
-        // a timer or report taking that lock sees either the old key on both sides or the new key on both.
         synchronized(this) {
-            val before = currentTelemetryTarget()
-            check(config.adoptDashboardEntityInstance(
-                target.origin, target.dashboardPath, uuid, target.legacyKey, stableKey,
-            )) { "Home Assistant identity changed during discovery" }
+            check(publishInstance(target.origin, target.dashboardPath, target.legacyKey, uuid)) {
+                "Home Assistant identity changed during discovery"
+            }
             if (config.dashboardEntityInstanceKey != target.instanceKey) {
                 syncAdoptedInstance = target.instanceKey to config.dashboardEntityInstanceKey
             }
-            val after = currentTelemetryTarget()
-            unknownReads.rekey(before, after)
-            // Renderer reads still queued under the origin key are the same HA's; a new-key report must
-            // join them rather than clear them. Admission takes this lock too, so none lands in between.
-            telemetryPending.rekey(before, after)
         }
         return target.copy(
             instanceKey = config.dashboardEntityInstanceKey,
             targetKey = config.dashboardEntityTargetKey,
         )
+    }
+
+    /**
+     * Publishing the new key and moving the lookup's reads to it are one step under the manager lock, which the
+     * caller holds: a timer or report taking that lock sees either the old key on both sides or the new key on both.
+     */
+    private fun publishInstance(origin: String, path: String, legacyKey: String, uuid: String): Boolean {
+        val before = currentTelemetryTarget()
+        val stableKey = EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
+        if (!config.adoptDashboardEntityInstance(origin, path, uuid, legacyKey, stableKey)) return false
+        val after = currentTelemetryTarget()
+        unknownReads.rekey(before, after)
+        // Renderer reads still queued under the origin key are the same HA's; a new-key report must
+        // join them rather than clear them. Admission takes this lock too, so none lands in between.
+        telemetryPending.rekey(before, after)
+        return true
+    }
+
+    /**
+     * Take the Home Assistant instance that an accepted Panel Assistant session proved, when this panel's saved pins
+     * belong to it but an address change left only the URL-derived key. A scan replaces that key only when mDNS
+     * answers; until then the pins stay hidden and Panel Assistant cannot serve the filter. The scan requested here
+     * rebuilds the list with the pins. A panel without such pins keeps its key: the evidence and rule decisions
+     * recorded under it do not move. Failures are logged, never thrown: the session is good without this.
+     */
+    internal fun adoptAcceptedInstance(uuid: String, whileCurrent: (() -> Unit) -> Unit) {
+        // Checked first without a lock: an ordinary session must not wait here for a scan's commit.
+        if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY || !hidesPinsOf(uuid)) return
+        runCatching {
+            var adopted = false
+            whileCurrent {
+                adopted = synchronized(this) { config.synchronizedTransaction { adoptLearnedInstance(uuid) } }
+            }
+            if (adopted) syncNow("instance-identified")
+        }.onFailure { Log.w(TAG, "Home Assistant instance from the session: ${it.message}") }
+    }
+
+    private fun hidesPinsOf(uuid: String): Boolean = config.dashboardEntityInstanceUuid.isBlank() &&
+        dashboardEntityInstanceOf(config.prefs.getString("dashboard_entity_override_instance", "").orEmpty()) ==
+        EntityLearningProtocol.hash("ha-instance:${uuid.lowercase()}")
+
+    private fun adoptLearnedInstance(uuid: String): Boolean {
+        if (closed || !config.dashboardEntityLearningEnabled || config.legacyAutoSelectionHeld || !hidesPinsOf(uuid) ||
+            !HaConnectionRoutes.matchesLearnedInstance(config, uuid)) return false
+        prepareCurrentTarget() ?: return false
+        val origin = EntityFilterProtocol.origin(config.haUrl.trim().trimEnd('/'))
+        return publishInstance(origin, dashboardPath(), EntityLearningProtocol.hash(origin), uuid)
     }
 
     private fun requireLookupAuthority(lookup: Boolean) {
@@ -2258,6 +2312,9 @@ internal suspend fun withHaSocketExchange(
                 block(::exchange)
             }
         }
+    } catch (error: Throwable) {
+        HaWebSocketClients.abandon(client)
+        throw error
     } finally {
         runCatching { session?.close() }
         client.close()
@@ -2476,11 +2533,9 @@ internal class StatesNoticeSlot {
 /** The Entities page line for a catalogue read around a failed `/api/states`. Home Assistant's WebSocket
  *  dashboard connection logs each entity it cannot send, which is the owner's way to the fault. */
 internal fun statesFallbackNotice(failure: HaStatesHttpFailure): String =
-    "Home Assistant answered /api/states with HTTP ${failure.status}" +
-        (if (failure.reason.isBlank()) "" else " ${failure.reason}") +
-        ", so Panel Assistant read the entities over its WebSocket instead. This usually means an entity " +
-        "has an attribute Home Assistant cannot convert to JSON; its log names the entity in a line that " +
-        "starts \"Unable to serialize to JSON\"."
+    "The entities were read, but Home Assistant failed on its own list of them. Look in Home Assistant's log " +
+        "for a line that starts \"Unable to serialize to JSON\": it usually names the entity to fix. " +
+        "(/api/states: HTTP ${failure.status}" + (if (failure.reason.isBlank()) "" else " ${failure.reason}") + ")"
 
 /**
  * One page of states after entity id `after`, in entity id order, written in the shape of `/api/states` so that
@@ -2575,7 +2630,7 @@ internal fun runEntityEvidenceResetTransaction(
     restorePreferences: () -> Boolean,
     afterSuccess: () -> Unit,
 ) {
-    check(commitPreferences()) { "entity evidence reset preference commit failed" }
+    check(commitPreferences()) { "The panel could not store the reset. Try again." }
     try {
         resetStore()
     } catch (failure: Throwable) {

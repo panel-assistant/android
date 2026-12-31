@@ -422,18 +422,18 @@ class ProximityCalibrationRuntimeTest {
                 "browser" -> {
                     fixture.now += ProximityCalibrationRuntime.BROWSER_LEASE_MS + 1
                     fixture.runtime.visible(); fixture.runtime.tick(fixture.now, true)
-                    assertTrue(fixture.status().getString("message").contains("browser disconnected"))
+                    assertTrue(fixture.status().getString("message").contains("keep that page open"))
                 }
                 "panel" -> {
                     fixture.now += ProximityCalibrationRuntime.LOCAL_VISIBILITY_MS + 1
                     fixture.runtime.heartbeat(fixture.session); fixture.runtime.tick(fixture.now, true)
-                    assertTrue(fixture.status().getString("message").contains("screen closed"))
+                    assertTrue(fixture.status().getString("message").contains("keep that screen open"))
                 }
                 "source" -> fixture.runtime.sourceUnavailable(fixture.now)
                 "timeout" -> {
                     fixture.at(1_000 + ProximityCalibrationRuntime.SESSION_TIMEOUT_MS)
                     fixture.runtime.tick(fixture.now, true)
-                    assertTrue(fixture.status().getString("message").contains("timed out"))
+                    assertEquals(ProximityCalibrationEngine.TIMED_OUT_MESSAGE, fixture.status().getString("message"))
                 }
                 "restart" -> fixture.runtime.close()
                 "malformed" -> fixture.sample(Float.NaN)

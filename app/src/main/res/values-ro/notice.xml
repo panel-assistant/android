@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Se citesc entitățile tale</string>
     <string name="notice_line_reading_entities_total">Se citesc entitățile tale — %1$s din aproximativ %2$s</string>
     <string name="notice_line_building_filter">Se formează setul filtrat</string>
-    <string name="notice_line_entities_need_decision">Entitățile semnalate necesită o decizie înainte de deschiderea tabloului de bord</string>
     <string name="notice_line_sign_in_needed">Nimic nu se poate încărca până când panoul nu se autentifică în Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">Autentificarea salvată nu mai funcționează.</string>
     <string name="notice_line_setup_question">Pe acest panou a rămas o întrebare de configurare fără răspuns</string>
-    <string name="notice_attention_explanation">Home Assistant funcționează normal. Înainte de a putea deschide tabloul de bord, panoul are nevoie de un răspuns privind verificările de siguranță identificate la citirea entităților.</string>
     <string name="notice_qr_sign_in">Scanează codul pentru a te autentifica de pe telefon</string>
     <string name="notice_qr_sign_in_again">Scanează codul pentru a te autentifica din nou de pe telefon</string>
     <string name="notice_qr_set_up">Scanează codul pentru a configura acest panou de pe telefon</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">„%1$s”</string>
     <string name="network_chip_echoes_lost">Verificări de rețea către Home Assistant pierdute: %1$d din %2$d · Serii de verificări: %3$d</string>
     <string name="network_chip_echo_time">Verificările de rețea către Home Assistant durează %1$s la p95</string>
+    <string name="notice_line_checks_need_decision">verificările entităților necesită o decizie înainte de începerea filtrării</string>
+    <string name="notice_checks_explanation">Home Assistant funcționează normal. La citirea entităților, panoul a identificat verificări de siguranță care necesită un răspuns înainte de filtrare. Alege o opțiune aici. În lipsa unui răspuns, tabloul de bord se va deschide fără filtru în cel mult două minute.</string>
+    <string name="voice_failed_hint">Panoul te-a auzit, dar nu a primit niciun răspuns. Verifică dacă acțiunea a fost efectuată înainte de a o cere din nou.</string>
+    <string name="broadcast_from">Anunț de la %1$s</string>
+    <string name="microphone_on">Microfon activ</string>
 </resources>

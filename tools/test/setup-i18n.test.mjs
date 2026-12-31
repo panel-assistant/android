@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
+import { drawn, tabTo } from './fixtures/keyboard.mjs';
 
 const defaultAsset = fileURLToPath(new URL('../../app/src/main/assets/setup.js', import.meta.url));
 const setupAsset = process.argv[2] ? resolve(process.argv[2]) : defaultAsset;
@@ -77,8 +78,9 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       assert.equal(await note.evaluate((element) => element.classList.contains('warn') || element.dataset.severity === 'warning'), !!unknownRoot, path);
       const explanation = await note.evaluate((el) => (el.querySelector('.notice-detail') || el).textContent);
       assert.equal(explanation, unknownRoot
-        ? `${unknownRoot} is not a dashboard this account can see — the panel will fall back to its default until that dashboard exists.`
-        : 'A path on this Home Assistant, starting with a dashboard from the list.', path);
+        ? `${unknownRoot} is not in this panel’s list of Home Assistant dashboards, so the panel may open a different one. Choose one from the list, or create this one or grant access to it in Home Assistant.`
+        : await primary.isDisabled() ? 'Enter a dashboard path, for example /dashboard-name/tab-name.'
+          : 'A path on this Home Assistant, starting with a dashboard from the list.', path);
     }
 
     await resetCustom('/alpha/view');
@@ -161,7 +163,7 @@ async function startHarness({
   withStyles = false,
   route,
   dashboards = { queried: true, items: [], default: { explicit: false, path: '' } },
-  area = { queried: false, areas: [], device: { found: false }, admin: false, requested: '' },
+  area = { queried: false, areas: [], device: { found: false }, editable: true, requested: '' },
   discovery = {},
 }) {
   const source = await readFile(setupAsset, 'utf8');
@@ -169,7 +171,10 @@ async function startHarness({
   const state = { current: initialJourney, requests: [] };
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://panel.test');
-    state.requests.push({ method: request.method, path: url.pathname, search: url.search, body: request.method === 'POST' ? await requestBody(request) : '' });
+    let body = '';
+    // A page that closes part-way through sending has made no request, and nobody is left to answer.
+    try { if (request.method === 'POST') body = await requestBody(request); } catch { return; }
+    state.requests.push({ method: request.method, path: url.pathname, search: url.search, body });
     let result;
     if (url.pathname === '/') result = { body: fixture(translations, locale, withHelper, withStyles), headers: { 'content-type': 'text/html; charset=utf-8' } };
     else if (url.pathname === '/setup.js') result = { body: source, headers: { 'content-type': 'application/javascript; charset=utf-8' } };
@@ -329,21 +334,21 @@ async function reloadJourney(rig, nextJourney, path = '/?lang=zh-Hans') {
 }
 
 async function eventually(read, accepted, timeoutMs = 3_000) {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   let value;
   do {
     value = await read();
     if (accepted(value)) return value;
     await new Promise((done) => setTimeout(done, 25));
-  } while (Date.now() < deadline);
+  } while (performance.now() < deadline);
   return value;
 }
 
 for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
-  test(`Setup keeps the saved effective Area and HA assignment distinct in ${engine}`, async (t) => {
+  test(`Setup shows the panel's one Area and offers it only while it can be changed in ${engine}`, async (t) => {
     const area = {
-      queried: true, admin: true, requested: 'Kitchen',
-      device: { found: true, area_name: 'Office' },
+      queried: true, editable: true, requested: 'Kitchen',
+      device: { found: true, area_name: 'Kitchen' },
       areas: [{ name: 'Office' }, { name: 'Kitchen' }],
     };
     const rig = await openRig(t, {
@@ -351,14 +356,20 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       dashboards: { queried: true, items: [{ group: 'panel', path: '/home', title: 'home' }], default: { explicit: false, path: '' } },
     }, '/#dash', browserType);
     const selection = rig.page.locator('#hd-area select');
-    const assertOverride = async (disabled) => {
-      await selection.waitFor();
-      assert.equal(await selection.inputValue(), 'Kitchen');
-      assert.equal(await selection.isDisabled(), disabled);
-      assert.match(await rig.page.locator('#hd-area').textContent(), /Local override only — Home Assistant has “Office”/);
-      assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /this panel will follow whatever is set/);
-    };
-    await assertOverride(false);
+    const text = () => rig.page.locator('#hd-area').textContent();
+    await selection.waitFor();
+    assert.equal(await selection.inputValue(), 'Kitchen');
+    assert.equal(await selection.isDisabled(), false);
+    await selection.selectOption('Office');
+    assert.doesNotMatch(await text(), /override|admin/i);
+
+    // Panel Assistant is away: the Area is shown, not offered, and the page says why.
+    area.editable = false;
+    await rig.page.reload();
+    await selection.waitFor();
+    assert.equal(await selection.inputValue(), 'Kitchen');
+    assert.equal(await selection.isDisabled(), true);
+    assert.match(await text(), /only while this panel is connected to an up-to-date Panel Assistant/);
     for (const width of [320, 1280]) {
       await rig.page.setViewportSize({ width, height: 900 });
       // Wait for the resize to settle, then name whatever still reaches past the viewport, so a failure on
@@ -373,63 +384,9 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       })), (value) => value.inner === width && value.scroll <= value.inner);
       assert.ok(layout.scroll <= layout.inner, `${engine} ${width}px: page is ${layout.scroll}px wide in a ${layout.inner}px viewport; too wide: ${layout.wide.join(', ') || 'none found'}`);
     }
-    await selection.selectOption('Office');
-    assert.equal(await rig.page.locator('#hd-area small').first().isVisible(), false);
-    await rig.page.evaluate(() => { location.hash = 'optimize'; });
-    await rig.page.locator('#ef-verdict').waitFor();
-    await rig.page.evaluate(() => { location.hash = 'dash'; });
-    await selection.waitFor();
-    assert.equal(await selection.inputValue(), 'Office');
-    assert.equal(await rig.page.locator('#hd-area small').first().isVisible(), false);
-    area.admin = false;
-    await rig.page.evaluate(() => { location.hash = 'optimize'; });
-    await rig.page.locator('#ef-verdict').waitFor();
-    await rig.page.evaluate(() => { location.hash = 'dash'; });
-    await assertOverride(true);
-    area.admin = true;
-    await rig.page.reload();
-    await assertOverride(false);
-    await rig.page.evaluate(() => { location.hash = 'optimize'; });
-    await rig.page.locator('#ef-verdict').waitFor();
-    await rig.page.evaluate(() => { location.hash = 'dash'; });
-    await assertOverride(false);
-    // A saved local value need not still exist in HA's area catalogue.
-    area.areas = [{ name: 'Office' }];
-    await rig.page.reload();
-    await assertOverride(false);
-    // Permission changes must not hide the saved effective choice or enable registry edits.
-    area.admin = false;
-    await rig.page.reload();
-    await assertOverride(true);
     await rig.page.locator('button.wiz-primary').click();
     await eventually(() => rig.state.requests.filter(r => r.method === 'POST').length, n => n > 0);
     assert.ok(rig.state.requests.filter(r => r.method === 'POST').every(r => !r.body.includes('ha_area')));
-    assert.equal(area.device.area_name, 'Office');
-  });
-
-  test(`Setup adopts HA Area without a local override in ${engine}`, async (t) => {
-    // The area endpoint returns requested after its existing runtime reconciliation.
-    const area = {
-      queried: true, admin: false, requested: 'Office',
-      device: { found: true, area_name: 'Office' }, areas: [{ name: 'Office' }],
-    };
-    const rig = await openRig(t, {
-      initialJourney: journey('entity_filter'), locale: 'en', withHelper: false, withStyles: true, area,
-      dashboards: { queried: true, items: [{ group: 'panel', path: '/home', title: 'home' }], default: { explicit: false, path: '' } },
-    }, '/#dash', browserType);
-    const selection = rig.page.locator('#hd-area select');
-    await selection.waitFor();
-    assert.equal(await selection.inputValue(), 'Office');
-    assert.equal(await selection.isDisabled(), true);
-    assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /Local override/);
-    // Empty local choice also follows HA, and an administrator may edit it.
-    area.requested = '';
-    area.admin = true;
-    await rig.page.reload();
-    await selection.waitFor();
-    assert.equal(await selection.inputValue(), 'Office');
-    assert.equal(await selection.isDisabled(), false);
-    assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /Local override/);
   });
 }
 
@@ -528,25 +485,22 @@ browserTest('Setup localizes representative cards and stable state tokens with a
   assert.equal(await fallback.page.locator('button.wiz-primary').textContent(), 'Save and continue');
 });
 
-browserTest('Setup renders translated markup as text and keeps package, dashboard, area and path evidence byte-exact', async (t) => {
-  const packageId = 'com.vendor.<panel>&"raw"';
+browserTest('Setup renders translated markup as text and keeps address, dashboard, area and path evidence byte-exact', async (t) => {
+  const triedUrl = 'http://<panel>&"raw":8123';
   const dashboardTitle = '厨房 <主屏>& "早晨"';
   const dashboardPath = '/wall-tablet/example?mode=a&b=2#lights';
   const areaName = '厨房 <东>&西';
   const injection = '<img src=x onerror="window.__injected=1">\u2028\u2029';
   const translations = {
-    'setup.renderer.title': injection,
-    'setup.renderer.failure.package_missing': '缺少软件包：{package}',
-    'setup.renderer.action.open_dashboard_setting': '打开仪表盘设置',
+    'setup.ha_url.title': injection,
+    'setup.ha_url.handover.attempted': '尝试的地址：{url}',
     'setup.dashboard.title': '为此面板选择仪表盘',
     'setup.area.label': '选择 HA 区域',
     'setup.dashboard.group.ha': 'Home Assistant 仪表盘',
     'setup.dashboard.action.use': '使用此仪表盘',
   };
   const rig = await openRig(t, {
-    initialJourney: journey('renderer', {
-      statuses: { renderer: { status: 'blocked', detail: packageId } },
-    }),
+    initialJourney: journey('ha_url', { handover: { url: triedUrl, reason: 'timeout' } }),
     translations,
     dashboards: {
       queried: true,
@@ -556,7 +510,7 @@ browserTest('Setup renders translated markup as text and keeps package, dashboar
     area: {
       queried: true,
       areas: [{ name: areaName }],
-      device: { found: false }, admin: true, requested: areaName,
+      device: { found: false }, editable: true, requested: areaName,
     },
   }, '/?lang=zh-Hans');
 
@@ -565,8 +519,7 @@ browserTest('Setup renders translated markup as text and keeps package, dashboar
   assert.equal(await rig.page.evaluate(() => window.__injected), undefined);
   const failure = rig.page.locator('#wiz-step .notice');
   assert.equal(await failure.getAttribute('data-severity'), 'warning');
-  assert.ok((await failure.locator('.notice-detail').textContent()).startsWith(`缺少软件包：${packageId} `), 'package id stays inert text');
-  assert.equal(await rig.page.locator('a.pbtn').getAttribute('href'), 'configure?lang=zh-Hans#cfg-dashboard_package');
+  assert.ok((await failure.locator('.notice-detail').textContent()).startsWith(`尝试的地址：${triedUrl} `), 'the address stays inert text');
 
   await reloadJourney(rig, journey('home_dashboard', {
     home_dashboard: { value: dashboardPath },
@@ -906,10 +859,60 @@ browserTest('Setup distinguishes a saved apply-pending 202 from a refused save',
   assert.equal(await eventually(
     () => refused.page.locator('#wiz-err').textContent(),
     (value) => value.length > 0,
-  ), 'rest_api_off');
+  ), "Panel Assistant manages this panel, so this page can’t change its setup. Carry on from Panel Assistant in the Home Assistant sidebar, or on the panel’s own screen.");
   assert.doesNotMatch(await refused.page.locator('#wiz-step').textContent(), /SERVER ENGLISH MUST NOT LEAK/);
   assert.equal(await refused.page.locator('.card h2').textContent(), 'HA 地址');
 
+});
+
+browserTest('Setup names what a refused step or a failed first read means', async (t) => {
+  const answers = [
+    [json({ status: 'operation-busy', message: 'raw' }, 409), 'busy with another job'],
+    [json({ status: 'configuration-stale', message: 'raw' }, 409), 'settings changed while'],
+    [{ status: 400, headers: { 'content-type': 'text/plain' }, body: 'ha_url: bad address\n' }, 'Correct it and try again. Details: ha_url: bad address'],
+    [{ status: 500, headers: { 'content-type': 'text/plain' }, body: 'configuration commit failed\n' }, 'could not finish this step'],
+  ];
+  const rig = await openRig(t, {
+    initialJourney: journey('ha_url'),
+    route(url, request) {
+      if (url.pathname === '/api/v1/config' && request.method === 'POST') return answers[0][0];
+    },
+  });
+  await rig.page.locator('#wiz-ha_url').fill('http://homeassistant.local:8123');
+  while (answers.length) {
+    await rig.page.locator('button.wiz-primary').click();
+    await rig.page.locator('#wiz-err').getByText(answers[0][1]).waitFor();
+    answers.shift();
+  }
+
+  for (const [body, text] of [[{ error: 'rest_api_off' }, 'Panel Assistant manages this panel'], [{ error: 'other' }, 'can’t load setup']]) {
+    await rig.page.route('**/api/v1/setup', (route) => route.fulfill(json(body, 403)));
+    await rig.page.reload({ waitUntil: 'domcontentloaded' });
+    await rig.page.locator('#wiz-step').getByText(text).waitFor();
+    await rig.page.unroute('**/api/v1/setup');
+  }
+});
+
+browserTest('The finished Server step opens the saved Home Assistant address and saving a finished step returns to the journey', async (t) => {
+  const saved = 'http://ha.example:8123';
+  const rig = await openRig(t, {
+    initialJourney: journey('home_dashboard', { statuses: { ha_url: { status: 'satisfied', detail: saved } } }),
+    discovery: { ha_url: 'http://other.example:8123' },
+    route(url, request) {
+      if (url.pathname === '/api/v1/config' && request.method === 'POST') return json({ ok: true });
+    },
+  }, '/#server');
+  assert.equal(await rig.page.locator('#wiz-ha_url').inputValue(), saved);
+  assert.doesNotMatch(await rig.page.locator('#wiz-step').textContent(), /other\.example/);
+  await rig.page.locator('button.wiz-primary').click();
+  await rig.page.locator('#hd-host').waitFor();
+  assert.equal(await rig.page.evaluate(() => location.hash), '');
+
+  // The same for a revisit to the finished Name step, which would otherwise stay locked after its save.
+  await rig.page.evaluate(() => { location.hash = 'name'; });
+  await rig.page.locator('#wiz-panel_id').waitFor();
+  await rig.page.locator('button.wiz-primary').click();
+  await rig.page.locator('#hd-host').waitFor();
 });
 
 browserTest('Setup maps discovery codes to translated messages without translating the discovered value', async (t) => {
@@ -917,7 +920,7 @@ browserTest('Setup maps discovery codes to translated messages without translati
   const translations = {
     'setup.ha_url.title': 'HA 地址',
     'setup.discovery.found': '网络中找到：{value}',
-    'setup.discovery.unavailable.no_responses_at_all': '未收到任何发现响应。',
+    'setup.discovery.unavailable.generic': '未收到任何发现响应。',
   };
   const rig = await openRig(t, {
     initialJourney: journey('ha_url', {
@@ -965,7 +968,8 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     // The warning names the component the guide, Home Assistant and the :8888 banner call WebView.
     assert.match(await warning.innerText(), /browser engine \(Android System WebView\) has Chromium 107/);
     rig.state.current = { ...webViewJourney(), complete: true, next: null };
-    await eventually(() => rig.page.locator('.card h2').textContent(), (text) => text.includes('set up'), 8_000);
+    const heading = 'Configure the panel';
+    assert.equal(await eventually(() => rig.page.locator('.card h2').textContent(), (text) => text === heading, 8_000), heading);
     const text = await rig.page.locator('#wiz-step').textContent();
     assert.match(text, /浏览器引擎需要更新/);
     assert.doesNotMatch(text, /Home Assistant is rendering|Dashboard confirmed by you/);
@@ -1020,7 +1024,7 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       { group: 'panel', path: '/home', title: 'home' },
       { group: 'dashboard', path: '/wall', title: 'Wall' },
     ], default: { explicit: false, path: '' } },
-    area: { queried: true, areas: [{ name: 'Kitchen' }, { name: 'Office' }], device: { found: true, area_name: 'Kitchen' }, admin: true },
+    area: { queried: true, areas: [{ name: 'Kitchen' }, { name: 'Office' }], device: { found: true, area_name: 'Kitchen' }, requested: 'Kitchen', editable: true },
   };
   for (const edit of ['dashboard', 'area', 'offline', 'incomplete']) {
     run(`A dashboard revisit continues after a ${edit} save in ${engine}`, async (t) => {
@@ -1105,14 +1109,14 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     assert.equal(await eventually(() => Promise.resolve(attempts), (count) => count === 2), 2);
     assert.equal(await save.isDisabled(), true);
     releaseSettings();
-    await rig.page.getByText('Settings refused', { exact: true }).waitFor();
+    await rig.page.getByText('The panel did not accept this step. Reload this page and try again. Details: Settings refused', { exact: true }).waitFor();
     assert.equal(await rig.page.evaluate(() => location.hash), '#dash');
     assert.equal(await save.isDisabled(), false);
     assert.equal(answers, 0, 'a refused setting must not record an answer');
     assert.equal(await rig.page.locator('#wiz-home_dashboard').inputValue(), '/wall');
     assert.equal(await rig.page.locator('#wiz-ha_area').inputValue(), 'Office');
     await save.click();
-    await rig.page.getByText('Choose again', { exact: true }).waitFor();
+    await rig.page.getByText('The panel did not accept this step. Reload this page and try again. Details: Choose again', { exact: true }).waitFor();
     assert.equal(await rig.page.evaluate(() => location.hash), '#dash');
     assert.equal(await save.isDisabled(), false);
     assert.equal(await rig.page.locator('#wiz-home_dashboard').inputValue(), '/wall');
@@ -1127,6 +1131,15 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
 }
 
 for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  test(`The finished wizard says when voice is on and where to turn it off in ${engine}`, async (t) => {
+    for (const voice_on of [true, false]) {
+      const rig = await openRig(t, {
+        initialJourney: journey(null, { complete: true, statuses: { render_proof: { status: 'satisfied' } }, voice_on }),
+      }, '/', browserType);
+      await rig.page.getByRole('link', { name: 'Configure the panel', exact: true }).waitFor();
+      assert.equal(await rig.page.getByText('open Configure → Voice and switch off Voice assistant').count(), voice_on ? 1 : 0);
+    }
+  });
   test(`Retired entity setup bookmark stays on the completed journey in ${engine}`, async (t) => {
     const rig = await openRig(t, {
       initialJourney: journey(null, {
@@ -1165,3 +1178,57 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
     assert.equal(rig.state.requests.filter(({ method }) => method === 'POST').length, 0);
   });
 }
+
+for (const [engine, browserType] of [['chromium', chromium], ['webkit', webkit]]) {
+  test(`${engine}: a keyboard user on a finished step's link keeps their place while Setup is polled`, async (t) => {
+    const counting = (count) => journey('entity_filter', { entity_filter: { relevant: true, enabled: false, counting: true, count, level: 'green', confidence: 'estimated', tier: 'capable' } });
+    const rig = await openRig(t, { initialJourney: counting(1), locale: 'en' }, '/', browserType);
+    const link = rig.page.locator('#wiz-dots a').nth(1);
+    await tabTo(rig.page, link);
+    const polls = () => rig.state.requests.filter((request) => request.path === '/api/v1/setup').length;
+    const before = polls();
+    rig.state.current = counting(2);
+    while (polls() < before + 2) await rig.page.waitForTimeout(100);
+    await drawn(rig.page);
+    await rig.page.keyboard.press('Enter');
+    await rig.page.waitForFunction(() => location.hash === '#server');
+  });
+  test(`${engine}: a keyboard user can press a refused setup step again at once, and choosing Custom leaves them on the menu`, async (t) => {
+    let saves = 0;
+    const rig = await openRig(t, {
+      initialJourney: journey('home_dashboard'), locale: 'en',
+      dashboards: { queried: true, items: [{ group: 'dashboard', path: '/wall', title: 'Wall' }], default: { explicit: true, path: '/wall' } },
+      route(url, request) {
+        if (request.method !== 'POST' || url.pathname !== '/api/v1/config') return undefined;
+        saves += 1;
+        return json({ ok: false, error: 'Settings refused' }, 409);
+      },
+    }, '/', browserType);
+    const select = rig.page.locator('#wiz-home_dashboard'), save = rig.page.locator('button.wiz-primary');
+    await select.locator('option[value="/wall"]').waitFor({ state: 'attached' });
+    await tabTo(rig.page, save);
+    for (let press = 1; press <= 2; press++) {
+      await rig.page.keyboard.press('Enter');
+      assert.equal(await eventually(() => Promise.resolve(saves), (count) => count === press), press, `Enter number ${press} saved`);
+      await rig.page.getByText(/Settings refused/).waitFor();
+      await rig.page.waitForFunction(() => document.activeElement.matches('button.wiz-primary:enabled'));
+      await drawn(rig.page);
+    }
+    await tabTo(rig.page, select);
+    await select.selectOption('__custom__');
+    const custom = rig.page.locator('#wiz-home_dashboard_custom');
+    await custom.waitFor();
+    await drawn(rig.page);
+    await rig.page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+    await rig.page.keyboard.type('/wall/hall');
+    assert.equal(await custom.inputValue(), '/wall/hall', 'the path is the next stop after the menu, not a jump out of it');
+  });
+}
+
+browserTest('The name step shows no made-up entity IDs and says which name Home Assistant builds them from', async (t) => {
+  const rig = await openRig(t, { initialJourney: journey('identity'), withHelper: false, locale: 'en' });
+  await rig.page.locator('#wiz-panel_id').fill('study');
+  assert.doesNotMatch(await rig.page.locator('.card').innerText(), /\b(?:sensor|light|button)\.\w+/);
+  const name = rig.page.locator('.wiz-fld', { has: rig.page.locator('#wiz-friendly_name') });
+  assert.match(await name.locator('small').textContent(), /entity IDs/);
+});

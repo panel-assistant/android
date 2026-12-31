@@ -49,6 +49,8 @@ internal object BundledHelperShellFixtures {
     // The supervised copy is started in the background and can outlive the command that started it. It
     // exits as `sh`, not under the helper's name: in a container whose PID 1 never reaps orphans, its zombie
     // would otherwise read as a running helper to every later fresh install's process scan.
+    // With [signalOnSupervise] the copy answers GUARDSELF only once its signal is sent, so the signal always
+    // lands before the command can finish, however late the background copy gets to run. If it is never sent, GUARDSELF fails.
     fun fakeHelper(
         build: String,
         candidate: Boolean,
@@ -70,7 +72,7 @@ internal object BundledHelperShellFixtures {
           ${if (candidate) "echo REPLACE_SAFE; exit 0" else "exit 2"}
         fi
         if [ "${'$'}1" = --supervise ]; then
-          ${if (signalOnSupervise) "sent=${'$'}{0%/*}/.supervise-signalled; if [ ! -f \"${'$'}sent\" ]; then : > \"${'$'}sent\"; kill -$superviseSignal \"${'$'}PPID\"; sleep 1; fi" else ":"}
+          ${if (signalOnSupervise) "sent=${'$'}{0%/*}/.supervise-signalled; if [ ! -f \"${'$'}sent\" ]; then trap '' TERM; kill -$superviseSignal \"${'$'}PPID\"; : > \"${'$'}sent\"; trap - TERM; sleep 1; fi" else ":"}
           ${if (supervisePidFile != null) "echo ${'$'}${'$'} > '${supervisePidFile.absolutePath}'; exec sleep 30" else ":"}
           exec sh -c 'exit ${if (starts) 0 else 7}'
         fi
@@ -82,6 +84,7 @@ internal object BundledHelperShellFixtures {
               ;;
             GUARDCAPS) ${if (candidate && starts) "echo '${GuardDbMaintenanceProtocol.CAPS_REPLY} AUTONOMOUS SUPERVISED TERMINAL_RETIRE'" else "echo ERR"} ;;
             GUARDSELF)
+              ${if (signalOnSupervise) "tries=0; while [ ! -f \"${'$'}{0%/*}/.supervise-signalled\" ] && [ \"${'$'}tries\" -lt 200 ]; do sleep 0.05; tries=${'$'}((tries + 1)); done; [ \"${'$'}tries\" -lt 200 ] || exit 1" else ":"}
               ${if (readyAfterFailedProbes > 0) "counter=${'$'}{0%/*}/.candidate-ready-probes; remaining=${'$'}(cat \"${'$'}counter\"); if [ \"${'$'}remaining\" -gt 0 ]; then echo ${'$'}((remaining - 1)) > \"${'$'}counter\"; exit 1; fi" else ":"}
               self_bytes=${'$'}(stat -c %s "${'$'}0")
               self_sha=${'$'}(sha256sum "${'$'}0")
@@ -296,7 +299,6 @@ internal object BundledHelperShellFixtures {
             """.trimIndent() + "\n", 755)
             // A sync that kills its caller with SIGKILL, as BoundedLaunch's destroyForcibly or the app's death
             // does, the first time the shell condition in kill-on-sync holds. Tests put stubbin first on PATH.
-            val realSync = runCommand("command -v sync").output.trim()
             File(root, "stubbin").mkdirs()
             writeExecutable(File(root, "stubbin/sync"), """
                 #!/bin/bash
@@ -304,7 +306,6 @@ internal object BundledHelperShellFixtures {
                 if [ -f "${dollar}marker" ] && bash -c "${dollar}(cat "${dollar}marker")"; then
                   rm -f "${dollar}marker"; kill -9 "${dollar}PPID"; exit 0
                 fi
-                exec '$realSync'
             """.trimIndent() + "\n", 755)
             writeExecutable(File(root, "system/bin/mount"), """
                 #!/bin/sh

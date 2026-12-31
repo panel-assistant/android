@@ -33,6 +33,8 @@ internal data class AssistOutcome(
     val error: AssistError? = null,
     /** What the turn heard and answered, for the owner's last-command view; null where the runner keeps none. */
     val turn: VoiceTurnRecord? = null,
+    /** The command's audio as it was sent, for the owner to play back; see [io.panelassistant.android.panelassistant.VoiceTurn.takeSentAudio]. */
+    val audio: ByteArray? = null,
 ) {
     val failed: Boolean get() = error != null
 }

@@ -10,7 +10,6 @@ import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.sensors.SensorReporter
 import io.panelassistant.android.storage.StorageHealthSnapshot
-import io.panelassistant.android.util.UpdateChecker
 import org.json.JSONObject
 
 /** Composes dashboard advisories at their original positions in each render. */
@@ -44,7 +43,7 @@ internal class DashboardAdvisories(
         } else ""
         val proximityState = JSONObject(sensors.proximityJson())
         val proximityLearning = ProximityStatusBanner.titleKey(
-            enabled = config.wakeOnWave,
+            enabled = config.wakeOnWave && sensors.hasProximity(),
             present = proximityState.optBoolean("present", false),
             phase = proximityState.optString("phase"),
             health = proximityState.optString("health"),
@@ -53,14 +52,13 @@ internal class DashboardAdvisories(
         )?.let { title ->
             proximityLearningBanner(title, strings)
         }.orEmpty()
-        // Panel-health + update findings: states that stop the panel rendering the dashboard as expected but
+        // Panel-health findings: states that stop the panel rendering the dashboard as expected but
         // that the info map otherwise reports neutrally. Soft + best-effort — ha-paneld runs fine regardless.
         // The WebView verdict is from the REAL engine version (WebView UA), not the stamped package version
-        // (cached, so cheap). Shared decision — see HealthAudit; updates are filtered by the per-version
-        // dismissals so an "Ignore this version" click stays hidden until a newer release ticks it back.
-        val findings = pageHealth.healthFindings(h, s.facts["System WebView"] ?: "", UpdateChecker.current(appContext, config.ignoredUpdates))
+        // (cached, so cheap). Shared decision — see HealthAudit.
+        val findings = pageHealth.healthFindings(h, s.facts["System WebView"] ?: "")
         // Order: storage/database safety first, then actively-broken render states, render findings
-        // (WebView / renderer / updates). On the dashboard the
+        // (WebView / renderer). On the dashboard the
         // ad-hoc warnings link to the Install tab for the fix (their one-tap buttons live there, with install.js).
         // The lifecycle banner leads: while Home Assistant is going away or coming back, that explains
         // most of what else the page is about to report.
@@ -73,7 +71,7 @@ internal class DashboardAdvisories(
                 config, catalogueLoader(), s.privilege.directSuReady,
                 s.privilege.rootControlReady || appSizingReady(),
                 radioStatus, dashboardRecoveryState,
-                managementObservations.companionServersForRender(), inlineRepair = false, strings = strings,
+                managementObservations.companionServersForRender(config.dashboardPackage), inlineRepair = false, strings = strings,
             ) +
             findings.joinToString("") { bannerFor(it, strings, profileId, webViewPolicy) } + termuxBridge + proximityLearning + haSetup
     }

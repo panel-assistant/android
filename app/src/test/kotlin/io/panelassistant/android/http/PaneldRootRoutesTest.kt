@@ -1,5 +1,6 @@
 package io.panelassistant.android.http
 
+import io.panelassistant.android.testsupport.packagedCatalogues
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -12,15 +13,19 @@ import io.ktor.server.routing.post
 import io.ktor.server.testing.testApplication
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneldRootRoutesTest {
+    private val catalogue = packagedCatalogues()
+
     @Test fun `production root admits local reads and keeps shared write and host guards`() = testApplication {
         application {
             paneldRoot(
                 allowedHosts = { emptySet() },
                 setupNeedsUser = { false },
                 setupRedirectLocation = { "/setup" },
+                requestStrings = { catalogue.strings("en") },
             ) {
                 get("/api/v1/probe") { call.respondText("read-ok") }
                 post("/api/v1/probe") { call.respondText("write-ok") }
@@ -48,6 +53,12 @@ class PaneldRootRoutesTest {
         }
         assertEquals(HttpStatusCode.Forbidden, reboundHost.status)
         assertEquals("host not allowed\n", reboundHost.bodyAsText())
+        val reboundPage = client.get("/") {
+            header(HttpHeaders.Host, "elsewhere.example")
+            header(HttpHeaders.Accept, "text/html,application/xhtml+xml")
+        }
+        assertEquals(HttpStatusCode.Forbidden, reboundPage.status)
+        assertTrue(esc(catalogue.strings("en").get("shell.host_not_allowed")) in reboundPage.bodyAsText())
 
         val oauthRejection = client.get(HA_OAUTH_CALLBACK_PATH) {
             header(HttpHeaders.Host, "elsewhere.example")

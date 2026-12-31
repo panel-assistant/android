@@ -3,6 +3,7 @@ package io.panelassistant.android.http
 import io.panelassistant.android.RendererAdmissionPresentation
 import io.panelassistant.android.i18n.formatNamedTemplate
 import io.panelassistant.android.i18n.Strings as AppStrings
+import io.panelassistant.android.sensors.ProximityCalibrationRuntime
 
 /** Translate only closed, exact runtime states. Evidence-bearing and backend-origin detail remains verbatim. */
 private fun runtimeValue(value: String, strings: AppStrings): String = when (value) {
@@ -16,9 +17,6 @@ private fun runtimeValue(value: String, strings: AppStrings): String = when (val
     "active" -> strings.get("dashboard.runtime.audio_active")
     "closed" -> strings.get("dashboard.runtime.audio_closed")
     "watching" -> strings.get("dashboard.runtime.ha_watching")
-    "connection lost" -> strings.get("dashboard.runtime.ha_connection_lost")
-    "failed" -> strings.get("dashboard.runtime.audio_failed")
-    "disabled" -> strings.get("dashboard.runtime.disabled")
     "not measured; this panel holds no authenticated Home Assistant socket" ->
         strings.get("dashboard.runtime.ha_network_not_measured")
     "external renderer · Home Assistant connection not observed by Panel Assistant" ->
@@ -43,7 +41,7 @@ private fun localizedHaLifecycle(value: String, strings: AppStrings): String {
         "Taking longer than usual" -> strings.get("shell.runtime.ha_lifecycle.taking_longer")
         "Home Assistant is starting." -> strings.get("shell.runtime.ha_lifecycle.starting")
         "Home Assistant is shutting down — controls may be temporarily unavailable." -> strings.get("shell.runtime.ha_lifecycle.shutting_down")
-        "Home Assistant has gone offline — controls may be temporarily unavailable." -> strings.get("shell.runtime.ha_lifecycle.offline")
+        "This panel is not connected to Home Assistant, so controls may not work. It keeps trying by itself. If this lasts, check that Home Assistant is running and the network is up." -> strings.get("shell.runtime.ha_lifecycle.offline")
         else -> return value
     }
     val reason = when (parts[1]) {
@@ -53,7 +51,7 @@ private fun localizedHaLifecycle(value: String, strings: AppStrings): String {
         "Reason unknown" -> strings.get("shell.runtime.ha_lifecycle.reason_unknown")
         else -> return value
     }
-    val forecast = if (parts[2] == "Time back has not been measured yet") strings.get("shell.runtime.ha_lifecycle.not_measured")
+    val forecast = if (parts[2] == "Your dashboard will come back by itself") strings.get("shell.runtime.ha_lifecycle.not_measured")
     else {
         val clock = Regex("(?:Expected back in )?(\\d+:\\d{2})( past the estimate)?").matchEntire(parts[2]) ?: return value
         strings.get(if (clock.groupValues[2].isEmpty()) "shell.runtime.ha_lifecycle.expected_in" else "shell.runtime.ha_lifecycle.overdue")
@@ -117,6 +115,8 @@ private fun localizedCameraRuntime(value: String, strings: AppStrings): String {
             return formattedString(strings, "dashboard.runtime.camera.opening", "stream" to stream)
         stateRaw == "camera closed; nobody is watching" ->
             return formattedString(strings, "dashboard.runtime.camera.idle", "stream" to stream)
+        stateRaw == "camera in use by this panel's dashboard" ->
+            return formattedString(strings, "dashboard.runtime.camera.page", "stream" to stream)
         stateRaw.startsWith("camera gave up after ") -> {
             val match = Regex("^camera gave up after (\\d+) failures \\(([^)]+)\\)$").matchEntire(stateRaw) ?: return value
             return formattedString(
@@ -170,7 +170,6 @@ private fun runtimeValueFamily(value: String, strings: AppStrings): String {
     listOf(
         "healthy; " to "dashboard.runtime.ha_network_healthy",
         "slow; " to "dashboard.runtime.ha_network_slow",
-        "severely degraded; " to "dashboard.runtime.ha_network_severe",
     ).forEach { (prefix, key) ->
         if (value.startsWith(prefix)) {
             return formattedString(strings, key, "evidence" to value.removePrefix(prefix))
@@ -182,28 +181,12 @@ private fun runtimeValueFamily(value: String, strings: AppStrings): String {
 internal fun formattedString(strings: AppStrings, key: String, vararg values: Pair<String, String>): String =
     formatNamedTemplate(strings.get(key), values.toMap())
 
-internal fun localizedProximitySummary(summary: String, strings: AppStrings): String = when (summary) {
-    "No proximity source" -> strings.get("dashboard.proximity.no_source")
-    "Waiting for the proximity source's first trustworthy reading" ->
-        strings.get("dashboard.proximity.waiting_first_reading")
-    "Checking the previous learned range against live readings" ->
-        strings.get("dashboard.proximity.checking_previous_range")
-    "Baseline learned; waiting for complete near-and-clear movements" ->
-        strings.get("dashboard.proximity.waiting_movements")
-    "Adapting safely to a changed proximity signal" -> strings.get("dashboard.proximity.adapting")
-    "Presence ready; learning deliberate wake gestures" -> strings.get("dashboard.proximity.learning_gestures")
-    "Waiting for trustworthy proximity readings" -> strings.get("dashboard.proximity.waiting_readings")
-    else -> {
-        val ready = Regex("^Ready · ([a-z_]+) · normalized 0–100$").matchEntire(summary)
-        if (ready != null) {
-            val mode = when (ready.groupValues[1]) {
-                "binary" -> strings.get("dashboard.proximity.mode.binary")
-                "graded" -> strings.get("dashboard.proximity.mode.graded")
-                else -> ready.groupValues[1]
-            }
-            formattedString(strings, "dashboard.proximity.ready", "mode" to mode)
-        } else {
-            summary
-        }
-    }
+/** The summaries `ProximityCalibrationRuntime.summary` returns, in the words Configure uses for the same states. */
+internal fun localizedProximitySummary(summary: String, strings: AppStrings): String = when {
+    summary == "Proximity source unavailable" -> strings.get("configure.proximity.setup.unavailable")
+    summary == "Follow proximity setup on the panel" -> strings.get("configure.proximity.setup.calibrating")
+    summary == ProximityCalibrationRuntime.STORAGE_UNREADABLE_MESSAGE -> strings.get("configure.proximity.setup.unreadable")
+    summary.startsWith("Proximity is not set up.") -> strings.get("configure.proximity.setup.required")
+    summary.startsWith("Calibrated proximity · ") -> strings.get("configure.proximity.setup.ready")
+    else -> summary
 }

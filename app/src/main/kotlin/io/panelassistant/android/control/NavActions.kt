@@ -20,4 +20,10 @@ object NavActions {
 
     fun tap(appCanSu: Boolean, x: Float, y: Float, allowSuFallback: Boolean = true): Boolean =
         InteractiveController(canSu = appCanSu, allowSuFallback = allowSuFallback).tap(x, y)
+
+    /** Replay a tap from the swipe-reveal strip over another app: accessibility first when connected,
+     *  then a single root attempt, never sending twice. */
+    fun replayStripTap(appCanSu: Boolean, x: Float, y: Float, allowSuFallback: Boolean = true): Boolean =
+        InteractiveController(canSu = appCanSu, allowSuFallback = allowSuFallback)
+            .replayStripTapWithRoute(x, y) != null
 }

@@ -7,7 +7,6 @@
     <string name="proximity_wizard_presence_refused_hint">Czujnik nie wykrywa niezawodnie, że tu stoisz, więc obecność pozostaje wyłączona. Trzymaj ręce opuszczone.</string>
     <string name="proximity_wizard_speech_wave_baseline_refused">Czujnik nie był w stanie niezawodnie wykryć, że stoisz tam, skąd zwykle korzystasz z panelu, więc wykrywanie obecności pozostanie wyłączone. Zostań na miejscu i trzymaj ręce opuszczone. Teraz zamiast tego przetestuję machnięcie ręką.</string>
     <string name="proximity_wizard_review_wave_only">Obecność niedostępna.\nMachnięcie zweryfikowane.</string>
-    <string name="proximity_wizard_review_neither">Nie zweryfikowano ani obecności, ani machnięcia. Twoje poprzednie ustawienia zostaną zachowane.</string>
     <string name="proximity_wizard_saved_wave_only">Ustawienia machnięcia zapisane.\nWykrywanie obecności jest niedostępne.</string>
     <string name="proximity_wizard_prepare">Przygotuj się</string>
     <string name="proximity_wizard_prepare_hint">Kolejny krok rozpocznie się automatycznie.</string>
@@ -49,13 +48,10 @@
     <string name="proximity_wizard_saved">Ustawienia czujnika zbliżeniowego zapisane</string>
     <string name="proximity_wizard_saving">Zapisywanie kalibracji…</string>
     <string name="proximity_wizard_saving_hint">Poczekaj, aż ustawienia zostaną zapisane.</string>
-    <string name="proximity_wizard_saved_hint">Wybudzanie machnięciem używa tych ustawień, gdy jest włączone. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
-    <string name="proximity_wizard_cancelled">Konfiguracja anulowana</string>
+    <string name="proximity_wizard_saved_hint">Wybudzanie machnięciem używa tych ustawień, gdy jest włączone.</string>
     <string name="proximity_wizard_unchanged">Twoje poprzednie ustawienia czujnika zbliżeniowego zostały zachowane.</string>
     <string name="proximity_wizard_timed_out">Przekroczono czas konfiguracji</string>
-    <string name="proximity_wizard_failed">Nie udało się zweryfikować czujnika</string>
     <string name="proximity_wizard_unavailable">Konfiguracja nie jest już aktywna</string>
-    <string name="proximity_wizard_unavailable_hint">Twoje poprzednie ustawienia zostały zachowane. Możesz ponownie rozpocząć konfigurację ze strony konfiguracji.</string>
     <string name="proximity_wizard_binary">Ten czujnik rozpoznaje tylko dwa stany: obiekt jest blisko albo jest poza zasięgiem. Odległości wykrywania nie można dostosować.</string>
     <string name="proximity_wizard_progress">Zaliczone kontrole: %1$d z %2$d</string>
     <string name="proximity_wizard_time">Pozostało %1$d s</string>
@@ -64,7 +60,6 @@
     <string name="proximity_wizard_save">Zapisz</string>
     <string name="proximity_wizard_cancel">Anuluj</string>
     <string name="proximity_wizard_done">Gotowe</string>
-    <string name="proximity_wizard_action_failed">Nie udało się wykonać tego kroku. Twoje poprzednie ustawienia są bezpieczne.</string>
     <string name="proximity_wizard_speech_waiting">Zbliż rękę do panelu, a potem ją odsuń. Sprawdzam, czy czujnik reaguje.</string>
     <string name="proximity_wizard_speech_intro">Nauczę się, gdzie zwykle stoisz, a następnie przetestuję szybkie zbliżenie ręką w celu wybudzenia. Obserwuj dużą surową wartość, aby znaleźć użyteczny zakres czujnika. Dotknij Start, gdy będziesz gotowy.</string>
     <string name="proximity_wizard_speech_intro_binary">Ten czujnik sygnalizuje tylko zbliżenie albo jego brak, więc nie można zmienić odległości wykrywania. Sprawdzę, który stan oznacza zbliżenie i czy czujnik niezawodnie wykrywa obecność i gesty wybudzania. Dotknij Start, gdy będziesz gotowy.</string>
@@ -79,13 +74,18 @@
     <string name="proximity_wizard_speech_review_both">Obecność i gest wybudzania zostały zweryfikowane. Wybierz Zapisz, aby użyć tych pomiarów, lub Anuluj, aby zachować poprzednie ustawienia.</string>
     <string name="proximity_wizard_speech_review_presence">Obecność została zweryfikowana, ale osobny gest wybudzania nie. Wybierz Zapisz, aby użyć wykrywania obecności, lub Anuluj, aby zachować poprzednie ustawienia.</string>
     <string name="proximity_wizard_speech_review_wave">Gest wybudzania został zweryfikowany, ale zwykła obecność nie. Wybierz Zapisz, aby użyć wybudzania machnięciem, lub Anuluj, aby zachować poprzednie ustawienia.</string>
-    <string name="proximity_wizard_speech_review_neither">Nie udało się zweryfikować wiarygodnej obecności ani gestów wybudzania. Twoje poprzednie ustawienia zostaną zachowane.</string>
-    <string name="proximity_wizard_speech_saved_both">Twoje ustawienia czujnika zbliżeniowego zostały zapisane. Obecność i wybudzanie machnięciem mogą teraz korzystać z tych pomiarów. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
-    <string name="proximity_wizard_speech_saved_presence">Twoje ustawienia obecności zostały zapisane. Osobny gest wybudzania był niedostępny. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
-    <string name="proximity_wizard_speech_saved_wave">Twoje ustawienia gestu wybudzania zostały zapisane. Zwykłe wykrywanie obecności było niedostępne. Funkcja „Dotknij, by wybudzić” pozostaje dostępna.</string>
-    <string name="proximity_wizard_speech_cancelled">Konfiguracja została anulowana. Twoje poprzednie ustawienia czujnika zbliżeniowego są niezmienione.</string>
-    <string name="proximity_wizard_speech_timed_out">Przekroczono czas konfiguracji, zanim czujnik mógł zostać zweryfikowany. Twoje poprzednie ustawienia czujnika zbliżeniowego są niezmienione.</string>
-    <string name="proximity_wizard_speech_failed">Nie udało się wiarygodnie zweryfikować czujnika. Twoje poprzednie ustawienia czujnika zbliżeniowego są niezmienione.</string>
+    <string name="proximity_wizard_speech_saved_both">Twoje ustawienia czujnika zbliżeniowego zostały zapisane. Obecność i wybudzanie machnięciem mogą teraz korzystać z tych pomiarów.</string>
+    <string name="proximity_wizard_speech_saved_presence">Twoje ustawienia obecności zostały zapisane. Osobny gest wybudzania był niedostępny.</string>
+    <string name="proximity_wizard_speech_saved_wave">Twoje ustawienia gestu wybudzania zostały zapisane. Zwykłe wykrywanie obecności było niedostępne.</string>
     <string name="proximity_wizard_raw_label">Wartość surowa na żywo</string>
     <string name="proximity_wizard_raw_waiting">oczekiwanie na odczyt</string>
+    <string name="proximity_wizard_review_nothing_to_save">Czujnik nie wykrył Twojej obecności ani machnięcia ręką, więc nie ma czego zapisać. Poprzednie ustawienia pozostają bez zmian. Aby spróbować ponownie, dotknij „Anuluj” i rozpocznij konfigurację od nowa w sekcji „Skonfiguruj”.</string>
+    <string name="proximity_wizard_stopped">Konfiguracja zatrzymana</string>
+    <string name="proximity_wizard_not_finished">Nie udało się ukończyć konfiguracji</string>
+    <string name="proximity_wizard_run_again_hint">Aby ponownie rozpocząć konfigurację, otwórz „Skonfiguruj”, znajdź „Obecność i wybudzanie” i wybierz „Skonfiguruj czujnik zbliżeniowy na panelu”.</string>
+    <string name="proximity_wizard_last_tap_pending">Panel nadal przetwarza ostatnie dotknięcie. Poczekaj chwilę i dotknij ponownie, jeśli nic się nie zmieni.</string>
+    <string name="proximity_wizard_speech_review_nothing_to_save">Nie udało mi się wykryć Twojej obecności ani machnięcia ręką, więc nie ma czego zapisać. Poprzednie ustawienia pozostają bez zmian. Aby spróbować ponownie, wybierz „Anuluj” i rozpocznij konfigurację od nowa.</string>
+    <string name="proximity_wizard_speech_stopped">Konfiguracja została zatrzymana. Poprzednie ustawienia czujnika zbliżeniowego pozostają bez zmian.</string>
+    <string name="proximity_wizard_speech_took_too_long">Konfiguracja trwała ponad pięć minut, więc została zatrzymana. Poprzednie ustawienia czujnika zbliżeniowego pozostają bez zmian. Aby zacząć od nowa, wybierz „Spróbuj ponownie”.</string>
+    <string name="proximity_wizard_speech_not_finished">Nie udało się ukończyć konfiguracji. Poprzednie ustawienia czujnika zbliżeniowego pozostają bez zmian. Wybierz „Spróbuj ponownie”, aby powtórzyć konfigurację.</string>
 </resources>

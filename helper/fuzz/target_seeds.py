@@ -172,8 +172,36 @@ elif target == "sensors":
         b"\x04\x02\x41\x02\x20\x09\x00\x00\x61\x03\x88\x13\x00\x00",
         b"\x04\x03\x01\x00\x20\x09\x00\x00\x01\x01\x20\x09\x00\x00\x21\x02\x88\x13\x00\x00",
         b"\x04\x00\x03\x64\x00\x03\x32\x00",
+        # Mode 5: EMMCSTAT (/proc/mounts + dm-slave walk + mmc device/stat + ext4)
+        b"\x05\x01" + b"/dev/block/dm-0 /data ext4 rw,dirsync 0 0\n\x00" + b"Q823MB\x000x000015\x000x02 0x03\x000x01\x001 2 3 4 5 6 987654 8 9 10 11\x0012345\x00678\x00",
+        b"\x05\x03" + b"/dev/block/by-name/userdata /data ext4 rw 0 0\n\x00" + b"AJTD4R\x000x15\x000x0a 0x0b\x000x02\x000 0 0 0 0 0 42 0 0 0 0\x00999\x0011\x00",
+        b"\x05\x05" + b"/dev/block/dm-0 /data f2fs rw 0 0\n\x00" + b"BAD\x000x99\x000x0c 0x01\x000x01\x001 2\x00",
+        b"\x05\x00" + b"tmpfs /data tmpfs rw 0 0\n\x00" + b"MMC0\x000x45\x000x01 0x01\x000x01\x000 0 0 0 0 0 77 0 0 0 0\x00",
+        b"\x05\x09" + b"/dev/block/sda1 /data ext4 rw 0 0\n\x00",
+        # Mode 6: LED & LEDCHECK (valid /sys/devices target, forbidden attrs, symlink escape)
+        b"\x06\x00/sys/class/leds/red/brightness 255",
+        b"\x06\x01/sys/class/leds/red/brightness",
+        b"\x06\x00/sys/class/leds/avs-pwm-led/avsux_select 1",
+        b"\x06\x01/sys/class/leds/avs-pwm-led/custom_animation",
+        b"\x06\x00/sys/class/leds/escape/brightness 1",
+        b"\x06\x00/sys/class/leds/dev_escape/brightness 1",
+        b"\x06\x00/sys/class/leds/red/UEVENT change",
+        b"\x06\x00/sys/class/leds/../backlight/brightness 0",
+        # Mode 7: zigbee_mqtt (zb_mqtt_tick full handshake + KeepAlive timeout + 2-byte varint + retry)
+        b"\x07\x00\x04user\x04pass"
+        + b"\x04\x02\x20\x02\x00\x00"
+        + b"\x05\x03\x90\x03\x00\x01\x00"
+        + bytes([len(b"\x30" + bytes([2 + 26 + 48]) + b"\x00\x1azigbee/system/availability{\"online\": false, \"reason\": \"KeepAlive timeout\"}"), 1])
+        + b"\x30" + bytes([2 + 26 + 48]) + b"\x00\x1azigbee/system/availability{\"online\": false, \"reason\": \"KeepAlive timeout\"}"
+        + b"\x02\x30\xd0\x00",
+        b"\x07\x01\x01u\x00"
+        + b"\x04\x01\x20\x02\x00\x00"
+        + b"\x05\x01\x90\x03\x00\x01\x00"
+        + b"\x85\x01\x30\x82\x01" + b"\x00\x04test" + b"A" * 124,
+        b"\x07\x02\x02ab\x02cd\x03\x10\x20\x02\x00\x05\x02\x50\x30\x80",
     ]
-    tokens = ["RELAY COUNT", "ST_RELAY 1", "STRELAY 16", "65535", "65536", "both", "none", "rising", "falling", "temperature", "humidity"]
+    tokens = ["RELAY COUNT", "ST_RELAY 1", "STRELAY 16", "65535", "65536", "both", "none", "rising", "falling", "temperature", "humidity",
+              "mmcblk0", "dm-0", "dirsync", "/sys/class/leds/red/brightness", "avsux_select", "custom_animation", "zigbee/system/availability"]
 else:
     raise SystemExit("Unknown target: " + target)
 

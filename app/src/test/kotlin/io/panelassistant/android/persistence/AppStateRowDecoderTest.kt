@@ -151,7 +151,7 @@ class AppStateRowDecoderTest {
             package io.panelassistant.android.dashboard;
             public class EntityCatalogStore {
                 private final android.database.sqlite.SQLiteDatabase db = new android.database.sqlite.SQLiteDatabase();
-                public EntityCatalogStore(android.content.Context context) {}
+                public EntityCatalogStore(android.content.Context context, boolean savesSettings) {}
                 public android.database.sqlite.SQLiteDatabase getReadableDatabase() { return db; }
                 public android.database.sqlite.SQLiteDatabase getWritableDatabase() { return db; }
                 public void close() {}
@@ -168,8 +168,9 @@ class AppStateRowDecoderTest {
                 public static int committedTransactions;
                 private boolean successful;
                 public Cursor rawQuery(String sql, String[] args) {
-                    if (!sql.equals("SELECT last_insert_rowid()") &&
-                        !sql.equals("SELECT state_key,value_type,value_text FROM app_state WHERE namespace=?"))
+                    if (sql.startsWith("SELECT 1 FROM app_state NOT INDEXED WHERE +namespace=?")) args = new String[]{""};
+                    else if (!sql.equals("SELECT last_insert_rowid()") &&
+                        !sql.equals("SELECT state_key,value_type,value_text FROM app_state NOT INDEXED WHERE namespace=?"))
                         throw new UnsupportedOperationException(sql);
                     List<String[]> selected = sql.contains("last_insert_rowid")
                         ? Collections.singletonList(new String[]{"1"}) : rows.getOrDefault(args[0], Collections.emptyList());
@@ -191,11 +192,11 @@ class AppStateRowDecoderTest {
                 public void execSQL(String sql, Object[] args) {
                     if (failWrites) throw new IllegalStateException("scripted write failure");
                     if (!sql.startsWith("INSERT INTO app_state_revision(") &&
-                        !sql.startsWith("INSERT OR REPLACE INTO app_state(") &&
+                        !sql.startsWith("INSERT INTO app_state(") &&
                         !sql.startsWith("DELETE FROM app_state_revision")) throw new UnsupportedOperationException(sql);
                 }
                 public int delete(String table, String where, String[] args) {
-                    if (!table.equals("app_state")) throw new UnsupportedOperationException(table);
+                    if (!table.equals("app_state NOT INDEXED")) throw new UnsupportedOperationException(table);
                     return 0;
                 }
             }

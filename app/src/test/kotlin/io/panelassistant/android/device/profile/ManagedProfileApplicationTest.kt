@@ -11,6 +11,8 @@ import io.panelassistant.android.http.ProfileRouteDependencies
 import io.panelassistant.android.http.profileRoutes
 import io.panelassistant.android.http.registerManagedProfileOperations
 import io.panelassistant.android.testsupport.scratchDirectory
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -294,10 +296,10 @@ class ManagedProfileApplicationTest {
 
     @Test fun `failed managed revision write leaves the unreferenced manual bytes intact`() {
         var failWrite = false
-        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        val persistence = object : DurableFiles by DeviceFiles {
             override fun writeAndSync(file: File, bytes: ByteArray) {
                 if (failWrite) throw IOException("test failed revision write")
-                FileProfileRevisionPersistence.writeAndSync(file, bytes)
+                DeviceFiles.writeAndSync(file, bytes)
             }
         }
         withLegacyCatalog(persistence = persistence) { directory, registry, prior ->
@@ -315,9 +317,9 @@ class ManagedProfileApplicationTest {
     @Test fun `admission lost while writing a managed revision preserves unreferenced manual bytes`() {
         val body = ProfileYaml.serialize(testProfileDocument(version = "2.0.0"))
         var admitted = true
-        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        val persistence = object : DurableFiles by DeviceFiles {
             override fun writeAndSync(file: File, bytes: ByteArray) {
-                FileProfileRevisionPersistence.writeAndSync(file, bytes)
+                DeviceFiles.writeAndSync(file, bytes)
                 if (bytes.contentEquals(body.toByteArray(Charsets.UTF_8))) admitted = false
             }
         }
@@ -351,9 +353,9 @@ class ManagedProfileApplicationTest {
         val interrupted = Error("test process interruption after managed write")
         var interruptAfterWriteOf: String? = null
         var candidateWritten = false
-        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        val persistence = object : DurableFiles by DeviceFiles {
             override fun writeAndSync(file: File, bytes: ByteArray) {
-                FileProfileRevisionPersistence.writeAndSync(file, bytes)
+                DeviceFiles.writeAndSync(file, bytes)
                 if (bytes.toString(Charsets.UTF_8) == interruptAfterWriteOf) candidateWritten = true
             }
         }
@@ -386,9 +388,9 @@ class ManagedProfileApplicationTest {
 
     @Test fun `cleanup retried after healthy activation preserves a newer local import`() {
         var blockedFiles = emptySet<String>()
-        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        val persistence = object : DurableFiles by DeviceFiles {
             override fun delete(file: File): Boolean =
-                file.name !in blockedFiles && FileProfileRevisionPersistence.delete(file)
+                file.name !in blockedFiles && DeviceFiles.delete(file)
         }
         withLegacyCatalog(revisions = 2, persistence = persistence) { directory, registry, prior ->
             var owner = registry()
@@ -424,13 +426,13 @@ class ManagedProfileApplicationTest {
     @Test fun `cleanup sync failure preserves a manually reimported revision and allows the next intent to retry`() {
         var blockedDirectory: File? = null
         var failedSyncs = 0
-        val persistence = object : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+        val persistence = object : DurableFiles by DeviceFiles {
             override fun syncDirectory(directory: File) {
                 if (directory == blockedDirectory) {
                     failedSyncs++
                     throw IOException("test failed sync after revision unlink")
                 }
-                FileProfileRevisionPersistence.syncDirectory(directory)
+                DeviceFiles.syncDirectory(directory)
             }
         }
         withLegacyCatalog(persistence = persistence) { directory, registry, prior ->
@@ -1003,14 +1005,14 @@ class ManagedProfileApplicationTest {
         }
     }
 
-    private class BlockedRevisionUnlinks : ProfileRevisionPersistence by FileProfileRevisionPersistence {
+    private class BlockedRevisionUnlinks : DurableFiles by DeviceFiles {
         var blocked = emptySet<File>()
         var allowDelete: (File) -> Boolean = { true }
         val attempted = mutableListOf<File>()
 
         override fun delete(file: File): Boolean {
             attempted += file
-            return file !in blocked && allowDelete(file) && FileProfileRevisionPersistence.delete(file)
+            return file !in blocked && allowDelete(file) && DeviceFiles.delete(file)
         }
     }
 
@@ -1025,7 +1027,7 @@ class ManagedProfileApplicationTest {
 
     private fun withLegacyCatalog(
         revisions: Int = 1,
-        persistence: ProfileRevisionPersistence = FileProfileRevisionPersistence,
+        persistence: DurableFiles = DeviceFiles,
         additionalBundled: Map<String, String> = emptyMap(),
         preferences: ProfilePreferences = TransientProfilePreferences(),
         check: (File, () -> RuntimeProfileRegistry, Map<ProfileRef, String>) -> Unit,

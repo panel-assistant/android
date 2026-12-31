@@ -1,18 +1,22 @@
 package io.panelassistant.android.control
 
+import io.panelassistant.android.isValidPanelBootIdentity
 import java.io.File
 
 /** Only a successful direct su answer is remembered. A helper answer never reaches this store. */
 internal class SuBootHistory(directory: File, bootIdentity: () -> String?) {
-    private val boot = runCatching(bootIdentity).getOrNull()?.takeIf { BOOT_ID.matches(it) }
+    private val boot = runCatching(bootIdentity).getOrNull()?.takeIf(::isValidPanelBootIdentity)
     private val marker = File(directory, "su-answered-boot")
-    @Volatile var answeredThisBoot = boot != null && runCatching {
-        marker.inputStream().use { input ->
-            val bytes = ByteArray(37)
-            val count = input.read(bytes)
-            count == 36 && input.read() == -1 && String(bytes, 0, count, Charsets.US_ASCII) == boot
-        }
-    }.getOrDefault(false)
+    @Volatile var answeredThisBoot = boot?.let { currentBoot ->
+        runCatching {
+            marker.inputStream().use { input ->
+                val bytes = ByteArray(currentBoot.length + 1)
+                val count = input.read(bytes)
+                count == currentBoot.length && input.read() == -1 &&
+                    String(bytes, 0, count, Charsets.US_ASCII) == currentBoot
+            }
+        }.getOrDefault(false)
+    } ?: false
         private set
 
     private var persisted = answeredThisBoot
@@ -32,9 +36,5 @@ internal class SuBootHistory(directory: File, bootIdentity: () -> String?) {
             check(pending.renameTo(marker))
             persisted = true
         }
-    }
-
-    private companion object {
-        val BOOT_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
     }
 }

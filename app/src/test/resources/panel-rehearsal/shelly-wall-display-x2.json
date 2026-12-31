@@ -1,0 +1,95 @@
+{
+  "id": "shelly-wall-display-x2",
+  "evidence": "spec",
+  "source": "Firmware analysis (Shelly Wall Display X2 / Pegasus SAWD-2A1XX10EU1)",
+  "facts": {
+    "model": "Pegasus",
+    "device": "Pegasus",
+    "productVersion": "",
+    "buildDisplay": "e500_7731e_32u_o-user 8.1.0",
+    "board": "sp7731e",
+    "product": "Pegasus",
+    "hardware": "sp7731e"
+  },
+  "privileges": {
+    "root": false,
+    "helper": false,
+    "vendorScreen": false,
+    "settingsWritable": true,
+    "secureSettingsWritable": false,
+    "wakeTapAllowed": true,
+    "deviceAdmin": false,
+    "accessibility": false,
+    "helperLedBackend": "none",
+    "helperButtonBacklight": false
+  },
+  "files": [
+    {
+      "path": "/sys/devices/platform/leds/red_enable",
+      "initial": "1\n",
+      "access": "app_rw"
+    }
+  ],
+  "sensors": {
+    "hasLight": true,
+    "hasProximity": true,
+    "hasTemperature": true,
+    "hasHumidity": true,
+    "lightLux": 160.0,
+    "proximity": {
+      "kind": "hal_binary",
+      "clearRaw": 1.0,
+      "nearRaw": 0.0
+    },
+    "climate": {
+      "kind": "android_sensor",
+      "androidTempC": 22.4,
+      "androidHumidityPct": 49.0
+    }
+  },
+  "expect": {
+    "screenOffRoute": "brightness-zero",
+    "screenOffMechanism": "brightness_zero",
+    "screenOffNoRootRoute": "brightness-zero",
+    "screenOffNoRootDiagStatus": "degraded",
+    "brightnessMin": 1,
+    "brightnessRequest": 125,
+    "brightnessSettingWritten": 125,
+    "brightnessMinSettingWritten": 1,
+    "firmwareDrivesNode": false,
+    "relays": {
+      "count": 1,
+      "kind": "sysfs",
+      "writePaths": [
+        "/sys/devices/platform/leds/red_enable"
+      ],
+      "initialStates": [
+        true
+      ],
+      "onWire": "1",
+      "offWire": "0",
+      "noRootWorks": true
+    },
+    "outputs": {
+      "count": 0
+    },
+    "led": {
+      "kind": "none"
+    },
+    "buttonLeds": {
+      "count": 0
+    },
+    "buttonBacklight": false,
+    "lightLuxReported": 160,
+    "proximity": {
+      "present": true,
+      "kind": "hal_binary",
+      "polarity": "near_is_lower"
+    },
+    "climate": {
+      "kind": "android_sensor",
+      "androidTempReported": "22.4",
+      "androidHumidityReported": "49"
+    }
+  }
+}

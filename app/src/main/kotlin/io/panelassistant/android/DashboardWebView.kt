@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -16,6 +17,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.panelassistant.android.control.BottomSwipeDetector
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.RemoteDebugSecurityTransitionGate
+import io.panelassistant.android.control.exposeAsButton
 import io.panelassistant.android.dashboard.InjectionScript
 import io.panelassistant.android.gesture.PanelGestureRecognizer
 import io.panelassistant.android.gesture.PanelGestures
@@ -88,7 +90,7 @@ internal fun DashboardSurface.installDashboardDocument(
     val themeSignature = config.dashboardThemeEffective
     val forcedThemeDark = DashboardTheme.forcedDark(themeSignature)
     val documentStartOrigins = dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config))
-    view.setBackgroundColor(if (forcedThemeDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK)
+    view.setBackgroundColor(dashboardBackground(forcedThemeDark))
     runCatching {
         if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
             addDocumentStartScript(
@@ -102,6 +104,11 @@ internal fun DashboardSurface.installDashboardDocument(
             )
         }
     }.onFailure { Log.w(TAG, "Home Assistant notice coordination unavailable", it) }
+    runCatching {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(OfflineCopyScript.REMOVE, documentStartOrigins)
+        }
+    }.onFailure { Log.w(TAG, "Home Assistant's offline copy stays on this panel", it) }
     // No overscroll stretch/glow: a wall panel rarely scrolls, and the bounce looks out of place.
     view.overScrollMode = View.OVER_SCROLL_NEVER
     // Page zoom to match the HA Companion's default sizing (it scales by device density); pinch
@@ -134,6 +141,14 @@ internal fun DashboardSurface.installDashboardDocument(
             Log.w(TAG, "no document-start support — dashboard calls that ask for the camera get no audio")
         }
     }.onFailure { Log.w(TAG, "dashboard page media script unavailable", it) }
+    runCatching {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(
+                view.resources.assets.open("video-streams.js").bufferedReader().use { it.readText() },
+                documentStartOrigins,
+            )
+        }
+    }.onFailure { Log.w(TAG, "dashboard video figures unavailable", it) }
     // The colour-scheme policy runs on every panel and every Android version, and the signature is
     // recorded HERE rather than at the call site because this is the WebView it is baked into:
     // onNewIntent compares that signature against config to decide whether to rebuild.
@@ -186,17 +201,8 @@ internal fun DashboardSurface.installDashboardDocument(
         if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT) &&
             exposeNotificationAdmission(bridge.notificationAdmission)
         ) {
-            val strings = io.panelassistant.android.i18n.CatalogueLoader.assets(activity).strings(
-                io.panelassistant.android.i18n.CatalogueLoader.nativeLocale(config.uiLanguage),
-            )
-            val labels = org.json.JSONObject().apply {
-                listOf("reminder", "close", "dismiss", "time_sensitive", "critical").forEach {
-                    put(it, strings.get("dashboard.notification.$it"))
-                }
-            }
             addDocumentStartScript(
-                "if(window.top===window){window.__panelNotificationStrings=$labels;}\n" +
-                    view.resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
+                view.resources.assets.open("notifications.js").bufferedReader().use { it.readText() },
                 documentStartOrigins,
             )
         }
@@ -223,6 +229,31 @@ internal fun DashboardSurface.installDashboardDocument(
     // Only a captured observer reads its assets. Its access-only collector leaves the
     // WebSocket and the outermost theme wrapper above untouched, even after frontend discovery.
     bridge.installLearningScripts(this, config)
+}
+
+/** What shows behind a page that has not painted yet. */
+internal fun dashboardBackground(forcedDark: Boolean?): Int =
+    if (forcedDark == false) android.graphics.Color.rgb(250, 250, 250) else DashboardActivity.BG_DARK
+
+/**
+ * Give this surface's pages the panel's own words for a notification card: the page it shows now and every
+ * later one. Called once the translated text is loaded, because reading it takes seconds on a slow panel and
+ * the page must not wait for words it needs only when a notification arrives.
+ */
+internal fun DashboardSurface.installNotificationLabels(strings: io.panelassistant.android.i18n.Strings, config: Config) {
+    val labels = org.json.JSONObject().apply {
+        put("lang", strings.requestedLocale)
+        listOf("reminder", "image", "live", "not_live", "close", "dismiss", "time_sensitive", "critical", "no_camera").forEach {
+            put(it, strings.get("dashboard.notification.$it"))
+        }
+    }
+    val script = "if(window.top===window){window.__panelNotificationStrings=$labels;}"
+    runCatching {
+        if (supports(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            addDocumentStartScript(script, dashboardDocumentStartOrigins(config.haEffectiveUrl, allowHttpsUpgrade = !HaConnectionRoutes.hasLearned(config)))
+            evaluate(script, null)
+        }
+    }.onFailure { Log.w(TAG, "notification labels unavailable", it) }
 }
 
 /**
@@ -304,16 +335,15 @@ internal data class WebViewCaptureRequest(private val request: PermissionRequest
  * Such a request is refused at once instead, and the page's own script (`page-media.js`) asks again
  * for the microphone alone.
  *
- * Camera capture is refused outright: one owner holds the device and every consumer is its
- * subscriber, so a page's `getUserMedia()` would be a second, independent owner that the LIMITED
- * HALs on these panels cannot share with the session. Declaring CAMERA for the service must never
- * arm that branch by accident.
+ * Camera capture needs a Home Assistant page and Android's permission here. Whether the owner's Camera
+ * setting is on and the camera is free is decided afterwards by the panel's one camera owner, because the
+ * LIMITED HALs on these panels cannot share the device: while a page has it, the owner opens nothing.
  *
  * Microphone capture needs three things here. The owner's setting, because provisioning grants
  * `RECORD_AUDIO` to every panel and a granted permission is therefore not a decision anybody made about
  * this page. A Home Assistant page: the dashboard is curated, and a site it links to or embeds is not.
  * And the permission itself, which an owner who wants the microphone off can take away. Whether the
- * microphone is free is decided afterwards, by [DashboardPageMicrophone], because the wake word steps
+ * microphone is free is decided afterwards, by [DashboardPageCapture], because the wake word steps
  * aside for an admitted page. A resource this build does not understand is never granted.
  */
 internal fun webViewCaptureGrants(
@@ -329,6 +359,7 @@ internal fun webViewCaptureGrants(
             PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
                 fromHomeAssistant && webViewCaptureAllowed() && permissionHeld(Manifest.permission.RECORD_AUDIO) &&
                     !muteUnenforceable()
+            PermissionRequest.RESOURCE_VIDEO_CAPTURE -> fromHomeAssistant && permissionHeld(Manifest.permission.CAMERA)
             else -> false
         }
     }
@@ -397,6 +428,7 @@ internal class DashboardGestureFrame(
     context: Context,
     private val enabled: () -> Boolean,
     private val onSwipeUp: () -> Unit,
+    onShowBar: () -> Unit,
     /** The screen is on: configurable gestures act only then. Read at each DOWN and when a hold runs out. */
     private val gesturesEnabled: () -> Boolean,
     action: (String) -> String,
@@ -410,6 +442,21 @@ internal class DashboardGestureFrame(
     private val gestures = PanelGestureRecognizer(dashboardGestureMetrics(context, density), action, onGesture)
     private var holdTick: Runnable? = null
     private var stolen = false
+
+    /** The way to the bar for a switch or a screen reader, which cannot swipe. It draws nothing and lies under
+     *  the page, so touches never reach it. */
+    private val showBar = View(context).apply {
+        exposeAsButton(this, R.string.nav_show, onShowBar)
+    }
+
+    init {
+        addView(showBar, LayoutParams(LayoutParams.MATCH_PARENT, (BottomSwipeDetector.BAND_DP * density).toInt(), Gravity.BOTTOM))
+    }
+
+    override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
+        super.addChildrenForAccessibility(outChildren)
+        if (!enabled()) outChildren.remove(showBar)
+    }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {

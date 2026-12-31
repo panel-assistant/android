@@ -49,6 +49,24 @@ class WebViewOrphanReceiptTest {
                 readbacks++
                 return if (installed) InstalledApkReadback.EXACT else InstalledApkReadback.DIFFERENT
             }
+            val ownershipFile = File(directory, "ownership.json")
+            override fun readOwnership() = if (ownershipFile.exists()) JSONObject(ownershipFile.readText()) else null
+            override fun writeOwnership(record: JSONObject) { ownershipFile.writeText(record.toString()) }
+            override fun currentBinding() = WebViewOwnershipBinding(
+                "2".repeat(64), WebViewOwnership.sha256Text("test-fp"), 27, 0, true,
+            )
+            override fun captureOwnershipPreSubmit(pkg: String) = WebViewPreSubmitCapture(
+                currentBinding(),
+                WebViewPackageBaseline(pkg, "107.0.5304.105", 530410501L, setOf(spec.certSha256), "0".repeat(64), emptyList(), true, false, null, true),
+                WebViewSystemFallback(pkg, "/system/app/WebView/WebView.apk", "107.0.5304.105", 530410501L, setOf(spec.certSha256), "0".repeat(64), emptyList(), true, true, true),
+            )
+            override fun readInstalledPackageSnapshot(pkg: String) = WebViewInstalledSnapshot(
+                pkg, if (installed) spec.version else "107.0.5304.105",
+                if (installed) spec.versionCode else 530410501L,
+                setOf(spec.certSha256), if (installed) spec.apkSha256 else "0".repeat(64), emptyList(),
+                if (installed) "/data/app/$pkg-1/base.apk" else "/system/app/WebView/WebView.apk",
+                1000L, true, installed, null, true, false,
+            )
             override suspend fun install(file: File, beforeSubmit: () -> InstallOutcome.Failure?): InstallOutcome {
                 beforeInstall()
                 beforeSubmit()?.let { return it }

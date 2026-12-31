@@ -65,6 +65,153 @@ class PanelAssistantHaFactsStoreTest {
         assertEquals("Europe/London", facts.site!!.timeZone)
     }
 
+    private fun panels(address: String) = JSONObject().put("panels", JSONArray().put(JSONObject().put("id", "other")
+        .put("name", "Attic").put("addresses", JSONArray().put(address)).put("port", 8888).put("self", false)))
+
+    private fun address(config: Config) = PanelAssistantHaFactsStore.read(config)!!.panels!!.single().addresses.single()
+
+    /** Another panel's address can flap all day, and each save wears this panel's flash. */
+    @Test fun `a push of the panel list alone is used at once and not saved`() {
+        val (config, route) = bound()
+        PanelAssistantHaFactsStore.replace(config, route, panels("192.168.1.31").put("device_id", "dev1"), "s1")
+        val saved = config.panelAssistantHaFactsRecord()
+
+        assertEquals(setOf("panels"), PanelAssistantHaFactsStore.merge(config, panels("192.168.1.32"), "s1") { true })
+
+        assertEquals("192.168.1.32", address(config))
+        assertEquals("dev1", PanelAssistantHaFactsStore.read(config)!!.deviceId)
+        assertEquals(saved, config.panelAssistantHaFactsRecord())
+        assertTrue("the rest is still as stated since the start", PanelAssistantHaFactsStore.statedSinceStart(config))
+    }
+
+    @Test fun `a change to another section saves the pushed panel list with it`() {
+        val (config, route) = bound()
+        PanelAssistantHaFactsStore.replace(config, route, panels("192.168.1.31"), "s1")
+        PanelAssistantHaFactsStore.merge(config, panels("192.168.1.32"), "s1") { true }
+
+        PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", site), "s1") { true }
+
+        assertEquals("192.168.1.32", address(config))
+        assertTrue(config.panelAssistantHaFactsRecord().contains("192.168.1.32"))
+    }
+
+    @Test fun `a change that states the panel list replaces one pushed before it`() {
+        val (config, route) = bound()
+        fun stated(address: String, zone: String) = panels(address).put("site", JSONObject(site.toString()).put("time_zone", zone))
+        PanelAssistantHaFactsStore.replace(config, route, stated("192.168.1.31", "Europe/London"), "s1")
+        val first = config.panelAssistantHaFactsRecord()
+        PanelAssistantHaFactsStore.merge(config, panels("192.168.1.32"), "s1") { true }
+        PanelAssistantHaFactsStore.merge(config, JSONObject().put("site", JSONObject(site.toString()).put("time_zone", "Europe/Paris")), "s1") { true }
+
+        // Back to what the hello stated, so the record is once more the one the list was pushed onto.
+        PanelAssistantHaFactsStore.merge(config, stated("192.168.1.31", "Europe/London"), "s1") { true }
+
+        assertEquals(first, config.panelAssistantHaFactsRecord())
+        assertEquals("192.168.1.31", address(config))
+    }
+
+    @Test fun `a hello's panel list replaces one pushed before it`() {
+        val (config, route) = bound()
+        PanelAssistantHaFactsStore.replace(config, route, panels("192.168.1.31"), "s1")
+        PanelAssistantHaFactsStore.merge(config, panels("192.168.1.32"), "s1") { true }
+
+        // Word for word what the last hello stated, so the stored record does not change.
+        PanelAssistantHaFactsStore.replace(config, route, panels("192.168.1.31"), "s2")
+
+        assertEquals("192.168.1.31", address(config))
+    }
+
+    @Test fun `relay labels survive across reads, update on push, and clear on empty object`() {
+        val (config, route) = bound()
+        assertTrue(
+            PanelAssistantHaFactsStore.replace(
+                config,
+                route,
+                JSONObject().put(
+                    "relay_labels",
+                    JSONObject()
+                        .put("1", "  Ceiling  ")
+                        .put("2", "Hallway")
+                        .put("0", "Invalid zero")
+                        .put("17", "Too high")
+                        .put("3", "   "),
+                ),
+                "s1",
+            ),
+        )
+        assertEquals(mapOf(1 to "Ceiling", 2 to "Hallway"), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+
+        assertEquals(
+            setOf("relay_labels"),
+            PanelAssistantHaFactsStore.merge(
+                config,
+                JSONObject().put("relay_labels", JSONObject().put("1", "Spotlights")),
+                "s1",
+            ) { true },
+        )
+        assertEquals(mapOf(1 to "Spotlights"), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+
+        // Clearing all labels sends an empty object and wipes the cached labels cleanly.
+        assertEquals(
+            setOf("relay_labels"),
+            PanelAssistantHaFactsStore.merge(
+                config,
+                JSONObject().put("relay_labels", JSONObject()),
+                "s1",
+            ) { true },
+        )
+        assertEquals(emptyMap<Int, String>(), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+    }
+
+    @Test fun `relay labels enforce 64 Unicode code points rather than UTF-16 code units`() {
+        val (config, route) = bound()
+        val sixtyFourCodePoints = "a".repeat(63) + "\uD83D\uDCA1" // 65 UTF-16 chars, 64 code points
+        val sixtyFiveCodePoints = "a".repeat(64) + "\uD83D\uDCA1" // 66 UTF-16 chars, 65 code points
+        assertTrue(
+            PanelAssistantHaFactsStore.replace(
+                config,
+                route,
+                JSONObject().put(
+                    "relay_labels",
+                    JSONObject()
+                        .put("1", sixtyFourCodePoints)
+                        .put("2", sixtyFiveCodePoints),
+                ),
+                "s1",
+            ),
+        )
+        assertEquals(mapOf(1 to sixtyFourCodePoints), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+    }
+
+    @Test fun `a hello that omits previously stored relay labels notifies listeners of the removal`() {
+        val (config, route) = bound()
+        assertTrue(
+            PanelAssistantHaFactsStore.replace(
+                config,
+                route,
+                JSONObject().put("device_id", "dev1").put("relay_labels", JSONObject().put("1", "Heater")),
+                "s1",
+            ),
+        )
+        val heard = mutableListOf<Set<String>>()
+        val listener: (Set<String>) -> Unit = { heard += it }
+        PanelAssistantHaFactsStore.addListener(listener)
+        try {
+            assertTrue(
+                PanelAssistantHaFactsStore.replace(
+                    config,
+                    route,
+                    JSONObject().put("device_id", "dev1"),
+                    "s2",
+                ),
+            )
+        } finally {
+            PanelAssistantHaFactsStore.removeListener(listener)
+        }
+        assertEquals(emptyMap<Int, String>(), PanelAssistantHaFactsStore.read(config)!!.relayLabels)
+        assertTrue("removed relay_labels must notify mounted listeners", heard.single().contains("relay_labels"))
+    }
+
     @Test fun `a later hello that leaves a section out forgets it`() {
         val (config, route) = bound()
         PanelAssistantHaFactsStore.replace(config, route, JSONObject().put("device_id", "dev1").put("pipelines", pipelines), "s1")

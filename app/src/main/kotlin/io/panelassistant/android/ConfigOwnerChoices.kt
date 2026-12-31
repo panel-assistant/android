@@ -39,7 +39,6 @@ internal fun Config.planOwnerChoices(
                     "auto_sleep_source_exclusions_v1" -> normalizeAutoSleepExclusions(text)
                     PRESENCE_HA_SOURCES_PREF -> normalizePresenceHaSources(text)
                     PRESENCE_LIGHT_SOURCES_PREF -> normalizePresenceLightSources(text)
-                    "update_ignored" -> normalizeIgnoredUpdates(text)
                     "last_led" -> text.also(::validateStoredLed)
                     "last_led_effect" -> text.also {
                         require(it.isEmpty() || LedEffects.Effect.entries.any { effect -> effect.effectName == it }) { "invalid LED effect" }
@@ -96,7 +95,7 @@ internal fun Config.applyOwnerChoices(plan: OwnerChoicesPlan): Int = synchronize
 private const val BUTTON_LIGHT_PREFIX = "last_button_backlight."
 
 private fun isOwnerChoice(key: String): Boolean = key in setOf(
-    "auto_sleep_source_exclusions_v1", "update_ignored", "last_led", "last_led_effect",
+    "auto_sleep_source_exclusions_v1", "last_led", "last_led_effect",
     "ui_dashboard_layout", "allow_apk_upload", PRESENCE_HA_SOURCES_PREF,
     PRESENCE_LIGHT_SOURCES_PREF,
 ) || key.startsWith(BUTTON_LIGHT_PREFIX)
@@ -107,15 +106,4 @@ private fun validateStoredLed(text: String) {
     require(parts.size == 5) { "invalid LED color" }
     val values = parts.map { requireNotNull(it.toIntOrNull()) { "invalid LED color" } }
     require(values[0] in 0..1 && values.drop(1).all { it in 0..255 }) { "invalid LED color" }
-}
-
-private fun normalizeIgnoredUpdates(text: String): String {
-    if (text.isEmpty()) return text
-    val rows = text.split('\n').map { line ->
-        val parts = line.split('\t')
-        require(parts.size == 2 && parts.all { it.isNotBlank() && '\r' !in it }) { "invalid update dismissal" }
-        parts[0] to parts[1]
-    }
-    require(rows.map { it.first }.distinct().size == rows.size) { "duplicate update dismissal" }
-    return rows.sortedBy { it.first }.joinToString("\n") { (label, version) -> "$label\t$version" }
 }

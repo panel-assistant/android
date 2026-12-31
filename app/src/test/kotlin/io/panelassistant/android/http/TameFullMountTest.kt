@@ -3,7 +3,6 @@ package io.panelassistant.android.http
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import io.panelassistant.android.control.TameController
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantManagement
 import io.panelassistant.android.panelassistant.PanelAssistantManagementRequests
 import io.panelassistant.android.panelassistant.PanelAssistantSession
@@ -21,7 +20,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.testing.testApplication
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogues
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,8 +48,7 @@ class TameFullMountTest {
                     assertEquals(HttpStatusCode.Forbidden, rejected.status)
                     assertEquals(0, observations)
                 }
-                // Source-text reason: bundled locale data is runtime input, not a source-shape assertion.
-                val catalogue = CatalogueLoader { File("src/main/assets", it).readText() }
+                val catalogue = packagedCatalogues()
                 for (locale in listOf("en", "de")) {
                     val before = observations
                     val response = client.get("/api/v1/tame/suggest?lang=$locale")
@@ -58,7 +56,7 @@ class TameFullMountTest {
                     assertEquals("text/html; charset=UTF-8", response.headers[HttpHeaders.ContentType])
                     assertEquals("DENY", response.headers["X-Frame-Options"])
                     assertEquals(
-                        "<p class=\"note\">${esc(catalogue.strings(locale).get("install.tame.suggest.none_found"))}</p>",
+                        "<p class=\"note\">${esc(catalogue.strings(locale).get("install.tame.dialog.list_failed"))}</p>",
                         response.bodyAsText(),
                     )
                     assertTrue(observations > before, "Each admitted request must observe packages anew")
@@ -127,10 +125,16 @@ class TameFullMountTest {
                 }
                 val invalid = post("pkg=not-a-package")
                 assertEquals(HttpStatusCode.BadRequest, invalid.status)
-                assertEquals("invalid or protected package\n", invalid.bodyAsText())
+                JSONObject(invalid.bodyAsText()).let {
+                    assertEquals("invalid or protected package", it.getString("error"))
+                    assertTrue(it.getString("reason").isNotBlank(), "the page needs the reason in its own language")
+                }
                 val unknown = post("pkg=com.vendor.unknown")
                 assertEquals(HttpStatusCode.BadRequest, unknown.status)
-                assertEquals("invalid or protected package\n", unknown.bodyAsText())
+                JSONObject(unknown.bodyAsText()).let {
+                    assertEquals("invalid or protected package", it.getString("error"))
+                    assertTrue(it.getString("reason").isNotBlank(), "the page needs the reason in its own language")
+                }
                 val origin = client.post("/api/v1/tame") {
                     header(HttpHeaders.Origin, "http://elsewhere.example")
                 }

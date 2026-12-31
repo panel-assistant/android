@@ -178,13 +178,13 @@ internal class ProximityCalibrationEngine(
             "save" -> if (stage == Stage.REVIEW) {
                 val proposed = candidate
                 if (proposed == null || !available) {
-                    message = "No verified capability can be saved. Your previous calibration is unchanged."
+                    return result()
                 } else if (runCatching { commit(proposed) }.getOrDefault(false)) {
                     calibration = proposed
                     detector = proposed.takeIf { it.presenceSupported }?.let { PresenceDetector(it, setupQuiet) }
                     waveDetector = createWaveDetector(proposed)
                     finish(Stage.SAVED, now, "Calibration saved. Presence and wave features use their verified capabilities when enabled.")
-                } else finish(Stage.FAILED, now, "Could not save calibration. Your previous calibration is unchanged.")
+                } else finish(Stage.FAILED, now, SAVE_FAILED_MESSAGE)
             }
         }
         return result()
@@ -193,13 +193,13 @@ internal class ProximityCalibrationEngine(
     @Synchronized fun observe(raw: Float, now: Long, live: Boolean = true, calibrationLive: Boolean = live): Result {
         if (!admit(now)) return result()
         expire(now)
-        if (!raw.isFinite()) return loseSource(now, "Invalid sensor reading. Your previous calibration is unchanged.")
-        if (!active() && calibration?.mode == Mode.BINARY && raw != 0f && raw != 1f) return loseSource(now, "The sensor representation changed. Start setup again.")
+        if (!raw.isFinite()) return loseSource(now, UNUSABLE_READING_MESSAGE)
+        if (!active() && calibration?.mode == Mode.BINARY && raw != 0f && raw != 1f) return loseSource(now, "The proximity sensor now reports in a different way, so its saved setup no longer fits. Start setup again.")
         available = if (stage == Stage.INTRO) calibrationLive else true
         lastRaw = raw
         lastRawCapture = calibrationLive
         if (active()) {
-            if ((candidate?.mode == Mode.BINARY || candidateWaveMode == Mode.BINARY) && raw != 0f && raw != 1f) return loseSource(now, "The sensor representation changed. Your previous calibration is unchanged.")
+            if ((candidate?.mode == Mode.BINARY || candidateWaveMode == Mode.BINARY) && raw != 0f && raw != 1f) return loseSource(now, "The proximity sensor started reporting in a different way, so setup stopped. Your previous settings are unchanged. Start setup again.")
             if (calibrationLive && raw != 0f && raw != 1f) observedNonBinary = true
             detector?.observe(raw, now, false, false)
             waveDetector?.observe(raw, now, false)
@@ -245,7 +245,7 @@ internal class ProximityCalibrationEngine(
             message = "Waiting for a fresh proximity reading. Move your hand toward the panel, then move clear."
             return result()
         }
-        return loseSource(now, "Sensor connection lost. Your previous calibration is unchanged.")
+        return loseSource(now, "The panel lost contact with the proximity sensor, so setup stopped. Your previous settings are unchanged. Start setup again; if it stops again, restart the panel.")
     }
 
     /**
@@ -375,7 +375,7 @@ internal class ProximityCalibrationEngine(
                 if (stageAge < COUNTDOWN_MS || !live) return
                 val baseline = waveBaselineSamples.median() ?: return
                 val delta = raw - baseline
-                if (!delta.isFinite()) { loseSource(now, "Invalid sensor range. Your previous calibration is unchanged."); return }
+                if (!delta.isFinite()) { loseSource(now, UNUSABLE_READING_MESSAGE); return }
                 val departure = max(separationFloor(raw, baseline), max(waveBaselineSamples.spread(), nearSamples.spread()) * 1.5f)
                 val expected = candidate?.let { it.nearRaw - it.clearRaw }
                 val beyond = abs(delta) > departure && (expected == null || (delta > 0f) == (expected > 0f))
@@ -758,7 +758,9 @@ internal class ProximityCalibrationEngine(
     companion object {
         const val SESSION_TIMEOUT_MS = 300_000L
         // Leave enough time to read or hear each instruction before observation begins.
-        const val TIMED_OUT_MESSAGE = "Setup timed out. Your previous calibration is unchanged."
+        const val SAVE_FAILED_MESSAGE = "The panel could not save the new proximity settings. Your previous settings are unchanged. Start setup again; if saving fails again, open the Dashboard tab and select Ask the developer."
+        const val TIMED_OUT_MESSAGE = "Setup stopped because it took longer than five minutes. Your previous settings are unchanged. Start setup again when you are ready."
+        const val UNUSABLE_READING_MESSAGE = "The proximity sensor sent a reading the panel could not use, so setup stopped. Your previous settings are unchanged. Start setup again; if it stops again, restart the panel."
         const val COUNTDOWN_MS = 8_000L
         const val CAPTURE_HOLD_MS = 5_000L
         const val APPROACH_TIMEOUT_MS = 30_000L

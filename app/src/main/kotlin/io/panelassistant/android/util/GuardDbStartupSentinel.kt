@@ -283,6 +283,10 @@ private fun allowedGuardDbSentinelPromotion(
 internal fun guardDbSentinelStore(context: Context): GuardDbSentinelStore =
     GuardDbSentinelStore(context.noBackupFilesDir)
 
+/** Whether Guard may be working on the database, which then stays exactly where it is. */
+internal fun guardDbSessionPresent(context: Context): Boolean =
+    guardDbPreparedArmStore(context).present() || guardDbSentinelStore(context).present()
+
 private fun validGuardDbSentinelFile(file: File): Boolean = runCatching {
     val stat = Os.lstat(file.absolutePath)
     val type = stat.st_mode and OsConstants.S_IFMT

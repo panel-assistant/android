@@ -1,19 +1,10 @@
 package io.panelassistant.android.device.profile
 
+import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.createDirectoriesDurably
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-
-internal interface ProfileRevisionPersistence {
-    fun createDirectory(directory: File): Boolean
-    fun writeAndSync(file: File, bytes: ByteArray)
-    fun atomicRename(source: File, target: File): Boolean
-    fun delete(file: File): Boolean
-    fun syncDirectory(directory: File)
-}
 
 /**
  * One placement at a time under the profile directories. An import and a vault restore each check a revision's name
@@ -21,43 +12,6 @@ internal interface ProfileRevisionPersistence {
  * around check and rename. Both run in the app process.
  */
 internal val PROFILE_PLACEMENT = Any()
-
-internal object FileProfileRevisionPersistence : ProfileRevisionPersistence {
-    override fun createDirectory(directory: File): Boolean = directory.isDirectory || directory.mkdir()
-
-    override fun writeAndSync(file: File, bytes: ByteArray) {
-        FileOutputStream(file).use { output ->
-            output.write(bytes)
-            output.flush()
-            output.fd.sync()
-        }
-    }
-
-    override fun atomicRename(source: File, target: File): Boolean = source.renameTo(target)
-
-    override fun delete(file: File): Boolean = file.delete()
-
-    override fun syncDirectory(directory: File) {
-        FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { channel ->
-            channel.force(true)
-        }
-    }
-}
-
-/** Creates each missing directory down to [directory], syncing its parent after each one so the new entry
- *  survives an interruption. */
-internal fun createDirectoriesDurably(directory: File, persistence: ProfileRevisionPersistence): Boolean {
-    if (directory.isDirectory) return true
-    val missing = generateSequence(directory) { it.parentFile }
-        .takeWhile { !it.exists() }
-        .toList()
-    missing.asReversed().forEach { candidate ->
-        val parent = candidate.parentFile ?: return false
-        if (!persistence.createDirectory(candidate)) return false
-        persistence.syncDirectory(parent)
-    }
-    return directory.isDirectory
-}
 
 /**
  * The on-disk home of immutable profile revisions: imported revisions under `device-profiles/imported/<id>/<sha256>.yaml`
@@ -67,7 +21,7 @@ internal fun createDirectoriesDurably(directory: File, persistence: ProfileRevis
  */
 internal class ProfileRevisionStore(
     filesDir: File,
-    private val revisionPersistence: ProfileRevisionPersistence,
+    private val revisionPersistence: DurableFiles,
     private val catalogFileReader: ((File) -> String)?,
 ) {
     private val importedDir = File(filesDir, "device-profiles/imported")

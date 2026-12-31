@@ -2,9 +2,11 @@ package io.panelassistant.android.http
 
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.RestApiAuthorization
+import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.util.GuardDbProcessAdmission
 import io.panelassistant.android.util.isLocalSource
 import io.panelassistant.android.util.isLoopbackPeer
+import io.panelassistant.android.BuildConfig
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -37,6 +39,8 @@ internal fun Application.paneldRoot(
     restApiProof: RestApiProof = RestApiProof(),
     directPeer: (ApplicationCall) -> String = { it.request.local.remoteAddress },
     goneCounts: GoneCounts = GoneCounts(),
+    /** The language of the page a browser gets when it opens the panel by a name the panel does not accept. */
+    requestStrings: ((ApplicationCall) -> AppStrings)? = null,
     routes: Route.() -> Unit,
 ) {
     intercept(ApplicationCallPipeline.Plugins) {
@@ -50,7 +54,7 @@ internal fun Application.paneldRoot(
             return@intercept finish()
         }
         if (GuardDbProcessAdmission.maintenanceRequired()) {
-            call.respondText("guard database maintenance owns this process\n", status = HttpStatusCode.Locked)
+            call.respondText("The panel is testing a database update and cannot take changes yet. Nothing was changed. Try again when it has finished.\n", status = HttpStatusCode.Locked)
             return@intercept finish()
         }
         // A gone page (protocol section 20.8) answers 410 below, after the guards, not the Setup redirect.
@@ -72,14 +76,20 @@ internal fun Application.paneldRoot(
             return@intercept finish()
         }
         if (!OriginGuard.hostAllowed(call.request.headers["Host"], allowedHosts())) {
-            call.respondText("host not allowed\n", status = HttpStatusCode.Forbidden)
+            val strings = requestStrings?.takeIf { call.request.httpMethod == HttpMethod.Get && installFormWantsHtml(call.request.headers["Accept"]) }
+            if (strings == null) call.respondText("host not allowed\n", status = HttpStatusCode.Forbidden)
+            else respondInstallFormError(call, strings(call), "shell.host_not_allowed", "host not allowed", HttpStatusCode.Forbidden)
             return@intercept finish()
         }
         // Past the guards, a retired path, or the entity editor while the server manages it, is gone.
         if (gone) {
-            goneCounts.count(call.request.httpMethod, StubEndpoints.normalize(call.request.path()))
-            call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
-            return@intercept finish()
+            val path = StubEndpoints.normalize(call.request.path())
+            goneCounts.count(call.request.httpMethod, path)
+            // The entity page itself says who manages the entities now, with the same 410.
+            if (path != "/entities" || call.request.httpMethod != HttpMethod.Get || BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
+                call.respondText(StubEndpoints.GONE_BODY, ContentType.Application.Json, HttpStatusCode.Gone)
+                return@intercept finish()
+            }
         }
         val peer = directPeer(call)
         val origin = CommandOrigin.peer(peer)

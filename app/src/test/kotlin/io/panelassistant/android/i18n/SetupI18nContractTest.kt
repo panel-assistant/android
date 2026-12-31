@@ -1,5 +1,6 @@
 package io.panelassistant.android.i18n
 
+import io.panelassistant.android.testsupport.TestSources
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -12,8 +13,8 @@ class SetupI18nContractTest {
     private val assets = File("src/main/assets")
     // The built-in dashboard names are shared with Configure and live in i18n.js (HaDashboardTitles).
     private val setupJs = File(assets, "setup.js").readText() + "\n" + File(assets, "i18n.js").readText()
-    // Source-text reason: whole-file scans of HTTP Kotlin sources and setup.js for literal setup.* catalogue keys and their English fallbacks (translation catalogue contract).
-    private val serverSource = httpCatalogueSources()
+    // Source-text reason: whole-tree scan of production Kotlin and setup.js for literal setup.* catalogue keys and their English fallbacks (translation catalogue contract).
+    private val serverSource by lazy { TestSources.productionCode().values.joinToString("\n") }
     private val sourceJson = JSONObject(File(assets, "i18n/en.json").readText())
     private val sourceRecords = sourceJson.getJSONObject("strings")
     private val sourceCatalogue = SourceCatalogue.parse(sourceJson.toString())
@@ -45,7 +46,6 @@ class SetupI18nContractTest {
         val expectedBrowserKeys = sourceCatalogue.strings.keys
             .filterTo(sortedSetOf()) { it.startsWith("setup.") && it !in frameKeys }
         val bindings = mutableListOf<Pair<String, String>>()
-        var tupleConsumerCount = 0
 
         jsCalls(setupJs, "i18nText").forEach { arguments ->
             require(arguments.size >= 2) { "i18nText call has no fallback: $arguments" }
@@ -62,21 +62,10 @@ class SetupI18nContractTest {
                         bindings += key to decodeJsString(fallbackExpression)
                     }
                 }
-                keyExpression == "reasonCopy[0]" && fallbackExpression == "reasonCopy[1]" -> {
-                    tupleConsumerCount++
-                }
                 keyExpression.contains("setup.") -> error("Unrecognised Setup i18n call: $arguments")
             }
         }
 
-        val tupleBindings = Regex(
-            "(?m)^\\s*[a-z_]+:\\s*\\[\\s*(\"setup\\.[a-z0-9._-]+\")\\s*,\\s*(\"(?:\\\\.|[^\"\\\\])*\")\\s*]",
-        ).findAll(setupJs).map { match ->
-            decodeJsString(match.groupValues[1]) to decodeJsString(match.groupValues[2])
-        }.toList()
-        assertEquals("Discovery's key/fallback tuples need exactly one deliberate dynamic consumer", 1, tupleConsumerCount)
-        assertTrue("The finite discovery-reason tuple table must not disappear", tupleBindings.isNotEmpty())
-        bindings += tupleBindings
         bindings += setupPluralBindings()
 
         assertEquals(

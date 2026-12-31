@@ -16,7 +16,7 @@ function tableHtml({ id, prefix, filter }, s) {
   <p class="muted">${s.t(`${prefix}.note`)}</p>
   <div class="entity-bulk">
     <button class="pbtn" data-bulk="pinned">${s.t('entities.bulk.pin_selected')}</button><button class="pbtn" data-bulk="auto">${s.t('entities.bulk.auto_selected')}</button><button class="pbtn" data-bulk="forced_exclude">${s.t('entities.bulk.exclude_selected')}</button>
-    ${filter === 'candidate' ? `<button class="pbtn" data-all-candidates="true">${s.t('entities.bulk.pin_all_suggested')}</button>` : ''}<span class="muted entity-selected">${s.t('entities.selection.none')}</span>
+    ${filter === 'candidate' ? `<button class="pbtn" data-all-candidates="true">${s.t('entities.bulk.pin_all_suggested')}</button>` : ''}<span class="muted entity-selected" role="status">${s.t('entities.selection.none')}</span>
   </div>
   <div class="tablewrap"><table class="entity-table"><thead><tr><th class="col-select"><input type="checkbox" class="entity-select-page" aria-label="${s.t('entities.table.select_page')}"></th><th class="col-entity"><button data-sort="entity_id">${s.t('entities.table.entity')}</button></th><th class="col-access"><button data-sort="access_1h">${s.t('entities.table.accesses')} <small>${s.t('entities.table.period_tooltip')}</small></button></th><th class="col-rate"><button data-sort="rate_1h_bps">${s.t('entities.table.data_rate')} <small>${s.t('entities.table.bytes_per_second')} · ${s.t('entities.table.period_tooltip')}</small></button></th><th class="col-reason"><button data-sort="reasons">${s.t('entities.table.reason')}</button></th><th class="col-last"><button data-sort="last_access_at">${s.t('entities.table.last_access')}</button></th><th class="col-override"><button data-sort="override">${s.t('entities.table.override')}</button></th></tr></thead><tbody></tbody></table></div>
   <div class="entity-pager">
@@ -93,7 +93,7 @@ export default {
     <div id="entity-action-result" class="entity-action-result muted" role="status" aria-live="polite"></div>
     <fieldset class="entity-policy"><legend>${s.t('entities.policy.legend')}</legend>
       <label><input type="checkbox" id="entity-auto-static"> ${s.t('entities.policy.static')}</label>
-      <label><input type="checkbox" id="entity-auto-runtime"> ${owned(s, 'entities.policy.runtime', ['hass.states'])}</label>
+      <label><input type="checkbox" id="entity-auto-runtime"> ${s.t('entities.policy.runtime')}</label>
       <p class="muted">${s.t('entities.policy.note')}</p>
     </fieldset>
   </div>

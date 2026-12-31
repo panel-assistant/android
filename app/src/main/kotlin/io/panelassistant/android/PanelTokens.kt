@@ -86,7 +86,6 @@ internal object PanelTokens {
     /** The dashboard launch flower. Each layer shades from its root to its tip. */
     object Bloom {
         val DARK = BloomColours(
-            track = 0xFF344253.toInt(),
             violetRoot = 0xFF998CFF.toInt(),
             violetTip = 0xFF3FB5FF.toInt(),
             blueRoot = 0xFF3677FB.toInt(),
@@ -97,7 +96,6 @@ internal object PanelTokens {
             mintTip = 0xFFAEFFEB.toInt(),
         )
         val LIGHT = BloomColours(
-            track = 0xFFDFE8F2.toInt(),
             violetRoot = 0xFF8979FA.toInt(),
             violetTip = 0xFF43BAFA.toInt(),
             blueRoot = 0xFF365CE4.toInt(),
@@ -148,6 +146,8 @@ internal object PanelTokens {
     object Overlay {
         /** The voice glow and wake ripple, unless Home Assistant names another. */
         const val VOICE_ATTENTION = 0xFF00FF88.toInt()
+        /** The steady edge while a call rings or a Broadcast plays. */
+        const val PERSON_ATTENTION = 0xFFFF8A00.toInt()
         const val CAMERA_RECORDING = 0xFFDC1E1E.toInt()
         /** Charcoal at about 76%: translucent but still reads solid. */
         const val NAVBAR_BAR = 0xC2282C34.toInt()
@@ -155,8 +155,11 @@ internal object PanelTokens {
         const val NAVBAR_PRESS = 0x55FFFFFF.toInt()
         /** 60% white group divider. */
         const val NAVBAR_SEPARATOR = 0x99FFFFFF.toInt()
-        /** The slider's unfilled track, about 33% white. */
-        const val NAVBAR_SLIDER_TRACK = 0x55FFFFFF.toInt()
+        /**
+         * The slider's unfilled track, 36% white: 3:1 on the opaque pop-up and under the white
+         * fill.
+         */
+        const val NAVBAR_SLIDER_TRACK = 0x5CFFFFFF.toInt()
         const val DASHBOARD_DARK = 0xFF121212.toInt()
     }
 
@@ -218,7 +221,6 @@ internal data class NoticeColours(
 
 /** The dashboard launch flower. Each layer shades from its root to its tip. */
 internal data class BloomColours(
-    val track: Int,
     val violetRoot: Int,
     val violetTip: Int,
     val blueRoot: Int,

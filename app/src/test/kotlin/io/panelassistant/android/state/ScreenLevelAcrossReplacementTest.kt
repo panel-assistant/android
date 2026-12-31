@@ -6,7 +6,9 @@ import io.panelassistant.android.ServiceDisplay
 import io.panelassistant.android.ServiceTeardownBoundary
 import io.panelassistant.android.control.BrightnessSetting
 import io.panelassistant.android.control.BuiltinDashboard
+import io.panelassistant.android.control.FakeRootShell
 import io.panelassistant.android.control.FakeWakeTap
+import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.panelassistant.CommandValue
 import io.panelassistant.android.panelassistant.PanelAssistantCommandResult
 import io.panelassistant.android.testsupport.PanelRuntimeRig
@@ -261,7 +263,6 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
         @Synchronized override fun initialize(): Map<String, Any> = HashMap(disk)
         @Synchronized override fun persist(mutation: io.panelassistant.android.persistence.StateMutation): Boolean {
             if (refuses()) return false
-            if (mutation.clear) disk.clear()
             mutation.changes.forEach { (key, value) -> if (value == null) disk.remove(key) else disk[key] = value }
             return true
         }
@@ -299,8 +300,15 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
                 node.readable = readable
                 refreshEffectiveRead(first)
                 persistence.refuseNext = true
-                assertNotEquals(case, PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
-                assertEquals("$case: one refused write", 1, persistence.failures)
+                val repeat = submitNative(first, "screen", CommandValue.Light(false))
+                if (readable) {
+                    // The dark node offers no new level, so the repeat has nothing to write that could be refused.
+                    assertEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                    persistence.refuseNext = false
+                } else {
+                    assertNotEquals(case, PanelAssistantCommandResult.Applied, repeat)
+                }
+                assertEquals("$case: refused writes", if (readable) 0 else 1, persistence.failures)
                 if (unrelatedWrite) assertTrue(case, first.config.commitBootChimeSilenced(true))
                 assertEquals("$case: on disk", 130, persistence.initialize()["displaced_screen_on_level"])
                 when (wake) {
@@ -520,6 +528,58 @@ internal class ScreenLevelAcrossReplacementTest : PanelRuntimeRig() {
             failures += failure.message.orEmpty()
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test fun blPowerOffRecordPersistsAcrossProcessReplacementAndClearsOnConfirmedWake() {
+        var blPower = 0
+        var helperPresent = true
+        val daemon = object : io.panelassistant.android.platform.Daemon {
+            override fun available() = helperPresent
+            override fun send(cmd: String): String? {
+                if (!helperPresent) return null
+                return when (cmd) {
+                    "BLPOWER" -> blPower.toString()
+                    "SCREEN OFF" -> { blPower = 4; "OK" }
+                    "SCREEN ON" -> { blPower = 0; "OK" }
+                    else -> null
+                }
+            }
+            override fun sendLong(cmd: String, timeoutMs: Long) = error("unused")
+            override fun sendBytes(cmd: String): ByteArray? = null
+        }
+        val store = MemoryPreferences()
+        val first = rig(
+            sharedPrefs = store,
+            screenOff = ScreenOff.DAEMON_BLPOWER,
+            screenRoot = FakeRootShell(available = false, runResult = false),
+            screenDaemon = daemon,
+        )
+        var second: Rig? = null
+        try {
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(first, "screen", CommandValue.Light(false)))
+            assertEquals(4, blPower)
+            assertTrue("bl_power off must persist to Config", first.config.displacedBlPowerOff)
+
+            helperPresent = false
+            second = rig(
+                sharedPrefs = store,
+                screenOff = ScreenOff.DAEMON_BLPOWER,
+                screenRoot = FakeRootShell(available = false, runResult = false),
+                screenDaemon = daemon,
+            )
+            assertTrue("replacement process reads persisted bl_power off", second.config.displacedBlPowerOff)
+            assertNotEquals(PanelAssistantCommandResult.Applied, submitNative(second, "screen", CommandValue.Light(true)))
+            assertNotEquals(PanelAssistantCommandResult.Applied, submitNative(second, "screen", CommandValue.Light(true, brightness = 180)))
+            assertEquals(4, blPower)
+
+            helperPresent = true
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(second, "screen", CommandValue.Light(true)))
+            assertEquals(0, blPower)
+            assertFalse("confirmed wake clears persisted bl_power off", second.config.displacedBlPowerOff)
+        } finally {
+            second?.close()
+            first.close()
+        }
     }
 
     /** The service's display owner over [rig]'s screen, as PaneldService runs its periodic guard. */

@@ -1,9 +1,15 @@
 package io.panelassistant.android.http
 
+import android.content.ContextWrapper
+import android.os.Handler
+import android.os.SystemClock
+import android.webkit.ValueCallback
 import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.DashboardSurface
 import io.panelassistant.android.PanelHaSignInClient
 import io.panelassistant.android.ManageRequest
+import io.panelassistant.android.SystemDashboardSurface
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.control.FakeDaemon
 import io.panelassistant.android.control.FakeRootShell
@@ -17,12 +23,12 @@ import io.panelassistant.android.stableOwner
 import io.panelassistant.android.haToken
 import io.panelassistant.android.haUrl
 import io.panelassistant.android.haUrlHandover
-import io.panelassistant.android.i18n.CatalogueLoader
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
 import io.panelassistant.android.security.HaServerTrust
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.RendererPreparationCoordinator
+import io.ktor.client.HttpClient
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -31,10 +37,14 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.Url
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.testing.testApplication
-import java.io.File
+import io.panelassistant.android.testsupport.packagedCatalogues
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -158,6 +168,139 @@ class HaOAuthProductionHttpTest {
         }
     }
 
+    // The panel puts Home Assistant's login on its own screen as soon as it has an address, while the owner is still
+    // on the phone. The panel keeps its unfinished sign-in for up to an hour.
+    @Test fun `a login typed on the panel nine minutes after its page appeared signs the panel in`() =
+        assertEquals(SIGNED_IN_AT_ONCE, signInOnThePanelAfter(minutes = 9))
+
+    @Test fun `a login typed on the panel eleven minutes after its page appeared signs the panel in`() =
+        assertEquals(SIGNED_IN_AT_ONCE, signInOnThePanelAfter(minutes = 11))
+
+    @Test fun `a login still waiting on the panel expires at one hour`() {
+        val expired = signInOnThePanelAfter(minutes = 60)
+        assertEquals("", expired.storedSignIn)
+        assertEquals(0, expired.handedOver)
+        assertTrue(expired.asksToLogInAgain)
+    }
+
+    @Test fun `a browser sign-in still expires after ten minutes`() {
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { panel ->
+            withOAuth { fixture, exchanges ->
+                testApplication {
+                    application {
+                        intercept(ApplicationCallPipeline.Setup) { withContext(panel) { proceed() } }
+                        fixture.server.mount(this) { "127.0.0.1" }
+                    }
+                    withContext(panel) {
+                        SystemClock.beginSensorTest()
+                        val start = client.submitForm(
+                            "/api/v1/ha/oauth/start",
+                            Parameters.build { append("ha_url", "https://ha.example") },
+                        ) { header(HttpHeaders.Host, "127.0.0.1:8888") }
+                        assertEquals(HttpStatusCode.OK, start.status)
+                        val state = Url(JSONObject(start.bodyAsText()).getString("authorization_url")).parameters["state"]
+                        SystemClock.advanceSensorTest(600_001L)
+                        val callback = client.get("/api/v1/ha/oauth/callback?state=$state&code=fixture-code") {
+                            header(HttpHeaders.Host, "127.0.0.1:8888")
+                        }
+                        assertEquals(HttpStatusCode.BadRequest, callback.status)
+                        assertTrue(callback.bodyAsText().contains("sign-in link is no longer valid"))
+                        assertTrue(exchanges.isEmpty())
+                    }
+                }
+            }
+        }
+    }
+
+    /** What the owner has after one correct login on the panel's own screen, left alone for [minutes] beforehand. */
+    private data class PanelSignIn(val panelSaid: String, val storedSignIn: String, val handedOver: Int, val asksToLogInAgain: Boolean)
+
+    private fun signInOnThePanelAfter(minutes: Int): PanelSignIn {
+        lateinit var outcome: PanelSignIn
+        // The panel's clock and Handler belong to one thread here, so the screen and the server's routes share it.
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { panel ->
+            withOAuth(
+                exchangeResult = HaLink.AuthorizationCodeExchange.Success(HaLink.OAuthTokens("fixture", "fixture-refresh", 3600)),
+            ) { fixture, _ ->
+                assertTrue(fixture.config.setHaConnection("https://ha.example", null))
+                testApplication {
+                    application {
+                        intercept(ApplicationCallPipeline.Setup) { withContext(panel) { proceed() } }
+                        fixture.server.mount(this) { "127.0.0.1" }
+                    }
+                    startApplication()
+                    val browser = createClient { followRedirects = false }
+                    withContext(panel) {
+                        SystemClock.beginSensorTest()
+                        val screen = PanelSignInScreen(browser)
+                        screen.loadUrl(screen.signIn.startUrl())
+                        screen.settle()
+                        assertTrue("Home Assistant's login is up: ${screen.address}", screen.showsLogin)
+
+                        repeat(minutes) {
+                            SystemClock.advanceSensorTest(60_000)
+                            screen.settle()
+                        }
+                        screen.logIn()
+                        val said = screen.text
+                        SystemClock.advanceSensorTest(PanelHaSignInClient.CALLBACK_RESTART_MS)
+                        screen.settle()
+                        outcome = PanelSignIn(said, fixture.config.haToken, screen.signedIn, screen.showsLogin)
+                    }
+                }
+            }
+        }
+        return outcome
+    }
+
+    /** The panel's sign-in page under its real client, loading from the real routes; Home Assistant accepts every login. */
+    private class PanelSignInScreen(private val browser: HttpClient) : SystemDashboardSurface(ContextWrapper(null)) {
+        var signedIn = 0
+        var address = ""
+        private var html = ""
+        private var requested: String? = null
+        private val main = Handler()
+        val signIn: PanelHaSignInClient = PanelHaSignInClient("https://ha.example", 8888, object : PanelHaSignInClient.Host {
+            override fun isCurrent(view: DashboardSurface) = true
+            override fun retryLater(view: DashboardSurface, delayMs: Long) {
+                main.postDelayed({ reopen() }, delayMs)
+            }
+            override fun showUnreachable() = error("the sign-in page was given up")
+            override fun onSignedIn(view: DashboardSurface) { signedIn++ }
+        })
+        val showsLogin get() = address.startsWith("https://ha.example/auth/authorize?")
+        val text get() = Regex("<h1>(.*?)</h1><p>(.*?)</p>").find(html)?.destructured?.let { (heading, body) -> "$heading: $body" }.orEmpty()
+
+        private fun reopen() = loadUrl(signIn.startUrl())
+
+        override fun getUrl() = address
+        override fun loadUrl(url: String) { requested = url }
+        override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
+            val status = Regex("dataset\\.haOauthStatus=\"(\\w+)\"").find(html)?.groupValues?.get(1).orEmpty()
+            resultCallback?.onReceiveValue("\"$status\"")
+        }
+
+        /** Finish the load asked for, if any. */
+        suspend fun settle() {
+            val url = requested ?: return
+            requested = null
+            open(url)
+        }
+
+        /** The owner types the right user name and password: Home Assistant sends the page to the panel's callback. */
+        suspend fun logIn() {
+            val login = Url(address).parameters
+            open("${login["redirect_uri"]}?state=${login["state"]}&code=fixture-code")
+        }
+
+        private suspend fun open(url: String) {
+            val response = browser.get(url.removePrefix("http://127.0.0.1:8888")) { header(HttpHeaders.Host, "127.0.0.1:8888") }
+            address = response.headers[HttpHeaders.Location] ?: url
+            html = response.bodyAsText()
+            signIn.onPageFinished(this, address)
+        }
+    }
+
     // A media URL a Home Assistant user chooses is fetched by the panel itself, so it arrives from loopback or
     // the panel's own LAN address. Neither may start a sign-in, whatever the REST state, and the sign-in the
     // owner already has open must still complete afterwards.
@@ -261,10 +404,10 @@ class HaOAuthProductionHttpTest {
             val callback = "/api/v1/ha/oauth/callback?state=$state&error=access_denied"
             val cancelled = client.get(callback) { header(HttpHeaders.Host, "127.0.0.1:8888") }
             assertEquals(HttpStatusCode.BadRequest, cancelled.status)
-            assertTrue(cancelled.bodyAsText().contains("Home Assistant sign-in was cancelled."))
+            assertTrue(cancelled.bodyAsText().contains("Home Assistant ended this sign-in before it was complete."))
             assertTrue(cancelled.bodyAsText().contains("Back to Setup"))
             val replay = client.get(callback) { header(HttpHeaders.Host, "127.0.0.1:8888") }
-            assertTrue(replay.bodyAsText().contains("expired or was already used"))
+            assertTrue(replay.bodyAsText().contains("sign-in link is no longer valid"))
             assertEquals(0, exchanges.size)
             assertEquals("", fixture.config.haToken)
             assertEquals("", fixture.config.haUrl)
@@ -361,10 +504,9 @@ class HaOAuthProductionHttpTest {
                 exchangeResult
             }
             val transaction by lazy { oauthTransaction(fixture) }
-            // Source-text reason: exercise the production callback copy from the packaged catalogue.
             field("haOAuth", HaOAuthRuntime(
                 fixture.config,
-                { CatalogueLoader { File("src/main/assets", it).readText() } },
+                { packagedCatalogues() },
                 exchange,
                 AutoBrightnessHttpApi.UNAVAILABLE,
                 { accepted, owner, epoch, ownerAuthorized ->
@@ -413,6 +555,13 @@ class HaOAuthProductionHttpTest {
             requestTameReconcileAfterCommit = { error("Unexpected package reconcile") },
             snapInvalidate = {},
             onReconfigure = {},
+        )
+    }
+
+    private companion object {
+        val SIGNED_IN_AT_ONCE = PanelSignIn(
+            panelSaid = "Home Assistant configured: Home Assistant is configured.",
+            storedSignIn = "fixture", handedOver = 1, asksToLogInAgain = false,
         )
     }
 }

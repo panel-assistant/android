@@ -4,17 +4,24 @@ import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
+import io.panelassistant.android.panelassistant.WakeClaim
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** One satellite turn against the panel's voice link, with Home Assistant's side played by the test. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -193,6 +200,113 @@ class SatelliteTurnRunnerTest {
         assertEquals(runId, link.sent.single { it.optString("type") == "unsubscribe_events" }.getLong("subscription"))
     }
 
+    @Test fun `a turn whose microphone is refused is cancelled at Home Assistant`() = runTest {
+        val link = link()
+        val refused = runCatching {
+            SatelliteTurnRunner(link.voice).run(
+                VoiceTurnRequest("okay_nabu"),
+                {
+                    link.pump() // the request is already on its way
+                    error("microphone source is shut down")
+                },
+                {},
+                {},
+            )
+        }
+        assertEquals("microphone source is shut down", refused.exceptionOrNull()?.message)
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        assertEquals(runId, link.sent.single { it.optString("type") == "unsubscribe_events" }.getLong("subscription"))
+    }
+
+    @Test fun `a panel Home Assistant does not answer about a shared wake word answers it by itself`() = runTest {
+        val link = link()
+        var answering = 0
+        var capture: PcmConsumer? = null
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f), answer = { answering++; true }),
+                { consumer -> capture = consumer; AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        runCurrent()
+        capture!!.onFrame(PcmFrame(shortArrayOf(1), timestampNs = 2L))
+        advanceTimeBy(SatelliteTurnRunner.MAX_CLAIM_MS - 1)
+        runCurrent()
+        assertEquals(0, answering)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(1, answering)
+
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        link.answer(runId, JSONObject().put("handler_id", 5))
+        link.event(runId, "end")
+        runCurrent()
+        assertNull(turn.await().error)
+        assertEquals("what was said while it waited still arrives", 3, link.binary.first().size)
+    }
+
+    @Test fun `a panel picked once it may no longer listen sends none of what it heard`() = runTest {
+        // The sound's sender hears of the pick before the turn does, as it can on a panel.
+        val link = link(CoroutineScope(Dispatchers.Unconfined))
+        var capture: PcmConsumer? = null
+        var sentBeforeAnswering = -1
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f), answer = { sentBeforeAnswering = link.binary.size; false }),
+                { consumer -> capture = consumer; AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        runCurrent()
+        capture!!.onFrame(PcmFrame(shortArrayOf(1), timestampNs = 2L))
+        link.answer(link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id"), JSONObject().put("handler_id", 5))
+        assertTrue(turn.isCompleted)
+        assertEquals("the pick alone sends nothing", 0, sentBeforeAnswering)
+        assertEquals(0, link.binary.size)
+    }
+
+    @Test fun `a session lost while the panel waits ends the turn without answering`() = runTest {
+        val link = link()
+        var answering = 0
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f), answer = { answering++; true }),
+                { AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        link.request(PanelAssistantVoice.COMMAND_VOICE_RUN)
+        link.voice.close()
+        runCurrent()
+        assertTrue(turn.isCompleted)
+        assertEquals(PanelAssistantVoice.CODE_SESSION_CLOSED, turn.await().error?.code)
+        assertEquals("it promised a listen that cannot come", 0, answering)
+    }
+
+    @Test fun `waiting to be picked is part of the four seconds a turn has to start`() = runTest {
+        val link = link()
+        val turn = async {
+            SatelliteTurnRunner(link.voice, nanoTime = { testScheduler.currentTime * 1_000_000L }).run(
+                VoiceTurnRequest("okay_nabu", claim = WakeClaim(20f, 0.98f)),
+                { AutoCloseable {} },
+                {},
+                {},
+            )
+        }
+        runCurrent()
+        advanceTimeBy(SatelliteTurnRunner.MAX_START_MS - 1L)
+        runCurrent()
+        assertFalse(turn.isCompleted)
+        advanceTimeBy(2L)
+        runCurrent()
+        assertTrue("sound kept for four seconds would lose its start", turn.isCompleted)
+        assertEquals(SatelliteTurnRunner.CODE_NOT_STARTED, turn.await().error?.code)
+    }
+
     @Test fun `a turn started within four seconds keeps every frame heard before it started`() = runTest {
         val link = link()
         var capture: PcmConsumer? = null
@@ -216,6 +330,48 @@ class SatelliteTurnRunnerTest {
         assertNull(turn.await().error)
         val sent = link.binary.filter { it.size == 3 }.map { (it[2].toInt() shl 8) or (it[1].toInt() and 0xFF) }
         assertEquals((0 until 390).toList(), sent)
+    }
+
+    @Test fun `a turn hands over the command it sent and keeps none of it for the follow-ups`() = runTest {
+        val link = link()
+        // A verified turn is begun before its run, which holds it until the last follow-up ends.
+        val verified = requireNotNull(link.voice.begin("okay_nabu", continued = false))
+        var capture: PcmConsumer? = null
+        val run = async {
+            SatelliteTurnRunner(link.voice).run(
+                VoiceTurnRequest("okay_nabu", verificationTurn = verified), { consumer -> capture = consumer; AutoCloseable {} }, {}, {},
+            )
+        }
+        runCurrent()
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        link.answer(runId, JSONObject().put("handler_id", 5))
+        capture!!.onFrame(PcmFrame(shortArrayOf(7), timestampNs = 1L))
+        link.event(runId, "listen_end")
+        link.event(runId, "end")
+        assertArrayEquals(byteArrayOf(7, 0), run.await().audio)
+        assertEquals("nothing left behind", 0, verified.takeSentAudio().size)
+    }
+
+    @Test fun `a frame on its way to Home Assistant as the turn ends is part of what was sent`() = runTest {
+        val sending = CountDownLatch(1)
+        val arrives = CountDownLatch(1)
+        val audio = CoroutineScope(Dispatchers.Default)
+        val link = link(audio)
+        link.onBinary = { sending.countDown(); arrives.await(5, TimeUnit.SECONDS) }
+        var capture: PcmConsumer? = null
+        val run = async {
+            SatelliteTurnRunner(link.voice).run(VoiceTurnRequest("okay_nabu"), { consumer -> capture = consumer; AutoCloseable {} }, {}, {})
+        }
+        runCurrent()
+        val runId = link.request(PanelAssistantVoice.COMMAND_VOICE_RUN).getLong("id")
+        link.answer(runId, JSONObject().put("handler_id", 5))
+        capture!!.onFrame(PcmFrame(shortArrayOf(7), timestampNs = 1L))
+        assertTrue(sending.await(5, TimeUnit.SECONDS))
+        link.event(runId, "end")
+        runCurrent()
+        arrives.countDown()
+        assertArrayEquals(byteArrayOf(7, 0), run.await().audio)
+        audio.cancel()
     }
 
     @Test fun `the reply's text reaches the run as it is written`() = runTest {
@@ -461,6 +617,7 @@ class SatelliteTurnRunnerTest {
     private class Link(val voice: PanelAssistantVoice, private val scope: TestScope) {
         val sent = mutableListOf<JSONObject>()
         val binary = mutableListOf<ByteArray>()
+        var onBinary: (ByteArray) -> Unit = {}
         private var nextId = 2L
 
         val connection = object : PanelAssistantTransportConnection {
@@ -469,6 +626,7 @@ class SatelliteTurnRunnerTest {
             override suspend fun close() = Unit
             override suspend fun sendBinary(bytes: ByteArray) {
                 binary += bytes
+                onBinary(bytes)
             }
         }
 
@@ -500,8 +658,8 @@ class SatelliteTurnRunnerTest {
         }
     }
 
-    private fun TestScope.link(): Link {
-        val voice = PanelAssistantVoice(backgroundScope, { null }, {})
+    private fun TestScope.link(audio: CoroutineScope = backgroundScope): Link {
+        val voice = PanelAssistantVoice(audio, { null }, {})
         val link = Link(voice, this)
         voice.open(link.connection, "session", "https://ha.example")
         link.pump()

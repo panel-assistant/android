@@ -1,9 +1,13 @@
 package io.panelassistant.android.assist
 
+import io.panelassistant.android.audio.MicrophoneGain
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
 import io.panelassistant.android.panelassistant.PanelAssistantBlobs
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
+import io.panelassistant.android.util.replace
 import kotlinx.coroutines.channels.Channel
 import org.json.JSONObject
 import java.io.File
@@ -46,13 +50,19 @@ internal class WakeClips @JvmOverloads constructor(
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxClips: Int = MAX_CLIPS,
     private val sync: (FileOutputStream) -> Unit = { it.fd.sync() },
+    /** Saves the two markers; a clip is only worth [sync], which skips the directory's own sync. */
+    private val files: DurableFiles = DeviceFiles,
     private val newId: () -> String = ::randomClipId,
     /** The panel offers a microphone, without which the hello makes no `wake_clips` offer. */
     private val microphone: () -> Boolean = { true },
     /** The configured Home Assistant account's owner key; the end time is the consent of the account that set it. */
     private val configuredOwner: () -> String? = { null },
-    /** Sets the end time to 0: a hello from an account other than the one that opted in ends that opt-in. */
-    private val endConsent: () -> Unit = {},
+    /**
+     * Sets the end time to 0: a hello from an account other than the one that opted in ends that opt-in. Never called
+     * under this monitor, which the settings listener takes inside a configuration commit ([consentChanged]). So the
+     * new account may opt in first: the write asks `unclaimed` under the configuration lock and leaves its end time.
+     */
+    private val endConsent: (unclaimed: () -> Boolean) -> Unit = {},
     /** The capture clock [PcmFrame.timestampNs] is read from. */
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
@@ -108,14 +118,7 @@ internal class WakeClips @JvmOverloads constructor(
         consentOwner = key
         epochStartNs = nanoTime()
         consentEpoch++
-        runCatching {
-            if (key != null) {
-                directory.parentFile?.mkdirs()
-                consentMarker.writeText(key)
-            } else {
-                consentMarker.delete()
-            }
-        }
+        mark(consentMarker, key)
     }
 
     private val consentMarker get() = File(directory.parentFile, directory.name + CONSENT_MARKER_SUFFIX)
@@ -131,12 +134,17 @@ internal class WakeClips @JvmOverloads constructor(
      * deleted first, granted or not, so one home's audio never reaches another. Capture needs the grant; hand-over
      * also needs the session to be live.
      */
-    @Synchronized fun grant(on: Boolean, ownerKey: String) {
+    fun grant(on: Boolean, ownerKey: String) {
+        if (grantEndsConsent(on, ownerKey)) endConsent { consentOwner == null }
+    }
+
+    /** Applies the grant; true when it dropped another account's opt-in, whose end time is still stored. */
+    @Synchronized private fun grantEndsConsent(on: Boolean, ownerKey: String): Boolean {
         for (entry in entries.filter { it.metadata.optString(OWNER) != ownerKey }) remove(entry.id)
-        if (consentOwner.let { it != null && it != ownerKey }) {
+        val foreignConsent = consentOwner.let { it != null && it != ownerKey }
+        if (foreignConsent) {
             consentOwner = null
-            runCatching { consentMarker.delete() }
-            endConsent()
+            mark(consentMarker, null)
         }
         owner = ownerKey
         epochStartNs = nanoTime()
@@ -145,6 +153,7 @@ internal class WakeClips @JvmOverloads constructor(
         connected = true
         abandon()
         if (on) wake.trySend(Unit)
+        return foreignConsent
     }
 
     /** The session ended. The grant stays, so clips keep queuing until Panel Assistant is back or the queue is full. */
@@ -166,12 +175,16 @@ internal class WakeClips @JvmOverloads constructor(
     private fun remember(on: Boolean) {
         val key = owner
         granted = on && key != null
+        mark(grantMarker, key.takeIf { granted })
+    }
+
+    /** A marker names its owner or does not exist. Every accepted hello repeats the grant, so an unchanged one is not written. */
+    private fun mark(marker: File, owner: String?) {
         runCatching {
-            if (granted && key != null) {
-                directory.parentFile?.mkdirs()
-                grantMarker.writeText(key)
-            } else {
-                grantMarker.delete()
+            if (owner == null) {
+                if (files.delete(marker)) files.syncDirectory(marker.parentFile!!)
+            } else if (!marker.isFile || marker.readText() != owner) {
+                files.replace(marker, owner.toByteArray())
             }
         }
     }
@@ -199,7 +212,7 @@ internal class WakeClips @JvmOverloads constructor(
 
     @Synchronized fun size(): Int = entries.size
 
-    /** The wake listener's frames, through a 3 s ring that exists only while the collection window is open. */
+    /** Collection and live verification share one ring. Only collection can save a clip. */
     fun tap(listener: PcmConsumer): Tap = Tap(listener)
 
     inner class Tap internal constructor(private val listener: PcmConsumer) : PcmConsumer {
@@ -209,10 +222,13 @@ internal class WakeClips @JvmOverloads constructor(
         private var ringEpoch = -1
         private var seenEpoch = -1
         private var next = 0
-        private var filled = 0
         private var expectedNs = Long.MIN_VALUE
         private var checkedAtNs = Long.MIN_VALUE
         private var open = false
+        // Independent tail lengths: neither request may include samples heard only for the other.
+        private var collectible = 0
+        private var verified = 0
+        var verifying = false
 
         override fun onFrame(frame: PcmFrame) {
             val now = nanoTime()
@@ -224,9 +240,14 @@ internal class WakeClips @JvmOverloads constructor(
                 open = windowOpen()
             }
             // Judged by capture time, not delivery time: a frame queued while the window was closed stays out of it.
-            if (open && frame.timestampNs >= epochStartNs) record(frame, epoch) else if (!open && ring != null) {
+            val collect = open && frame.timestampNs >= epochStartNs
+            if (collect || verifying) {
+                record(frame, epoch)
+                collectible = if (collect) minOf(RING_SAMPLES, collectible + frame.samples.size) else 0
+                verified = if (verifying) minOf(RING_SAMPLES, verified + frame.samples.size) else 0
+            } else if (ring != null) {
                 ring = null
-                filled = 0
+                restart()
             }
             // After the frame is in the ring: a hit this frame completes is snapshotted ending with it.
             listener.onFrame(frame)
@@ -249,7 +270,8 @@ internal class WakeClips @JvmOverloads constructor(
         }
 
         private fun restart() {
-            filled = 0
+            collectible = 0
+            verified = 0
             next = 0
             expectedNs = Long.MIN_VALUE
         }
@@ -271,18 +293,26 @@ internal class WakeClips @JvmOverloads constructor(
                 buffer[next] = sample
                 next = (next + 1) % buffer.size
             }
-            filled = minOf(buffer.size, filled + frame.samples.size)
         }
 
         /** The sound up to the hit [activation] reports, called on the capture thread inside the hit's frame. */
         fun take(activation: WakeWordActivation): WakeClipTake? {
-            val buffer = ring ?: return null
             val heardFor = ringOwner
-            if (filled == 0 || heardFor != owner || ringEpoch != consentEpoch || !collecting()) return null
-            val out = ShortArray(filled)
-            val start = (next - filled + buffer.size) % buffer.size
-            for (i in 0 until filled) out[i] = buffer[(start + i) % buffer.size]
-            return WakeClipTake(out, activation, clock(), heardFor)
+            if (collectible == 0 || heardFor != owner || ringEpoch != consentEpoch || !collecting()) return null
+            return WakeClipTake(snapshot(collectible), activation, clock(), heardFor)
+        }
+
+        fun preRoll(gainDb: Int): ShortArray? {
+            if (!verifying || verified == 0) return null
+            val samples = snapshot(verified)
+            MicrophoneGain.applyInPlace(samples, samples.size, MicrophoneGain.factorFor(gainDb))
+            return samples
+        }
+
+        private fun snapshot(count: Int): ShortArray {
+            val buffer = checkNotNull(ring)
+            val start = (next - count + buffer.size) % buffer.size
+            return ShortArray(count) { buffer[(start + it) % buffer.size] }
         }
     }
 

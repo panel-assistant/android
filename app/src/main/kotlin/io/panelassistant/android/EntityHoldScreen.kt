@@ -51,7 +51,7 @@ internal fun entityHoldRows(
     if (serverManaged || BuildConfig.ENTITY_FILTER_CENTRAL_ONLY) {
         return listOf(
             notice.line(text(R.string.preparing_dashboard)),
-            notice.footer(filterHoldDetail ?: text(R.string.entity_scan_preparing_detail)),
+            notice.footer(filterHoldDetail?.let { text(R.string.entity_filter_hold_managed, it) } ?: text(R.string.entity_scan_preparing_detail)),
             if (BuildConfig.ENTITY_FILTER_CENTRAL_ONLY && kind == EntityHoldKind.FILTER_HOLD) notice.actions(
                 notice.action(text(R.string.try_again), primary = true) { actions.retryFilter() },
             ) else null,
@@ -98,11 +98,11 @@ internal fun entityHoldRows(
             buttons += notice.action(text(R.string.open_entity_settings)) { actions.openSettings("/entities") }
             listOf(
                 notice.hero(java.text.NumberFormat.getIntegerInstance().format(blockingIssues)),
-                notice.line(text(R.string.notice_line_entities_need_decision)),
+                notice.line(text(R.string.notice_line_checks_need_decision)),
                 notice.actions(*buttons.toTypedArray()),
                 notice.footer(
                     if (kind == EntityHoldKind.TOO_MANY) text(R.string.too_many_flagged_entities)
-                    else text(R.string.notice_attention_explanation),
+                    else text(R.string.notice_checks_explanation),
                 ),
             ) to null
         }
@@ -123,9 +123,9 @@ internal fun entityHoldRows(
                 notice.line(text(requireNotNull(kind.title))),
                 notice.actions(tryAgain, settings),
                 notice.footer(when (kind) {
-                    EntityHoldKind.FILTER_HOLD -> text(R.string.entity_filter_hold_detail, requireNotNull(filterHoldDetail))
+                    EntityHoldKind.FILTER_HOLD -> text(R.string.entity_filter_hold_opens_unfiltered, requireNotNull(filterHoldDetail))
                     EntityHoldKind.SCAN_REFUSED -> text(R.string.entity_scan_auth_rejected)
-                    else -> text(R.string.entity_scan_failed_detail)
+                    else -> text(R.string.entity_scan_unfinished_detail)
                 }),
             ) to null
         }

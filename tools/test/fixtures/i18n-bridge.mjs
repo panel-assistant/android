@@ -1,10 +1,11 @@
 // The translation bridge every page shell loads before its page scripts: the ha-i18n payload plus the
-// real assets/i18n.js. Fixtures that load page scripts use this instead of stubbing HaI18n.
+// real assets/i18n.js, with keep-focus.js, which the shell loads on every page too. Fixtures that load page scripts use this instead of stubbing HaI18n.
 import { readdirSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const source = readFileSync(new URL('../../../app/src/main/assets/i18n.js', import.meta.url), 'utf8');
 const transportSource = readFileSync(new URL('../../../app/src/main/assets/transport.js', import.meta.url), 'utf8');
+const keepFocusSource = readFileSync(new URL('../../../app/src/main/assets/keep-focus.js', import.meta.url), 'utf8');
 // Inlined, so its own comment's </script> must not close the element.
 const inline = source.replace(/<\/script/gi, '<\\/script');
 const transportInline = transportSource.replace(/<\/script/gi, '<\\/script');
@@ -21,7 +22,7 @@ function payloadJson({ locale = 'en', locales = LOCALES, strings = {}, ...page }
 // For a browser fixture's <head>. The payload is the page's projection: locale and strings, plus any
 // page fields (install's languages).
 export function i18nBridge(payload) {
-  return `<script id="ha-i18n" type="application/json">${payloadJson(payload).replace(/</g, '\\u003c')}</script><script>${transportInline}</script><script>${inline}</script>`;
+  return `<script id="ha-i18n" type="application/json">${payloadJson(payload).replace(/</g, '\\u003c')}</script><script>${keepFocusSource}</script><script>${transportInline}</script><script>${inline}</script>`;
 }
 
 // For a node:vm fixture: the real HaI18n built from the payload. When `calls` is given, each

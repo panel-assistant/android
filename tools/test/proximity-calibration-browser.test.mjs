@@ -39,7 +39,7 @@ async function fixture(t, initial = {}) {
   await page.goto('http://panel.test/');
   await page.addStyleTag({ content: stylesheet });
   await page.addScriptTag({ content: asset });
-  const expectedStatus = initial.present === false || initial.phase === 'source_unavailable' ? 'Proximity source is unavailable'
+  const expectedStatus = initial.present === false || initial.phase === 'source_unavailable' ? 'The proximity sensor is not giving usable readings'
     : initial.phase === 'calibrating' ? 'Setup is running on the panel' : 'Proximity is ready';
   await page.getByText(expectedStatus, { exact: true }).waitFor();
   return { page, posts, setStatus: (value) => { status = value; }, refuse: (value) => { refusal = value; }, stallHeartbeat: () => { stallNextHeartbeat = true; } };
@@ -128,7 +128,7 @@ browserTest('starter heartbeat pauses after failure and resumes for an on-panel 
   await page.getByText('Ready to begin on the panel', { exact: true }).waitFor();
   setStatus({ present: true, phase: 'ready', stage: 'failed', sessionActive: false, sessionId: 'starter-session' });
   await page.clock.runFor(1100);
-  await page.getByText('Setup could not complete. Existing calibration is unchanged.', { exact: true }).waitFor();
+  await page.getByText('Setup stopped because the proximity sensor\'s readings stopped or could not be used. Your saved calibration was not changed. Start setup again.', { exact: true }).waitFor();
   const count = posts.length;
   await page.clock.runFor(10000);
   assert.equal(posts.length, count);
@@ -173,7 +173,7 @@ browserTest('ready status reports presence and wave capabilities independently',
     [true, true, 'Presence and wave are ready'],
     [true, false, 'Presence is ready; wave is unavailable'],
     [false, true, 'Wave is ready; presence is unavailable'],
-    [false, false, 'Presence and wave are unavailable'],
+    [false, false, 'The proximity sensor is not giving usable readings'],
   ]) {
     const { page, setStatus, posts } = await fixture(t);
     assert.equal(await page.locator('.prox-learning-state').textContent(), 'Proximity is ready', 'older status without capability fields retains its fallback');
@@ -205,5 +205,17 @@ for (const [kind, refusal] of [
     await page.getByRole('button', { name: 'Set up proximity on panel', exact: true }).click();
     const expected = refusal.json ? refusal.json.error : 'cross-origin refused';
     await page.getByText(expected, { exact: true }).waitFor({ timeout: 3000 });
+    assert.match(await page.locator('.prox-learning > .note[role=status]').textContent(), /^The panel did not confirm this action/);
+    assert.equal(await page.getByText(expected, { exact: true }).getAttribute('lang'), 'en');
   });
 }
+
+browserTest('a start the panel refused says so instead of repeating the ordinary status text', async (t) => {
+  const { page, refuse } = await fixture(t);
+  refuse({ status: 409, json: { present: true, phase: 'ready', message: 'Calibrated proximity · ranged' } });
+  const start = page.getByRole('button', { name: 'Set up proximity on panel', exact: true });
+  await start.click();
+  await page.getByText(/^Setup did not start\./).waitFor({ timeout: 3000 });
+  assert.equal(await page.getByText('Calibrated proximity · ranged').count(), 0);
+  await page.waitForFunction(() => !document.querySelector('.prox-learning-actions button').disabled);
+});

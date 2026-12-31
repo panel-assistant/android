@@ -21,11 +21,9 @@
     <string name="notice_line_reading_entities">Leser entitetene dine</string>
     <string name="notice_line_reading_entities_total">Leser entitetene dine · %1$s av omtrent %2$s</string>
     <string name="notice_line_building_filter">Bygger det filtrerte settet</string>
-    <string name="notice_line_entities_need_decision">entiteter må vurderes før dashbordet kan åpnes</string>
     <string name="notice_line_sign_in_needed">Ingenting lastes inn før panelet er logget på Home Assistant.</string>
     <string name="notice_line_sign_in_stopped">Den lagrede påloggingen sluttet å fungere.</string>
     <string name="notice_line_setup_question">Ett spørsmål i oppsettet av panelet gjenstår</string>
-    <string name="notice_attention_explanation">Home Assistant fungerer som det skal. Før dashbordet kan åpnes, trenger panelet et svar om sikkerhetskontrollene det kom over da det leste entitetene.</string>
     <string name="notice_qr_sign_in">Skann for å logge på fra en telefon</string>
     <string name="notice_qr_sign_in_again">Skann for å logge på igjen fra en telefon</string>
     <string name="notice_qr_set_up">Skann for å sette opp panelet fra telefonen</string>
@@ -56,4 +54,9 @@
     <string name="voice_heard">«%1$s»</string>
     <string name="network_chip_echoes_lost">%1$d av %2$d nettverkssjekker mot Home Assistant gikk tapt i %3$d måleserier</string>
     <string name="network_chip_echo_time">Nettverkssjekker mot Home Assistant tar %1$s ved p95</string>
+    <string name="notice_line_checks_need_decision">du må ta stilling til entitetskontrollene før filtreringen kan starte</string>
+    <string name="notice_checks_explanation">Det er ikke noe galt med Home Assistant. Da panelet leste entitetene dine, fant det sikkerhetskontroller som krever svar fra deg før filtreringen kan starte. Velg et alternativ her, ellers åpnes dashbordet uten filter innen to minutter.</string>
+    <string name="voice_failed_hint">Panelet hørte deg, men fikk ikke svar. Sjekk om det du ba om, ble gjort før du spør igjen.</string>
+    <string name="broadcast_from">Fellesmelding fra %1$s</string>
+    <string name="microphone_on">Mikrofonen er på</string>
 </resources>

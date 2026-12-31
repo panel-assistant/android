@@ -13,6 +13,40 @@ class HaLifecycleCoordinatorTest {
         onChanged = { seen += 1 },
     )
 
+    @Test fun setupUpdatesPublishWithoutLosingTheFirstPhaseBoundaryOrExtendingExpiry() {
+        val c = coordinator()
+        val shutdown = HaLifecycleNotice(HaLifecyclePhase.SHUTTING_DOWN, HaLifecycleReason.RESTART, 0L, 60000L)
+        val starting = shutdown.copy(phase = HaLifecyclePhase.STARTING)
+        c.onNativeNotice(shutdown)
+        val episode = c.snapshot().episode
+        now = 1500
+        c.onNativeSocketAuthenticated()
+        now = 3000
+        c.onNativeNotice(starting)
+        val before = seen.size
+        c.onNativeNotice(starting.copy(startingIntegrations = listOf("Weather")))
+        assertEquals(before + 1, seen.size)
+        c.onNativeSocketAuthenticated()
+        val snap = c.snapshot()
+        assertEquals(listOf("Weather"), snap.startingIntegrations)
+        assertEquals(episode, snap.episode)
+        assertEquals(1500L, snap.stoppingMs)
+        assertEquals(3000L, snap.elapsedMs)
+        now = HaLifecycle.NOTICE_LIMIT_MS
+        c.onNativeNotice(starting)
+        assertEquals(HaLifecycleState.NORMAL, c.snapshot().state)
+        assertNull(c.snapshot().stoppingMs)
+        c.onNativeNotice(shutdown)
+        assertTrue(c.snapshot().episode > episode)
+        now += 1250
+        c.onNativeNotice(starting)
+        assertEquals(1250L, c.snapshot().stoppingMs)
+        c.onNativeNotice(shutdown.copy(phase = HaLifecyclePhase.READY))
+        assertEquals(1250L, c.snapshot().stoppingMs)
+        c.onNativeNotice(starting)
+        assertNull(c.snapshot().stoppingMs)
+    }
+
     @Test fun repeatedIdenticalSignalsDoNotRenotifyTheListener() {
         val c = coordinator()
         repeat(5) { c.onNativeDisconnected() }

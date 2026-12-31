@@ -6,29 +6,15 @@ import android.os.SystemClock
 import android.util.Log
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
-import io.panelassistant.android.control.AdbController
-import io.panelassistant.android.control.BootChimeController
-import io.panelassistant.android.control.BrightnessController
-import io.panelassistant.android.control.CpuController
+import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.LedCommandPolicy
 import io.panelassistant.android.control.screenOffTimeoutSeconds
-import io.panelassistant.android.control.LedEffectController
-import io.panelassistant.android.control.RelayController
-import io.panelassistant.android.control.ScreenController
-import io.panelassistant.android.control.SystemController
-import io.panelassistant.android.control.VolumeController
-import io.panelassistant.android.sensors.AndroidBatteryTelemetry
 import io.panelassistant.android.sensors.BatteryTelemetry
 import io.panelassistant.android.control.WifiDiagnosticDemand
-import io.panelassistant.android.control.WifiDiagnosticSnapshot
 import io.panelassistant.android.control.WifiOutageCounts
-import io.panelassistant.android.control.ZigbeeController
-import io.panelassistant.android.control.ZigbeeHealthSnapshot
 import io.panelassistant.android.control.ZigbeeHealthState
-import io.panelassistant.android.hardware.LedController
 import io.panelassistant.android.input.ButtonBus
 import io.panelassistant.android.metrics.PanelMetrics
-import io.panelassistant.android.metrics.RoomClimate
 import io.panelassistant.android.panelassistant.PanelAssistantChannelCatalog
 import io.panelassistant.android.panelassistant.PanelAssistantChannelShape
 import io.panelassistant.android.sensors.ProximityReportGate
@@ -40,8 +26,6 @@ import io.panelassistant.android.state.SyncGate
 import io.panelassistant.android.state.SyncLog
 import io.panelassistant.android.storage.StorageHealthRuntime
 import io.panelassistant.android.storage.StorageHealthSnapshot
-import io.panelassistant.android.state.SoftwareComponent
-import io.panelassistant.android.state.SoftwareUpdateInputs
 import io.panelassistant.android.state.SoftwareUpdateSources
 import io.panelassistant.android.util.HaLink
 import io.panelassistant.android.util.HelperClient
@@ -61,66 +45,67 @@ import org.json.JSONObject
  */
 internal class PanelStateCore(
     private val config: Config,
-    private val brightness: BrightnessController,
-    private val screen: ScreenController,
-    private val led: LedController,
-    // Service-owned + injected so a runtime rebuild (reconfigure) can never orphan a running effect loop.
-    private val ledEffect: LedEffectController,
-    private val volume: VolumeController,
-    private val system: SystemController,
-    private val bootChime: BootChimeController,
-    private val zigbee: ZigbeeController,
-    private val relay: RelayController,
-    private val cpu: CpuController,
-    private val adb: AdbController,
+    display: StateDisplayInputs,
+    controls: StateControlInputs,
     private val buttonsEnabled: Boolean,
     // Panel has hardware buttons instrumented via the daemon (evdev): the event channel exists even when
     // the accessibility key capture is off (e.g. the WF1589T power button).
     private val buttonKeys: PanelButtonKeys,
     // Capability snapshot supplier (null = no gating, used by tests). Called off the main thread.
     capabilities: (() -> Capabilities)? = null,
-    private val hasProximity: Boolean,
-    private val hasTemperature: Boolean,
-    private val hasHumidity: Boolean,
+    sensors: StateSensorInputs,
     // Panel carries a CHT8305 room temp/humidity chip (daemon-read) — gates the opt-in Room sensors.
     private val hasCht8305: Boolean,
     private val hasButtonBacklight: Boolean,
     /** The profile's key-backlight curve; the reported state stays the Home Assistant level. */
     private val buttonBacklightTransfer: io.panelassistant.android.hardware.TransferCurve =
         io.panelassistant.android.hardware.TransferCurve.Identity,
-    // The panel's media player, or null when the profile declares no speaker: the native `media`
-    // channel is then stated unsupported rather than described.
-    private val media: io.panelassistant.android.media.PanelMediaPlayer? = null,
+    audio: StateAudioInputs,
     // Live profile/probe capability: null keeps the camera channels while enumeration is unsettled.
     private val hasCamera: () -> Boolean? = { false },
-    // Whether this runtime generation offers a microphone (profile or Android, proven or not), as the command
-    // dispatcher's gate reads it; without one the microphone mute channel is stated unsupported.
-    private val microphoneOffered: Boolean = false,
-    // Live light-sensor answer: true described, false settled absent, null left out until it settles.
-    private val lightChannel: () -> Boolean? = { true },
+    // Whether the panel can be called with sound alone.
+    private val offersSound: () -> Boolean = { false },
     // Whether the panel can perform Android's Back now (InteractiveController.canBack); false states it unsupported.
     private val canBack: () -> Boolean = { false },
-    // Service-owned auto-sleep policy projection.
-    private val autoSleepActivity: () -> AutoSleepActivitySnapshot = { AutoSleepActivitySnapshot() },
+    // Whether the panel can capture its screen now (InteractiveController.canCapture).
+    private val canCapture: () -> Boolean = { false },
     // Inputs for the update channels: installed versions, same-policy catalog targets, install-lane
     // ownership and Panel Assistant ownership. Null registers no update channels.
     private val softwareUpdateSources: (() -> SoftwareUpdateSources)? = null,
-    private val zigbeeHealth: () -> ZigbeeHealthSnapshot = { ZigbeeHealthSnapshot() },
     private val storageHealth: () -> StorageHealthSnapshot = StorageHealthRuntime::snapshot,
     // The root helper's command line, for the button backlight.
     private val helperSend: (String) -> String? = HelperClient::send,
-    private val wifiDiagnostics: (WifiDiagnosticDemand) -> WifiDiagnosticSnapshot = { WifiDiagnosticSnapshot() },
-    private val wifiOutages: () -> WifiOutageCounts? = { null },
     // The Bluetooth proxy's status; null on a panel without BLE hardware, which describes no channel.
     private val bluetoothStatus: (() -> io.panelassistant.android.panelassistant.PanelBleStatus)? = null,
-    private val learnedProximityEligibility: () -> Boolean = { false },
-    // Learned proximity once it is settled; null while the calibration is still loading or has closed, so a
-    // transient false is never stated to Home Assistant as a panel without the sensor.
-    private val learnedProximityState: () -> Boolean? = { null },
-    private val battery: AndroidBatteryTelemetry? = null,
-    private val usbDebugging: () -> Observation.Reportable = { Observation.Unavailable },
-    private val roomClimate: () -> RoomClimate? = { PanelMetrics.shared.roomClimate() },
+    private val processDiagnostics: AppProcessDiagnostics? = null,
 ) {
+    private val brightness = display.brightness
+    private val screen = display.screen
+    private val autoSleepActivity = display.autoSleepActivity
+    private val led = controls.led
+    private val ledEffect = controls.ledEffect
+    private val volume = controls.volume
+    private val system = controls.system
+    private val bootChime = controls.bootChime
+    private val zigbee = controls.zigbee
+    private val relay = controls.relay
+    private val cpu = controls.cpu
+    private val adb = controls.adb
+    private val zigbeeHealth = controls.zigbeeHealth
+    private val usbDebugging = controls.usbDebugging
+    private val media = audio.media
+    private val microphoneOffered = audio.microphoneOffered
+    private val hasProximity = sensors.hasProximity
+    private val hasTemperature = sensors.hasTemperature
+    private val hasHumidity = sensors.hasHumidity
+    private val lightChannel = sensors.lightChannel
+    private val wifiDiagnostics = sensors.wifiDiagnostics
+    private val wifiOutages = sensors.wifiOutages
+    private val learnedProximityEligibility = sensors.learnedProximityEligibility
+    private val learnedProximityState = sensors.learnedProximityState
+    private val battery = sensors.battery
+    private val roomClimate = sensors.roomClimate
+
     private val lifecycle = RetirableMutationGate()
     /** Notified when a local pass observed the capability probes; [CapabilityObservation.grew] means new channels. */
     @Volatile var onCapabilitiesObserved: ((CapabilityObservation) -> Unit)? = null
@@ -138,6 +123,8 @@ internal class PanelStateCore(
     // snapshot therefore reports unknown/unavailable state instead of deleting the channel forever.
     internal val capabilityShape = CapabilityShape()
     private val capabilityChannelLock = Any()
+
+    internal fun automaticLightSource(): Boolean? = if (config.autoBrightnessHaEntity.isNotBlank()) true else lightChannel()
 
     // Last brightness reported on the screen channel (-1 = screen reported OFF); the local pass reconciles
     // the effective hardware backlight against this so firmware dims are reported between commands.
@@ -191,18 +178,9 @@ internal class PanelStateCore(
             val health = storageHealth()
             Observation.Known(health.severity.name.lowercase(Locale.ROOT), storageHealthAttributes(health))
         }
-        // An update channel withheld (ha-paneld's under a Panel Assistant lease, or the Companion's while no
-        // Companion is installed) is unavailable rather than leaving a stale version behind.
-        if (softwareUpdateSources != null) for (component in SoftwareComponent.entries) {
-            channel(SoftwareUpdates.stateChannelKey(component)) {
-                softwareUpdateInputs(component)?.let { inputs ->
-                    if (SoftwareUpdates.withheld(inputs)) Observation.Unavailable
-                    else known(SoftwareUpdates.stateJson(inputs))
-                } ?: unknown
-            }
-        }
+        if (softwareUpdateSources != null) channel(SoftwareUpdates.CHANNEL) { softwareUpdateState()?.let(known) ?: unknown }
         channel("screen") {
-            when (screen.observedDark()) {
+            when (screen.observedDark() ?: if (screen.isConfirmedDark()) true else null) {
                 true -> {
                     lastScreenBrightness = -1
                     screenEffectiveBaseline = -1
@@ -220,13 +198,22 @@ internal class PanelStateCore(
         }
         channel("led") {
             LedCommandPolicy.statePayload(
-                LedCommandPolicy.stored(config.lastLed, config.lastLedEffect),
+                storedLed(),
                 ledActuationKnown,
                 ledEffect.status(),
+                led.colorCapable(),
+                led.brightnessCapable(),
             )?.let(known) ?: Observation.Unavailable
         }
         channel("navigate") { known(config.lastNavigate.ifEmpty { "/" }) }
         channel("home_dashboard") { known(config.homeDashboard) }
+        // The page on screen, which touches move too; only the built-in dashboard can say.
+        channel("current_route") {
+            BuiltinDashboard.shownRoute?.takeIf { system.isBuiltinDashboardTarget(config.dashboardPackage) }?.let(known)
+                ?: noReading(NoReadingReason.NOT_READABLE)
+        }
+        // Whether a picture can be asked for; the picture itself is captured on request and never kept as state.
+        channel("screenshot") { if (canCapture()) known("ON") else Observation.Unavailable }
         // Commandable controls report independently of old exposure preferences; Home Assistant owns their visibility.
         channel("volume") {
             known(volume.getPercent().toString())
@@ -251,10 +238,15 @@ internal class PanelStateCore(
         channel("silence_boot_chime") { known(if (bootChime.isEnabled()) "ON" else "OFF") }
         channel("prevent_idle_dim") { known(if (config.preventIdleDim) "ON" else "OFF") }
         channel("auto_brightness") { known(if (config.autoBrightness) "ON" else "OFF") }
+        channel("auto_brightness_maximum_percent") {
+            if (automaticLightSource() == true) known(config.autoBrightnessMaximumPercent.toString())
+            else Observation.Unavailable
+        }
         channel("camera_enabled") { known(if (config.cameraEnabled) "ON" else "OFF") }
+        channel(INTERCOM_CHANNEL) { known("ON") }
         channel("microphone_mute") { known(if (config.microphoneMute) "ON" else "OFF") }
         channel("auto_sleep_activity") {
-            if (!config.haExposed("auto_sleep_activity", true)) return@channel noReading(NoReadingReason.NOT_SHARED)
+            if (!config.haExposed("auto_sleep_activity")) return@channel noReading(NoReadingReason.NOT_SHARED)
             val snapshot = autoSleepActivity()
             if (!config.autoSleep) noReading(NoReadingReason.TURNED_OFF)
             else if (!snapshot.policyHealthy) noReading(NoReadingReason.NOT_READY)
@@ -264,6 +256,7 @@ internal class PanelStateCore(
         channel("presence") {
             known(SettingsRegistry.PRESENCE_OPTIONS.first { it.code == config.presenceMode.wire }.label)
         }
+        channel("dashboard_zoom") { known(config.dashboardZoom.toString()) }
         // The stored choice, so an Ambient flip, which changes only the effective scheme, leaves it alone.
         channel("dashboard_theme") { known(config.dashboardTheme) }
         // Prevent idle dim holds Android's screen-off timeout at "never", so the number is usable only while it is off.
@@ -292,37 +285,38 @@ internal class PanelStateCore(
         val waiting = noReading(NoReadingReason.WAITING)
         val notShared = noReading(NoReadingReason.NOT_SHARED)
         channel("illuminance") {
-            if (config.haExposed("illuminance", true)) lastIlluminance?.let { known(it.toString()) } ?: waiting
+            if (config.haExposed("illuminance")) lastIlluminance?.let { known(it.toString()) } ?: waiting
             else notShared
         }
         channel("room_noise_level") {
             if (!microphoneOffered()) Observation.Unavailable
-            else if (!config.roomNoiseSensor || !config.haExposed("room_noise_level", true)) notShared
+            else if (!config.haExposed("room_noise_level")) notShared
+            else if (!config.roomNoiseSensor) noReading(NoReadingReason.TURNED_OFF)
             else lastRoomNoise?.let { known(it.toString()) } ?: waiting
         }
         channel("proximity") {
-            if (!config.haExposed("proximity", true)) notShared
+            if (!config.haExposed("proximity")) notShared
             else if (learnedProximityEligible()) proximityPublication.near?.let { known(if (it) "ON" else "OFF") } ?: waiting
             else waiting
         }
         channel("proximity_level") {
-            if (!config.haExposed("proximity_level", true)) notShared
+            if (!config.haExposed("proximity_level")) notShared
             else if (learnedProximityEligible()) proximityPublication.level?.let { known(it.toString()) } ?: waiting
             else waiting
         }
         channel("temperature") {
-            if (config.haExposed("temperature", true)) {
+            if (config.haExposed("temperature")) {
                 lastTemperature?.let { known(String.format(java.util.Locale.US, "%.1f", it)) } ?: waiting
             } else notShared
         }
         channel("humidity") {
-            if (config.haExposed("humidity", true)) lastHumidity?.let { known(Math.round(it).toString()) } ?: waiting
+            if (config.haExposed("humidity")) lastHumidity?.let { known(Math.round(it).toString()) } ?: waiting
             else notShared
         }
 
         for (key in diagKeys()) channel(key) {
-            val exposedByDefault = requireNotNull(SettingsRegistry.spec(key)).haExposedByDefault
-            val observation = diagnosticObservation(config.haExposed(key, exposedByDefault), diagValue(key)) {
+            val exposed = config.haExposed(key)
+            val observation = diagnosticObservation(exposed, if (exposed) diagValue(key) else null) {
                 diagNoReadingReason(key)
             }
             // The integer alone cannot say "this is a floor", so the saturation flag rides with it as an
@@ -345,6 +339,15 @@ internal class PanelStateCore(
 
     fun reconcileAll() = converger.reconcileAll()
 
+    // Descriptor refresh runs on every transport wake. Cache the Android queries like canReboot,
+    // but check them afresh when the command actually runs.
+    private val relaunchAvailable = io.panelassistant.android.util.Cached(60_000L, supplier = system::canRelaunchDashboard)
+
+    fun canRestartApp(fresh: Boolean): Boolean =
+        config.haUrl.isNotBlank() && !system.isAdminLauncherSelection(config.launcherPackage) &&
+            system.isBuiltinDashboardTarget(config.dashboardPackage) &&
+            (if (fresh) system.canRelaunchDashboard() else relaunchAvailable.get())
+
     /** The registered channels, which grow as hardware capabilities are confirmed. */
     fun stateChannelKeys(): Set<String> = converger.keys()
 
@@ -357,7 +360,9 @@ internal class PanelStateCore(
         val learned = runCatching(learnedProximityState).getOrNull()
         val keys = converger.keys().filterNot { it in PROVEN_ONLY_CHANNELS && hardwareAvailability(it, learned) == null }
         val (unsupported, served) = keys.partition { hardwareAvailability(it, learned) == false }
-        val actions = listOf("reload" to system.canReloadDashboard(config.dashboardPackage), "reboot" to system.canReboot(), "identify" to true, "android_settings" to true, "launcher" to true, "dashboard" to true,
+        val actions = listOf(
+            "reload" to system.canReloadDashboard(config.dashboardPackage), "restart_app" to canRestartApp(fresh = false),
+            "reboot" to system.canReboot(), "identify" to true, "android_settings" to true, "launcher" to true, "dashboard" to true,
             // The built-in dashboard goes back to its own previous page with no privileged route.
             "back" to (canBack() || system.isBuiltinDashboardTarget(config.dashboardPackage)), "recents" to true)
         // A panel profiled without physical keys never fires a key event, so the entity would only sit unknown.
@@ -377,19 +382,18 @@ internal class PanelStateCore(
      * settled; [learnedProximity] comes from the live, settled source.
      */
     fun hardwareAvailability(key: String, learnedProximity: Boolean?): Boolean? = when (key) {
+        "diag_app_exit" -> processDiagnostics?.supportsExit == true
         "temperature" -> hasTemperature
         "humidity" -> hasHumidity
         MEDIA_CHANNEL -> media != null
         "camera_enabled" -> hasCamera()
+        INTERCOM_CHANNEL -> offersSound()
         "microphone_mute" -> microphoneOffered
         "proximity", "proximity_level" -> learnedProximity
         "illuminance" -> lightChannel()
+        "auto_brightness_maximum_percent" -> automaticLightSource()
         in BatteryTelemetry.channels -> battery?.present
         "led" -> if (led.confirmedAbsent) false else null
-        SoftwareUpdates.stateChannelKey(SoftwareComponent.COMPANION) ->
-            softwareUpdateInputs(SoftwareComponent.COMPANION)
-                ?.takeUnless { it.presenceUnknown }
-                ?.let { !SoftwareUpdates.companionAbsent(it) }
         else -> null
     }
 
@@ -491,6 +495,7 @@ internal class PanelStateCore(
             if (buttonSubscription == null) {
                 buttonSubscription = ButtonBus.subscribe { event -> publishButton(event) }
             }
+            BuiltinDashboard.setShownListener(::publishShown)
         }
     }
 
@@ -501,12 +506,15 @@ internal class PanelStateCore(
         }
     }
 
+    val ledColorCapable: Boolean get() = led.colorCapable()
+    val ledBrightnessCapable: Boolean get() = led.brightnessCapable()
+
+    private fun storedLed(): LedCommandPolicy.Desired =
+        LedCommandPolicy.stored(config.lastLed, config.lastLedEffect, led.colorCapable(), led.brightnessCapable())
+
     /** Restore persisted LED intent through acknowledged actuation after startup, reconnect or a camera hold.
      * Persisted intent includes commands refused while the camera owned the output. */
-    fun reapplyStoredLed() = actuateLed { LedCommandPolicy.stored(config.lastLed, config.lastLedEffect) }
-
-    /** The persisted LED state as one frame, without taking the actuation lock (for the LED's terminal close). */
-    fun storedLedFrame() = LedCommandPolicy.restingFrame(LedCommandPolicy.stored(config.lastLed, config.lastLedEffect))
+    fun reapplyStoredLed() = actuateLed(::storedLed)
 
     /**
      * Drive the LED to [desired] and report it. Observation authority is cleared before [desired] runs, so
@@ -517,13 +525,14 @@ internal class PanelStateCore(
     fun actuateLed(desired: () -> LedCommandPolicy.Desired): Boolean = synchronized(ledActuationLock) {
         ledActuationKnown = false
         val target = desired()
+        val level = if (led.brightnessCapable()) target.brightness else 255
         ledActuationKnown = if (target.on && target.effect != null) {
-            ledEffect.start(target.effect, target.red, target.green, target.blue, target.brightness)
+            ledEffect.start(target.effect, target.red, target.green, target.blue, level)
         } else if (target.on) {
             ledEffect.setSolid(
-                target.red * target.brightness / 255,
-                target.green * target.brightness / 255,
-                target.blue * target.brightness / 255,
+                target.red * level / 255,
+                target.green * level / 255,
+                target.blue * level / 255,
             )
         } else {
             // Force the hardware off too — the LED can power up to a default on reboot, so reporting OFF
@@ -616,10 +625,25 @@ internal class PanelStateCore(
         }
     }
 
-    /** An exposure pip changed: re-report its channel so Panel Assistant drops a hidden value at once. */
-    fun publishExposureChanges(changedKeys: Set<String>) {
-        val channels = changedKeys.mapNotNull { SettingsRegistry.parseExposure(it)?.ha?.channel }
+    /** Zoom and exposure changes arrive outside live dispatch, including on a bundle restore. */
+    fun publishConfigurationChanges(changedKeys: Set<String>) {
+        val channels = changedKeys.mapNotNull {
+            when (it) {
+                "dashboard_zoom" -> it
+                // The wave switch shows this panel's own wave choice.
+                io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY -> "wake_on_wave"
+                else -> SettingsRegistry.parseExposure(it)?.ha?.channel
+            }
+        }.distinct()
         if (channels.isNotEmpty()) dispatchStateWork { channels.forEach { reconcile(it) } }
+    }
+
+    /** The dashboard went to another page, or came to or left the front. */
+    fun publishShown() {
+        dispatchStateWork {
+            reconcile("current_route")
+            reconcile("screenshot")
+        }
     }
 
     fun publishBluetoothProxyState() {
@@ -643,19 +667,24 @@ internal class PanelStateCore(
         }
     }
 
-    /** Room noise in dB above the panel's floor; null when the sensor stops (setting off, microphone muted). */
+    /**
+     * Room noise in dB above the panel's floor; null when the sensor stops (setting off, microphone muted).
+     * Starting and stopping report at once. A new level waits for the minute's local pass, as other
+     * measurements do: a lived-in room moves a report step about once a second.
+     */
     fun publishRoomNoise(db: Int?) {
         lifecycle.runIfOpen(Unit) {
+            val startedOrStopped = (lastRoomNoise == null) != (db == null)
             lastRoomNoise = db
-            reconcile("room_noise_level")
+            if (startedOrStopped) reconcile("room_noise_level")
         }
     }
 
-    fun publishLight(lux: Int) {
-        lifecycle.runIfOpen(Unit) {
-            lastIlluminance = lux
-            reconcile("illuminance")
-        }
+    /** Keep the reading for a later share change, even while the publication worker is idle. */
+    fun rememberLight(lux: Int) { lastIlluminance = lux }
+
+    fun publishLight() {
+        lifecycle.runIfOpen(Unit) { reconcile("illuminance") }
     }
 
     /** Report fleet-normalized proximity. Null means the learner cannot currently make a trustworthy
@@ -695,6 +724,7 @@ internal class PanelStateCore(
     fun notifyLightAvailabilityChanged() {
         lifecycle.runIfOpen(Unit) {
             capabilities.invalidate()
+            reconcile("auto_brightness_maximum_percent")
         }
     }
 
@@ -717,8 +747,12 @@ internal class PanelStateCore(
         proximityPublication.serialized { clearProximityStateLocked() }
     }
 
+    /** The channels can stay described without a calibration, so a cleared reading is reported as none now,
+     *  in the same serialization as the readings it must not overtake. */
     private fun ProximityPublicationState.clearProximityStateLocked() {
-        clear()
+        if (!clear()) return
+        reconcile("proximity")
+        reconcile("proximity_level")
     }
 
     // Rounded at report (1dp temp, integer humidity) so precision wobble can't create recorder rows.
@@ -750,25 +784,18 @@ internal class PanelStateCore(
         dispatchStateWork { reconcile(MEDIA_CHANNEL) }
     }
 
-    /** Re-evaluate both update channels: catalog refreshes, install start and finish, package changes. */
+    /** Re-evaluate the panel app's update channel: install start and finish. */
     fun publishSoftwareUpdates() {
-        dispatchStateWork(::reconcileSoftwareUpdatesNow)
+        dispatchStateWork { reconcile(SoftwareUpdates.CHANNEL) }
     }
 
-    /** [publishSoftwareUpdates] on the caller's thread, for a command that must report its own outcome. */
-    fun reconcileSoftwareUpdatesNow() = SoftwareComponent.entries.forEach {
-        reconcile(SoftwareUpdates.stateChannelKey(it))
-    }
-
-    fun softwareUpdateInputs(component: SoftwareComponent): SoftwareUpdateInputs? {
-        val sources = softwareUpdateSources ?: return null
-        val snapshot = try {
-            sources()
-        } catch (e: Exception) {
-            Log.w(TAG, "update entity inputs unavailable", e)
-            return null
+    private fun softwareUpdateState(): String? = try {
+        softwareUpdateSources?.invoke()?.let {
+            SoftwareUpdates.stateJson(it, canInstall = capabilities.cached()?.canInstallVerifiedApps == true)
         }
-        return snapshot.inputs(component, capabilities.cached()?.canInstallVerifiedApps == true)
+    } catch (e: Exception) {
+        Log.w(TAG, "update entity inputs unavailable", e)
+        null
     }
 
     /** Report screen=OFF and reset the brightness baseline used by local-state reconciliation. */
@@ -781,8 +808,8 @@ internal class PanelStateCore(
     /** Report screen=ON at [level] and remember it as the last-reported brightness (the reconcile
      *  in [syncLocalState] compares the effective backlight against this). */
     fun publishScreenBrightness(level: Int) {
+        if (level != lastScreenBrightness) screenEffectiveBaseline = -1   // re-capture once the framework settles
         lastScreenBrightness = level
-        screenEffectiveBaseline = -1   // re-capture on the next tick, after the framework settles
         reconcile("screen")
     }
 
@@ -818,10 +845,12 @@ internal class PanelStateCore(
     /**
      * Local-state observation: panel values can change OUTSIDE ha-paneld's API (auto-brightness and
      * any local app writing the setting, hardware volume keys, vendor firmware dimming the backlight
-     * node), and HA must track them without being flooded. One pass per tick per channel: report only
-     * when the value differs from the LAST REPORTED beyond the channel's deadband AND has settled (change
-     * since the previous tick within the settle band) — fast oscillation reports nothing until it stops,
-     * a slow ramp reports at most once per tick. Runs on the convergence pump (su-safe, off-main).
+     * node), and HA must track them without being flooded. A brightness or volume change is adopted
+     * and logged only when it differs from the LAST REPORTED value beyond the channel's deadband AND has settled
+     * (change since the previous tick within the settle band). The pass then reports every channel, changed or
+     * not, because Home Assistant's history refresh depends on it. Which reports become history is Panel
+     * Assistant's decision, not this pass's.
+     * Runs on the convergence pump (su-safe, off-main).
      */
     private fun syncLocalState() {
         runCatching {
@@ -833,6 +862,7 @@ internal class PanelStateCore(
             }
             onCapabilitiesObserved?.invoke(capabilityObservation)
         }
+        brightness.invalidateCache()
         screen.maintainBrightnessZeroOff()
         val observedOffGeneration = screen.currentOffGeneration()
         val physicallyDark = screen.observedDark()
@@ -842,19 +872,23 @@ internal class PanelStateCore(
             Log.i(TAG, "screen became physically dark outside the panel's API — syncing OFF")
             syncLog.record(SystemClock.elapsedRealtime(), "screen →OFF (physical)")
             publishScreenOff()
-        } else if (physicallyDark == false && lastScreenBrightness < 0) {
+        } else if (physicallyDark == false && (lastScreenBrightness < 0 || screen.isIntendedOff())) {
             val reconciled = !screen.isIntendedOff() || screen.reconcileObservedLit(observedOffGeneration)
-            if (reconciled) {
+            if (reconciled && (lastScreenBrightness < 0 || !screen.isIntendedOff())) {
                 val level = brightness.getCommanded().coerceAtLeast(1)
                 Log.i(TAG, "screen became physically lit outside the panel's API — syncing ON")
                 syncLog.record(SystemClock.elapsedRealtime(), "screen →ON (physical)")
                 publishScreenBrightness(level)
             }
         }
+        if (physicallyDark == false && !screen.isConfirmedDark()) screen.ensureDashboardAwake()
 
         // Channel: commanded brightness (Android setting — the scale HA commands in). Catches
-        // auto-brightness and any local actor. Skipped while the screen is deliberately off.
-        if (!becameOff && !screen.isIntendedOff() && lastScreenBrightness >= 0
+        // auto-brightness and any local actor. Skipped while the screen is confirmed off, but kept
+        // active when a refused off left the panel visibly lit.
+        if (
+            !becameOff && (!screen.isIntendedOff() || (!screen.isConfirmedDark() && physicallyDark == false)) &&
+            lastScreenBrightness >= 0
         ) {
             val cur = brightness.getCommanded()
             if (settled(cur, prevTickBrightness, lastScreenBrightness, deadband = 3)) {
@@ -865,21 +899,25 @@ internal class PanelStateCore(
             prevTickBrightness = cur
 
             // Channel: effective backlight vs its post-command baseline — ONLY when the commanded
-            // setting hasn't moved (else the channel above owns it). Catches firmware node-dims. On a
-            // panel whose framework maps the setting through its own curve the node scale differs, so
-            // drift is back-mapped proportionally; a profile curve already reads back on the HA scale.
-            if (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3) {
-                val eff = brightness.getBrightness()
-                if (eff >= 0) {
-                    val base = screenEffectiveBaseline
-                    if (base < 0) {
-                        screenEffectiveBaseline = eff   // command settled — remember its hardware level
-                    } else if (kotlin.math.abs(eff - base) > SCREEN_DRIFT) {
-                        val reported = reportedBacklightDrift(brightness.curved, lastScreenBrightness, eff, base)
-                        Log.i(TAG, "screen backlight moved externally: baseline $base -> $eff — reporting $reported")
-                        syncLog.record(SystemClock.elapsedRealtime(), "backlight →$reported (firmware dim)")
-                        publishScreenBrightness(reported)
-                        screenEffectiveBaseline = eff
+            // setting is positive, hasn't moved, and no recent app write is still ramping (else
+            // a later pass takes the baseline).
+            // Catches firmware node-dims. On a panel whose framework maps the setting through its
+            // own curve the node scale differs, so drift is back-mapped proportionally; a profile
+            // curve already reads back on the HA scale.
+            if (cur > 0 && (cur == lastScreenBrightness || kotlin.math.abs(cur - lastScreenBrightness) <= 3)) {
+                if (brightness.settleRemainingMs() == 0L) {
+                    val eff = brightness.getBrightness()
+                    if (eff >= 0) {
+                        val base = screenEffectiveBaseline
+                        if (base < 0) {
+                            screenEffectiveBaseline = eff   // command settled — remember its hardware level
+                        } else if (kotlin.math.abs(eff - base) > SCREEN_DRIFT) {
+                            val reported = reportedBacklightDrift(brightness.curved, lastScreenBrightness, eff, base)
+                            Log.i(TAG, "screen backlight moved externally: baseline $base -> $eff — reporting $reported")
+                            syncLog.record(SystemClock.elapsedRealtime(), "backlight →$reported (firmware dim)")
+                            publishScreenBrightness(reported)
+                            screenEffectiveBaseline = eff
+                        }
                     }
                 }
             }
@@ -892,13 +930,12 @@ internal class PanelStateCore(
                 Log.i(TAG, "local volume changed outside the panel's API: $lastPublishedVolume -> $cur — syncing")
                 syncLog.record(SystemClock.elapsedRealtime(), "volume $lastPublishedVolume→$cur")
                 lastPublishedVolume = cur
-                reconcile("volume")
             }
             prevTickVolume = cur
         }
 
         // Channel: CPU governor — a thermal daemon or another app can change the scaling governor;
-        // currentTier() reads the LIVE sysfs governor. Categorical (not numeric) — report on any change vs
+        // currentTier() reads the LIVE sysfs governor. Categorical (not numeric) — log any change vs
         // the baseline, no deadband. The baseline is set at startup, so this fires only on an external change.
         runCatching {
             if (capabilityShape.current().live.cpu) {
@@ -907,19 +944,12 @@ internal class PanelStateCore(
                     Log.i(TAG, "cpu governor changed outside the panel's API: $lastPublishedGovTier -> $tier — syncing")
                     syncLog.record(SystemClock.elapsedRealtime(), "cpu_governor $lastPublishedGovTier→$tier")
                     lastPublishedGovTier = tier
-                    reconcile("cpu_governor")
                 }
             }
         }
 
-        // Diagnostic sensors — refresh each exposed one.
-        runCatching { syncDiagnostics() }
-
-        // Update channels: a Companion installed or removed outside ha-paneld or a changed install
-        // route surface here within one tick.
-        runCatching { reconcileSoftwareUpdatesNow() }
-
-        // Architectural safety net: audit every registered state channel from its declared authority.
+        // Report every registered channel from its declared authority. This is the only report the pass makes of a
+        // diagnostic, update, volume or governor channel; for a measurement a second one can become a second history row.
         runCatching { converger.reconcileAll() }
     }
 
@@ -929,6 +959,8 @@ internal class PanelStateCore(
         "diag_cpu" -> PanelMetrics.shared.systemSnapshot().cpuOverall?.toString()
         "diag_memory" -> PanelMetrics.shared.systemSnapshot().memPercent?.toString()
         "diag_soc_temp" -> PanelMetrics.shared.systemSnapshot().socTempC?.let { String.format(java.util.Locale.US, "%.1f", it) }
+        "diag_app_start" -> processDiagnostics?.started
+        "diag_app_exit" -> processDiagnostics?.exit
         "diag_boot" -> PanelMetrics.shared.bootTime()
         "diag_wifi_ssid" -> wifiDiagnostics(WifiDiagnosticDemand(
             ssid = true,
@@ -958,15 +990,6 @@ internal class PanelStateCore(
     /** The diagnostic channels this hardware registers. */
     fun diagKeys(): List<String> = if (hasCht8305) DIAG_KEYS + ROOM_KEYS else DIAG_KEYS
 
-    /** Per-tick refresh of the exposed diagnostic sensors. */
-    private fun syncDiagnostics() {
-        for (key in diagKeys()) {
-            val exposedByDefault = requireNotNull(SettingsRegistry.spec(key)).haExposedByDefault
-            if (!config.haExposed(key, exposedByDefault)) continue
-            reconcile(key)
-        }
-    }
-
     /** Sync predicate — delegates to the pure [SyncGate] (unit-tested). */
     private fun settled(cur: Int, prevTick: Int, published: Int, deadband: Int): Boolean =
         SyncGate.settled(cur, prevTick, published, deadband, SETTLE_BAND)
@@ -976,6 +999,7 @@ internal class PanelStateCore(
 
     /** Close admission, then drain every observer within [deadline]. */
     fun stop(deadline: MonotonicDeadline): Boolean {
+        BuiltinDashboard.setShownListener(null)
         lifecycle.closeAdmission()
         converger.close()
         val lifecycleDrained = lifecycle.awaitDrained(deadline)
@@ -993,6 +1017,7 @@ internal class PanelStateCore(
     companion object {
         private const val TAG = "ha-paneld/state"
         internal const val MEDIA_CHANNEL = "media"
+        internal const val INTERCOM_CHANNEL = "intercom"
         /** The hardware button event channel: no state, only `report_event`. */
         internal const val BUTTON_EVENT_CHANNEL = "button"
         /** The gesture event channel: a trigger id when its action runs in Home Assistant. */
@@ -1002,12 +1027,12 @@ internal class PanelStateCore(
          * first reading, because its answer can settle absent seconds after a hello, and describing it first would end that
          * session and create then remove its entity on every start.
          */
-        private val PROVEN_ONLY_CHANNELS = setOf("illuminance") + BatteryTelemetry.channels
+        private val PROVEN_ONLY_CHANNELS = setOf("illuminance", "auto_brightness_maximum_percent") + BatteryTelemetry.channels
         private const val SCREEN_DRIFT = 2   // reconcile threshold (0-255 scale) — ignore rounding jitter
         private const val SETTLE_BAND = 6    // "still moving" if the value shifted more than this since last tick
         // Diagnostic sensors (all default local-only).
         internal val DIAG_KEYS = listOf(
-            "diag_ip", "diag_cpu", "diag_memory", "diag_soc_temp", "diag_boot",
+            "diag_ip", "diag_cpu", "diag_memory", "diag_soc_temp", "diag_app_exit", "diag_app_start", "diag_boot",
             "diag_wifi_ssid", "diag_wifi_rssi", "diag_wifi_outages_24h",
         )
         // Room climate sensors — available only on panels with a CHT8305 (see hasCht8305).

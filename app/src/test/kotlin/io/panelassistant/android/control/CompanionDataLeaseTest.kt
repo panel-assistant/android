@@ -2,8 +2,9 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.testsupport.scratchDirectory
 
+import io.panelassistant.android.util.DeviceFiles
+import io.panelassistant.android.util.DurableFiles
 import io.panelassistant.android.util.DurableRecoveryMarker
-import io.panelassistant.android.util.RecoveryMarkerPersistence
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertFalse
@@ -120,12 +121,7 @@ class CompanionDataLeaseTest {
         return state to directory
     }
 
-    private object FailingArmPersistence : RecoveryMarkerPersistence {
-        override fun isFile(file: File): Boolean = false
-        override fun createDirectories(directory: File) = Unit
-        override fun writeAndSync(file: File, contents: ByteArray) = throw java.io.IOException("arm failed")
-        override fun replaceAtomically(source: File, target: File) = Unit
-        override fun syncDirectory(directory: File) = Unit
-        override fun delete(file: File): Boolean = true
+    private object FailingArmPersistence : DurableFiles by DeviceFiles {
+        override fun writeAndSync(file: File, bytes: ByteArray) = throw java.io.IOException("arm failed")
     }
 }

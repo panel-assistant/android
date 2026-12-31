@@ -7,6 +7,7 @@ import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.backup.CompanionRestore
 import io.panelassistant.android.backup.PanelBackup
 import io.panelassistant.android.config.Migrations
+import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.dashboard.EntityFilterProtocol
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.managedHaRefreshFingerprint
@@ -19,14 +20,11 @@ import io.panelassistant.android.util.Json
 
 internal const val MAX_RESTORE_BYTES = 64L * 1024L * 1024L
 internal const val MAX_COMPANION_BACKUP_BYTES = CompanionRestore.MAX_AGGREGATE_BYTES
-// v2 keeps large profile/entity payloads in separately bounded entries, leaving only config and
+// An archive keeps large profile/entity payloads in separately bounded entries, leaving only config and
 // small ownership metadata here. This avoids one multi-tens-of-MiB String + JSONObject allocation.
 internal const val MAX_BACKUP_MANIFEST_BYTES = 1L * 1024L * 1024L
 internal const val MAX_PROFILE_BACKUP_ENTRY_BYTES = 9L * 1024L * 1024L
 internal const val MAX_ENTITY_BACKUP_TEXT_BYTES = 13_000_000L
-// Compatibility-only v1 JSON is multiply materialized by JSONObject; keep its heap exposure much
-// smaller than the streamed/file-backed v2 manifest. New backups are always v2.
-internal const val MAX_LEGACY_BACKUP_JSON_BYTES = 6L * 1024L * 1024L
 internal const val BACKUP_STORAGE_MARGIN_BYTES = 64L * 1024L * 1024L
 internal const val PROFILE_BACKUP_ENTRY = "profiles/catalog.json"
 
@@ -134,6 +132,7 @@ internal data class RestoreConfigPlan(
     val errors: List<String>,
     val skipped: List<String> = emptyList(),
     val managedSignIn: ArchivedManagedSignIn? = null,
+    val keepAdbOffSkipped: Set<String> = emptySet(),
 )
 
 internal data class ArchivedManagedSignIn(
@@ -209,8 +208,13 @@ internal fun RestoreConfigPlan.admitSignIn(config: Config, nowEpochSec: Long): R
     // Another spelling of the stored address is no server move, so the archive's sign-in is judged as for the same server.
     val plan = copy(values = values.withStoredHaUrlSpelling(config.haAuthSnapshot().url)).admitManagedSignIn(config)
     val admitted = restoredSignIn(plan.values, config.haAuthSnapshot(), nowEpochSec)
-    return if (admitted.size == plan.values.size) plan
-    else plan.copy(values = admitted, warnings = plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept")
+    if (admitted.size == plan.values.size) return plan
+    // A backup of a panel that was not signed in stores blanks, so nothing in it expired.
+    val hadSignIn = listOf("ha_token", "ha_refresh_token").any { !plan.values[it].isNullOrEmpty() }
+    return plan.copy(
+        values = admitted,
+        warnings = if (hadSignIn) plan.warnings + "the backup's sign-in had expired; the panel's own sign-in was kept" else plan.warnings,
+    )
 }
 
 internal fun entityBackupArchiveJson(
@@ -303,23 +307,14 @@ internal fun planEntityBackup(obj: org.json.JSONObject): DashboardEntityBackupSt
     )
 }
 
-/**
- * A stored value from an older archive, in the form the current validator can read.
- *
- * `home_dashboard` had no validator before this release, so a backup taken then can hold anything the
- * panel was given, including a whole URL. Validating it verbatim now fails, and because a restore is
- * all-or-nothing that one historical value makes the entire archive unrestorable — precisely when the
- * owner needs it. Canonicalizing first is the same rule the live store applies on upgrade, so an old
- * archive restores to exactly what saving it today would produce. A value that cannot be canonicalized
- * still fails, with its own reason.
- */
-
 internal fun planRestoreConfig(
     cfgObj: org.json.JSONObject,
     schema: Int,
-    currentHaOrigin: () -> String?,
     zigbeeRouterConfigured: () -> Boolean,
 ): RestoreConfigPlan {
+    if (SettingsRegistry.isBeforeVersion1(schema)) {
+        return RestoreConfigPlan(emptyMap(), emptyList(), listOf(SettingsRegistry.BEFORE_VERSION_1_REFUSAL))
+    }
     val raw = LinkedHashMap<String, String>()
     for (key in cfgObj.keys()) {
         val value = cfgObj.opt(key)
@@ -329,7 +324,7 @@ internal fun planRestoreConfig(
         raw[key] = value.toString()
     }
     val (migrated, warnings) = Migrations.migrate(schema, raw)
-    val decided = planRestoreSettings(migrated, currentHaOrigin())
+    val decided = planRestoreSettings(migrated)
     val accepted = LinkedHashMap(decided.accepted)
     val errors = ArrayList(decided.errors)
     val ownershipPreserved = preserveUnconfiguredZigbeeOwnership(

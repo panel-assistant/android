@@ -35,6 +35,28 @@ internal fun bundledHelperReplacementStatusAfterRecovery(
     return statusProbe()
 }
 
+/**
+ * When native stale-replacement reconciliation replaced a trapped incumbent directly with this
+ * APK's bundled helper (for example after an uninstall/reinstall across an isolated mount
+ * namespace), the serving helper is already canonical and idle so no second replacement runs.
+ */
+internal fun bundledHelperReconciledCurrentResult(
+    statusProbe: GuardDbMaintenanceClient.StatusProbe,
+    bundledBuildMatches: () -> Boolean,
+    companionSupported: () -> Boolean,
+    guardSupported: () -> Boolean,
+    cleanup: () -> Boolean,
+): BundledHelperInstaller.Result? {
+    if (bundledHelperReplacementMode(statusProbe) != BundledHelperReplacementMode.GUARDED_RETIRE) return null
+    if (!bundledHelperIsCanonical(
+            bundledBuildMatches = bundledBuildMatches(),
+            companionSupported = companionSupported(),
+            guardSupported = guardSupported(),
+        )
+    ) return null
+    return if (cleanup()) BundledHelperInstaller.Result.INSTALLED else BundledHelperInstaller.Result.FAILED
+}
+
 /** One failed guarded settlement can recover an exact stalled incumbent and retry installation. */
 internal fun retryBundledHelperAfterStalledReplacement(
     result: BundledHelperInstaller.Result,

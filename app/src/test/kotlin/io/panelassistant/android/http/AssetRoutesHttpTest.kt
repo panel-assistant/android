@@ -39,11 +39,11 @@ class AssetRoutesHttpTest {
                     assertEquals("host not allowed\n", refused.bodyAsText())
                 }
                 for ((name, media) in listOf(
-                    "vendor/profile-editor/codemirror.js" to "application/javascript",
+                    "info.js" to "application/javascript",
                     "info.css" to "text/css",
                     "icon.svg" to "image/svg+xml",
-                    "i18n/en.json" to "application/json",
-                    "vendor/profile-editor/LICENSE.txt" to "text/plain",
+                    "openapi.json" to "application/json",
+                    "device-profiles/generic.yaml" to "text/plain",
                 )) {
                     val response = client.get("/assets/$name")
                     assertEquals(name, HttpStatusCode.OK, response.status)

@@ -99,14 +99,10 @@ internal fun decode(descriptor: PanelAssistantChannelDescriptor, value: Any?, ba
         PanelAssistantValueKind.BUTTON -> if (value == null || value == JSONObject.NULL) CommandValue.Press else null
     }
 
-private fun decodeMedia(value: Any?, baseUrl: String?): CommandValue? {
-    val json = value as? JSONObject ?: return null
-    val path = (json.opt("url") as? String)?.takeIf { it.startsWith("/") && !it.startsWith("//") }
-    val resolved = if (path != null && baseUrl != null) {
-        JSONObject(json.toString()).put("url", PanelAssistantVoice.resolveUrl(baseUrl, path))
-    } else json
-    return PanelMediaCommand.parse(resolved)?.let(CommandValue::Media)
-}
+private fun decodeMedia(value: Any?, baseUrl: String?): CommandValue? =
+    PanelMediaCommand.parse(value) { sent ->
+        if (baseUrl != null && sent.startsWith("/") && !sent.startsWith("//")) PanelAssistantVoice.resolveUrl(baseUrl, sent) else sent
+    }?.let(CommandValue::Media)
 
 private fun decodeNumber(descriptor: PanelAssistantChannelDescriptor, value: Any?): CommandValue? {
     val double = (value as? Number)?.toDouble()?.takeIf { it.isFinite() } ?: return null
@@ -157,7 +153,7 @@ internal class PanelAssistantCommandProcessor(
     private val baseUrl: String? = null,
     private val maxRemembered: Int = 256,
     private val log: (String) -> Unit = { message -> Log.i(PanelAssistantTransportOwner.TAG, message) },
-    private val acceptVoiceStream: (String) -> Boolean = { true },
+    private val acceptVoiceStream: (streamId: String, from: String?, broadcast: Boolean) -> Boolean = { _, _, _ -> true },
 ) {
     /** Conflated wake-up for the session coroutine; a spare wake-up costs one loop iteration. */
     val wake = Channel<Unit>(Channel.CONFLATED)
@@ -222,8 +218,8 @@ internal class PanelAssistantCommandProcessor(
             }
             return
         }
-        val stream = ((value as? CommandValue.Media)?.command as? PanelMediaCommand.Play)?.stream
-        if (stream != null && !acceptVoiceStream(stream)) {
+        val play = (value as? CommandValue.Media)?.command as? PanelMediaCommand.Play
+        if (play?.stream != null && !acceptVoiceStream(play.stream, play.sender, play.broadcast)) {
             synchronized(lock) { finishLocked(commandId, PanelAssistantTransportProtocol.OUTCOME_REFUSED, CODE_FAILED) }
             return
         }

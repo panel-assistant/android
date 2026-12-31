@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright-core';
 import { i18nBridge } from './fixtures/i18n-bridge.mjs';
-import { browserTest, chrome, json, root } from './fixtures/browser-harness.mjs';
+import { browserTest, chrome, deferred, json, root } from './fixtures/browser-harness.mjs';
 import { screenshotFixture, screenshotRoutes, requestBody } from './fixtures/dashboard-screenshot.mjs';
 import { ADVANCED_VIEW, autoSleepHistory, configureVisualFixture, fixture, settled, startHarness } from './fixtures/configure-page.mjs';
+import { drawn, tabTo } from './fixtures/keyboard.mjs';
 
 
 browserTest('Configure bypasses caches and lets a supported HA language supersede an unsupported stored tag', async (t) => {
@@ -553,6 +554,36 @@ for (const scenario of [
   });
 }
 
+for (const [engine, launcher, options] of [['Chromium', chromium, { executablePath: chrome }], ['WebKit', webkit, {}]]) {
+  browserTest(`Power safety is repaired, tried again and hidden from the keyboard alone in ${engine}`, async (t) => {
+    const answers = [{ status: 'failed', message: 'Not yet.' }, { status: 'partial', message: 'Only a manual guard remains.', power_safety: { acknowledge_available: true, acknowledgement_fingerprint: 'ab'.repeat(32) } }];
+    const harness = await startHarness(async (path) => {
+      if (path === '/api/v1/power-safety/repair') return json(answers.shift());
+      if (path === '/api/v1/power-safety/acknowledge') return json({ acknowledged: true });
+    }, () => powerSafetyFixture().replace('</body>', '<button id="next">Next</button></body>'));
+    const browser = await launcher.launch(options);
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5_000);
+    await page.goto(harness.url);
+    const pressable = () => page.waitForFunction(() => document.activeElement.matches('button:enabled'));
+    await tabTo(page, page.getByRole('button', { name: 'Repair power safety' }));
+    await page.keyboard.press('Enter');
+    await page.getByText('Not yet.').waitFor();
+    await pressable();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Hide this caution' }).waitFor();
+    await pressable();
+    await page.keyboard.press('Enter');
+    await page.locator('[data-power-safety-banner]').waitFor({ state: 'detached' });
+    // The notice has gone: the keyboard is on the next control, not at the top of the page.
+    await page.evaluate(() => document.getElementById('next').addEventListener('click', () => { window.nextPressed = true; }));
+    await drawn(page);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.nextPressed);
+  });
+}
+
 browserTest('Remote Controls keep Dashboard and Reload labelled, tappable and wired at a narrow panel width', async (t) => {
   const calls = [];
   let actionsReceived;
@@ -634,6 +665,23 @@ browserTest('Top processes switches between CPU and resident RAM rankings', asyn
   assert.equal(await page.locator('.top-process-mode[data-mode="ram"]').getAttribute('aria-pressed'), 'false');
 });
 
+browserTest('Dashboard: a hidden value reads by keyboard, and a click still hides it again', async (t) => {
+  const harness = await startHarness(screenshotRoutes(), () => screenshotFixture().replace('<div id="ctlzone">', '<span class="secret" tabindex="0">192.0.2.10</span><div id="ctlzone">'));
+  const browser = await chromium.launch({ executablePath: chrome, headless: true });
+  const page = await browser.newPage({ viewport: { width: 480, height: 480 } });
+  t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+  await page.goto(harness.url);
+  const secret = page.locator('.secret');
+  const blurred = (value) => page.waitForFunction((want) => (getComputedStyle(document.querySelector('.secret')).filter !== 'none') === want, value);
+  await blurred(true);
+  await secret.click(); await blurred(false);
+  await secret.click(); await blurred(true);
+  await page.locator('[data-mode=ram]').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await secret.evaluate((node) => node === document.activeElement), true);
+  await blurred(false);
+});
+
 browserTest('Dashboard hydration forwards only an admitted explicit locale', async (t) => {
   for (const [locale, expected] of [
     ['zh-Hans', '/api/v1/info?lang=zh-Hans'],
@@ -676,7 +724,7 @@ browserTest('Top processes explains when resident RAM is unavailable from an old
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
   await page.locator('.top-process-mode[data-mode="ram"]').click();
 
-  await assert.doesNotReject(page.locator('#topproc').getByText('RAM data unavailable').waitFor());
+  await assert.doesNotReject(page.locator('#topproc').getByText('Memory use by process is not available').waitFor());
   assert.equal(await page.locator('#topproc tr').count(), 2);
 });
 
@@ -1033,7 +1081,7 @@ browserTest('Configure localizes unavailable adaptive brightness without display
     if (path === '/api/v1/proximity') return json({ present: false });
     if (path === '/api/v1/auto-brightness') return json({ available: false, localSourcePresent: true, sourceRevision: 1, detail: rawDetail });
     if (path === '/api/v1/auto-brightness/history') return json({ points: [], sourceRevision: 1 });
-  }, () => fixture({ 'configure.brightness.runtime_unavailable': '自适应亮度运行时不可用。' }, 'zh-Hans'));
+  }, () => fixture({ 'configure.brightness.load_failed': '自适应亮度运行时不可用。' }, 'zh-Hans'));
   const browser = await chromium.launch({ executablePath: chrome, headless: true });
   const page = await browser.newPage();
   t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
@@ -1274,8 +1322,8 @@ browserTest('OAuth, auto-brightness and proximity journeys use their bounded loc
   // History loads independently of both button journeys.
   const history = page.waitForRequest((req) => new URL(req.url()).pathname === '/api/v1/auto-brightness/history');
   await page.goto(harness.url, { waitUntil: 'domcontentloaded', timeout: 5_000 });
-  await Promise.all([history, page.getByRole('button', { name: 'Connect' }).click()]);
-  await assert.doesNotReject(page.getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
+  await Promise.all([history, page.getByRole('button', { name: 'Sign in', exact: true }).click()]);
+  await assert.doesNotReject(page.locator('.ha-oauth-status').getByText('Sign-in link ready. Open it normally or copy it into a private window.').waitFor());
   await assert.doesNotReject(page.getByRole('link', { name: 'Open sign-in' }).getAttribute('href').then((href) => assert.match(href, /state=opaque/)));
   await page.getByText('Proximity is ready', { exact: true }).waitFor();
   // Headless Chromium can stop delivering animation frames after OAuth's
@@ -1584,6 +1632,25 @@ browserTest('dashboard card wall sits at one computed coordinate at every width,
   }
 });
 
+for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {
+  browserTest(`the open page menu closes when a keyboard user tabs past it, in ${engine}`, async (t) => {
+    const harness = await startHarness(() => null, dashboardFixture);
+    const browser = await launcher.launch(engine === 'Chromium' ? { executablePath: chrome, args: ['--no-sandbox'] } : {});
+    t.after(async () => { await browser.close(); await new Promise((resolve) => harness.server.close(resolve)); });
+    const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
+    await page.goto(harness.url, { waitUntil: 'load' });
+    await page.evaluate(() => document.getElementById('bannerzone').insertAdjacentHTML('beforeend', '<button id="next">Next</button>'));
+    const menu = page.locator('.nav');
+    await tabTo(page, page.locator('#navburger'));
+    await page.keyboard.press('Enter');
+    await tabTo(page, menu.locator('a').last());
+    assert.equal(await menu.isVisible(), true, 'the menu stays open while it is used');
+    await tabTo(page, page.locator('#next'), 1);
+    assert.equal(await menu.isVisible(), false, 'nothing lies over the control now in use');
+    assert.equal(await page.locator('#navburger').getAttribute('aria-expanded'), 'false');
+  });
+}
+
 browserTest('dashboard topbar height is final at first paint, so the wall never snaps', async (t) => {
   const harness = await startHarness(() => null, dashboardFixture, 120);
   const browser = await chromium.launch({ executablePath: chrome, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'] });
@@ -1878,7 +1945,7 @@ browserTest('upload-busy offers Discard only when the panel actually holds a pen
   // text stands alone, without a button that would answer "nothing was pending".
   await page.setInputFiles('#apk-file', { name: 'a.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('a') });
   await assert.doesNotReject(() => page.waitForFunction(
-    () => document.querySelector('#apk-preview')?.textContent.includes('busy with another APK'),
+    () => document.querySelector('#apk-preview')?.textContent.includes('Another APK is still being uploaded'),
   ));
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole('button', { name: 'Discard pending upload' }).count(), 0,
@@ -1910,7 +1977,7 @@ function dashboardHarness(options = {}) {
   const state = { posts: [], current: options.current ?? '/alpha' };
   const schema = [{
     key: 'home_dashboard', label: 'Home dashboard', group: 'Dashboard', type: 'STRING',
-    picker: 'ha_dashboard', maxLength: 2048, available: true,
+    picker: 'ha_dashboard', maxLength: 255, available: true,
   }];
   const routes = async (path, request) => {
     if (path === '/api/v1/config/schema') return json(schema);
@@ -2002,8 +2069,9 @@ browserTest('An empty custom dashboard path never reaches the server as Auto', a
   await input.fill('');
   await input.press('Tab');
 
-  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText('Home dashboard has an invalid value.', { exact: true }).waitFor();
-  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, 'Home dashboard has an invalid value.');
+  const rule = 'Enter a dashboard path such as /dashboard-name/tab-name.';
+  await page.locator('#cfg-home_dashboard .cfg-row-message').getByText(rule, { exact: true }).waitFor();
+  await page.waitForFunction((text) => document.getElementById('cfg-msg').textContent === text, rule);
   await noSend(page);
   assert.deepEqual(state.posts, []);
   assert.equal(await page.locator('#cfg-home_dashboard select').inputValue(), '/alpha', 'the panel value comes back');
@@ -2371,15 +2439,15 @@ browserTest('Configure stops promising a value is about to apply once the panel 
   const chime = page.locator('#cfg-silence_boot_chime .apply-pending-status');
   const touch = page.locator('#cfg-touch_sound .apply-pending-status');
   await chime.waitFor();
-  assert.match(await chime.textContent(), /hardware application is pending/,
+  assert.match(await chime.textContent(), /has not applied this yet/,
     'while the panel may still apply it, waiting is the truthful thing to say');
-  assert.match(await touch.textContent(), /hardware application is pending/);
+  assert.match(await touch.textContent(), /has not applied this yet/);
 
   // Two independent boots have now found no apply path for the boot chime. Touch sound has not stalled.
   stalled = ['silence_boot_chime'];
   await chime.getByText(/no way to apply it yet/).waitFor();
-  assert.doesNotMatch(await chime.textContent(), /pending/, 'the stalled key must not still be promised');
-  assert.match(await touch.textContent(), /hardware application is pending/,
+  assert.doesNotMatch(await chime.textContent(), /tries again/, 'the stalled key must not still be promised');
+  assert.match(await touch.textContent(), /has not applied this yet/,
     'a key that has not stalled keeps the ordinary note');
   assert.equal(documents, 1, 'the open page follows the panel without reloading');
 
@@ -2391,6 +2459,7 @@ browserTest('Configure stops promising a value is about to apply once the panel 
 
 browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA history chart', async (t) => {
   let prerequisiteGets = 0, historyGets = 0;
+  const areaChecked = deferred();
   const schema = [
     { key: 'presence_mode', label: 'Auto-sleep presence source', group: 'Behaviour', type: 'ENUM', available: true, options: ['automatic', 'home_assistant', 'off'], optionLabels: ['Automatic', 'Home Assistant device', 'Off'] },
     { key: 'auto_sleep', label: 'Auto sleep', group: 'Behaviour', type: 'BOOL', available: true },
@@ -2401,7 +2470,14 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
     if (path === '/api/v1/config/schema') return json(schema);
     if (path === '/api/v1/config') {
       if (request.method === 'POST') {
-        for (const [key, value] of new URLSearchParams(await requestBody(request))) settings[key] = key === 'auto_sleep' ? value === 'true' : value;
+        const change = Object.fromEntries(new URLSearchParams(await requestBody(request)));
+        // The panel refuses Home Assistant presence while Auto-sleep is on and it has no Area (DirectConfigPost.kt).
+        // Its answer comes after the page's own Area check, the order that once left the switch showing off.
+        if (change.presence_mode === 'home_assistant' && settings.auto_sleep) {
+          await areaChecked.promise;
+          return json({ ok: false, error: 'auto-sleep-area-required', message: 'Assign this panel to a Home Assistant Area before enabling Auto sleep.' }, 409);
+        }
+        for (const [key, value] of Object.entries(change)) settings[key] = key === 'auto_sleep' ? value === 'true' : value;
       }
       return json({ settings, ha_expose: {} });
     }
@@ -2438,9 +2514,15 @@ browserTest('Panel proximity Auto-sleep works without HA prerequisites or an HA 
   assert.equal(prerequisiteGets, 0);
   assert.equal(historyGets, 0);
   await source.selectOption('home_assistant');
-  await page.waitForFunction(() => document.querySelector('#cfg-auto_sleep [role=switch]').getAttribute('aria-checked') === 'false');
-  assert.equal(await page.locator('#cfg-auto_sleep [role=switch]').getAttribute('aria-disabled'), 'true');
+  await page.locator('#auto-sleep-prerequisite-status').getByText(/^Auto-sleep is using the touch inactivity delay/).waitFor();
   assert.ok(prerequisiteGets > 0);
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true', 'the panel still has Auto-sleep on');
+  areaChecked.resolve();
+  await page.locator('#cfg-presence_mode .cfg-row-message').getByText(/^Not saved: Assign this panel to a Home Assistant Area/).waitFor();
+  assert.equal(await source.inputValue(), 'automatic', 'a refused source shows the panel’s source again');
+  assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await toggle.getAttribute('aria-disabled'), 'false');
+  await page.locator('#auto-sleep-summary').getByText('Phase: Unavailable').waitFor();
 });
 
 for (const [engine, launcher] of [['Chromium', chromium], ['WebKit', webkit]]) {

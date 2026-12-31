@@ -19,6 +19,7 @@ import io.panelassistant.android.util.GenericWebViewDecision
 import io.panelassistant.android.util.InstallOutcome
 import io.panelassistant.android.util.WebViewObservation
 import io.panelassistant.android.util.WebViewUpdate
+import io.panelassistant.android.util.isStorageFull
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -108,6 +109,8 @@ internal data class ApkUploadRouteDependencies(
     val confirmOtherUpload: () -> Boolean = { false },
     val maxBytes: Long = PaneldServer.MAX_APK_UPLOAD_BYTES,
     val usableSpace: (File) -> Long = { staged -> staged.parentFile?.usableSpace ?: 0L },
+    /** What Android may still allocate on that volume, or null when it does not say. */
+    val allocatableBytes: (File) -> Long? = { null },
     val receiveBody: (InputStream, OutputStream, Long) -> Long = { input, output, maxBytes ->
         DeadlineBoundedBody.copy(input, output, maxBytes, APK_UPLOAD_RECEIPT_DEADLINE_MS)
     },
@@ -186,7 +189,7 @@ internal suspend fun installUploadedApk(
         InstallOutcome.Succeeded -> InstallOperationResult("OK")
         is InstallOutcome.Failure -> InstallOperationResult(
             outcome.message,
-            outcome.presentation?.takeIf { "install_reason" in it.params },
+            outcome.presentation,
         )
     }
 } finally {
@@ -302,8 +305,8 @@ internal suspend fun receiveBoundedBody(
 
 /**
  * Bytes a staged upload may occupy, or 0 to refuse. Admission is the upload's **actual** staging
- * requirement: the body is bounded by whichever of [maxPayloadBytes] and [usableBytes] is smaller, and
- * nothing beyond it is reserved, because a fixed surplus only ever refused uploads that would have
+ * requirement: the body is bounded by whichever of [maxPayloadBytes] and [usableBytes], what the panel can
+ * both store and install, is smaller, and nothing beyond it is reserved, because a fixed surplus only ever refused uploads that would have
  * installed. The caller refuses a declared length exceeding this ceiling before writing; a body that
  * outgrows it mid-stream is refused by the stream bound; and space exhausted during the write is
  * reported by the write itself rather than pre-judged here.
@@ -311,6 +314,18 @@ internal suspend fun receiveBoundedBody(
 internal fun uploadStagingLimit(usableBytes: Long, maxPayloadBytes: Long): Long {
     if (usableBytes <= 0L || maxPayloadBytes <= 0L) return 0L
     return minOf(maxPayloadBytes, usableBytes)
+}
+
+/**
+ * The largest upload Android could still install once it is staged, or null when Android does not say. The package
+ * is not known yet, so this asks for the fewest copies any package could need here and leaves its native libraries
+ * out.
+ */
+private suspend fun installRoom(dependencies: ApkUploadRouteDependencies, staged: File): Long? = withContext(Dispatchers.IO) {
+    val allocatable = dependencies.allocatableBytes(staged) ?: return@withContext null
+    val onlyHelper = dependencies.rootAvailable() && !dependencies.directSuAvailable() && !dependencies.confirmOtherUpload()
+    val route = if (onlyHelper) AppInstaller.InstallRoute.DAEMON else AppInstaller.InstallRoute.SU
+    allocatable / (checkNotNull(route.apkCopies) + 1)
 }
 
 /** Registers the control routes whose request parsing and admission decisions are independent of Android. */
@@ -427,11 +442,14 @@ internal suspend fun stageInspect(
     var tokenAnswered = false
     var stagedFile: File? = null
     try {
-        val staged = runCatching { dependencies.createStagingFile() }.getOrElse {
-            return refused(HttpStatusCode.InternalServerError, "upload-staging-failed")
+        val staged = runCatching { dependencies.createStagingFile() }.getOrElse { error ->
+            return if (error.isStorageFull()) refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
+            else refused(HttpStatusCode.InternalServerError, "upload-staging-failed")
         }
         stagedFile = staged
-        val stagingLimit = uploadStagingLimit(dependencies.usableSpace(staged), dependencies.maxBytes)
+        // One ceiling for every source, so a body that declares no length is held to the install's room as well.
+        val room = minOf(dependencies.usableSpace(staged), installRoom(dependencies, staged) ?: Long.MAX_VALUE)
+        val stagingLimit = uploadStagingLimit(room, dependencies.maxBytes)
         if (stagingLimit == 0L || (declaredBytes != null && declaredBytes > stagingLimit)) {
             return refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
         }
@@ -604,6 +622,8 @@ private suspend fun handleApkFetchFromUrl(call: OpCall, routes: ControlPlaneRout
                 StagedBytes.Refused(HttpStatusCode.RequestTimeout, "fetch-timeout")
             AppInstaller.DownloadResult.Aborted ->
                 StagedBytes.Refused(CLIENT_CLOSED_REQUEST, "cancelled")
+            AppInstaller.DownloadResult.DiskFull ->
+                StagedBytes.Refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
             AppInstaller.DownloadResult.Failed ->
                 StagedBytes.Refused(HttpStatusCode.BadGateway, "fetch-failed")
         }
@@ -724,8 +744,9 @@ private suspend fun handleApkUpload(call: OpCall, routes: ControlPlaneRouteDepen
             }
         } catch (_: BodyReceiptTimeout) {
             StagedBytes.Refused(HttpStatusCode.RequestTimeout, "upload-timeout")
-        } catch (_: Exception) {
-            StagedBytes.Refused(HttpStatusCode.BadRequest, "upload-failed")
+        } catch (error: Exception) {
+            if (error.isStorageFull()) StagedBytes.Refused(HttpStatusCode.InsufficientStorage, "insufficient-storage")
+            else StagedBytes.Refused(HttpStatusCode.BadRequest, "upload-failed")
         }
     }
 }

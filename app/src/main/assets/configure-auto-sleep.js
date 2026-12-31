@@ -24,14 +24,18 @@
       no_sources_configured: cfg.i18nText("configure.auto_sleep.value.no_sources_configured", "No sources configured"),
       all_sources_unavailable: cfg.i18nText("configure.auto_sleep.value.all_sources_unavailable", "All sources unavailable"),
       source_active: cfg.i18nText("configure.auto_sleep.value.source_active", "Source active"),
-      partial_source_loss: cfg.i18nText("configure.auto_sleep.value.partial_source_loss", "Partial source loss"),
+      partial_source_loss: cfg.i18nText("configure.auto_sleep.value.partial_source_loss", "Some sources unavailable"),
       source_activity_lease: cfg.i18nText("configure.auto_sleep.value.source_activity_lease", "Source activity lease"),
       touch_activity: cfg.i18nText("configure.auto_sleep.value.touch_activity", "Touch activity"),
       source_loss_wake: cfg.i18nText("configure.auto_sleep.value.source_loss_wake", "Woken on source loss"),
       proximity_activity: cfg.i18nText("configure.auto_sleep.value.proximity_activity", "Proximity activity"),
       lease_expired: cfg.i18nText("configure.auto_sleep.value.lease_expired", "Lease expired"),
-      room_light_on: cfg.i18nText("configure.auto_sleep.value.room_light_on", "Room light on")
+      room_light_on: cfg.i18nText("configure.auto_sleep.value.room_light_on", "Room light on"),
+      no_presence_device: cfg.i18nText("configure.auto_sleep.value.no_presence_device", "No usable sensor")
     };
+    ["unavailable", "source_unavailable", "request_failed", "status_failed", "status_http"].forEach(function (name) {
+      labels[name] = cfg.i18nText("configure.state.unavailable", "Unavailable");
+    });
     return labels[token] || token.replace(/_/g, " ").replace(/^./, function (c) { return c.toUpperCase(); });
   }
 
@@ -55,7 +59,7 @@
       return { lines: localLines, accessible: localLines.join(" · ") };
     }
     var areaName = status.area_name != null ? status.area_name : status.areaName;
-    var area = String(areaName || "").trim() || cfg.i18nText("configure.auto_sleep.not_learned", "not learned");
+    var area = String(areaName || "").trim() || cfg.i18nText("configure.auto_sleep.area_unknown", "not known");
     var leaseMs = status.learned_lease_ms != null ? status.learned_lease_ms : status.learnedLeaseMs;
     var lease = typeof leaseMs === "number" && isFinite(leaseMs)
       ? cfg.i18nText("configure.duration.minutes", "{count} min", { count: Math.round(leaseMs / 60000) })
@@ -116,7 +120,12 @@
   // The touch source fetches no status: its summary comes from the setting itself, the moment it changes.
   function currentAutoSleepSummaryModel() {
     if (autoSleepUsesTouch()) return autoSleepSummaryModel();
-    return cfg.autoSleepStatus ? autoSleepSummaryModel(cfg.autoSleepStatus) : autoSleepLoadingSummaryModel();
+    // Status still naming the Area this panel has left is not shown while it is read again.
+    var leftArea = autoSleepAreaUnassigned() && !autoSleepAreaMatches(cfg.autoSleepStatus);
+    if (!cfg.autoSleepStatus || leftArea) return autoSleepLoadingSummaryModel();
+    // With chosen sensors and no Area, status keeps the old Area's name until a sensor next reports.
+    var noArea = autoSleepAreaAnswer().eligible === true && !cfg.autoSleepAssignedAreaName;
+    return autoSleepSummaryModel(noArea ? Object.assign({}, cfg.autoSleepStatus, { area_name: "" }) : cfg.autoSleepStatus);
   }
   function autoSleepUsesHa() { return !autoSleepUsesPanel() && !autoSleepUsesTouch(); }
 
@@ -129,9 +138,11 @@
     if (cfg.autoSleepPrerequisite.eligible === true && phase === "assigned") return cfg.i18nText("configure.auto_sleep.area", "Home Assistant Area: {area}", {
       area: String(areaName || "").trim() || cfg.i18nText("configure.auto_sleep.assigned", "Assigned")
     });
+    if (phase === "unassigned" && cfg.values.auto_sleep === "true") return cfg.i18nText("configure.auto_sleep.no_area_touch_delay", "Auto-sleep is using the touch inactivity delay until this panel has a Home Assistant Area.");
     if (phase === "unassigned") return cfg.i18nText("configure.auto_sleep.assign_area_first", "Assign this panel to a Home Assistant Area before enabling Auto-sleep.");
-    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Reconnect Home Assistant before enabling Auto-sleep.");
-    return cfg.i18nText("configure.auto_sleep.area_check_failed", "Could not check this panel’s Home Assistant Area. Check the Home Assistant connection.");
+    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.reconnect_first", "Home Assistant refused this panel’s sign-in. Select Reconnect under Configure → Home Assistant connection.");
+    if (phase === "no_answer") return cfg.i18nText("configure.auto_sleep.area_check_no_answer", "This page could not get this panel’s Home Assistant Area. Reload this page to try again.");
+    return cfg.i18nText("configure.auto_sleep.area_check_failed", "This panel does not know its Home Assistant Area yet. Check that it is connected under Configure → Home Assistant connection, and that Panel Assistant is running in Home Assistant.");
   }
 
   function autoSleepPrerequisiteNode() {
@@ -158,18 +169,13 @@
     toggle.setAttribute("tabindex", "0");
   }
 
-  function convergeAutoSleepOffForMissingArea() {
-    if (!autoSleepUsesHa()) return;
-    if (cfg.values.auto_sleep !== "true") return;
-    cfg.values.auto_sleep = "false";
-    invalidateAutoSleepData(true);
-    var toggle = document.querySelector("#cfg-auto_sleep [role=switch]");
-    if (toggle) {
-      toggle.classList.remove("on");
-      toggle.setAttribute("aria-checked", "false");
-    }
-    var panel = document.getElementById("auto-sleep-status");
-    if (panel) panel.remove();
+  // A check that fails says nothing about the Area, so the last answer still decides which Area is shown.
+  function autoSleepAreaAnswer() { return cfg.autoSleepPrerequisite.answer || cfg.autoSleepPrerequisite; }
+
+  function setAutoSleepPrerequisite(next) {
+    var phase = String(next.phase || "").toLowerCase();
+    if (phase !== "assigned" && phase !== "unassigned") next.answer = autoSleepAreaAnswer();
+    cfg.autoSleepPrerequisite = next;
   }
 
   function loadAutoSleepPrerequisite() {
@@ -191,15 +197,22 @@
       })
       .then(function (body) {
         if (request !== cfg.autoSleepPrerequisiteRequest) return;
-        cfg.autoSleepPrerequisite = body || { eligible: false, phase: "unavailable", area_name: "" };
+        setAutoSleepPrerequisite(body || { eligible: false, phase: "unavailable", area_name: "" });
         var phase = String(cfg.autoSleepPrerequisite.phase || "unavailable").toLowerCase();
         var nextAreaName = cfg.autoSleepPrerequisite.area_name != null ? cfg.autoSleepPrerequisite.area_name : cfg.autoSleepPrerequisite.areaName;
         nextAreaName = phase === "assigned" && cfg.autoSleepPrerequisite.eligible === true ? String(nextAreaName || "").trim() : "";
         var initialAreaMismatch = nextAreaName && !cfg.autoSleepAssignedAreaName && (
-          cfg.autoSleepStatus && !autoSleepAreaMatchesName(cfg.autoSleepStatus, nextAreaName) ||
+          // A failure shown without an Area name is not another Area's.
+          cfg.autoSleepStatus && !autoSleepAreaMatchesName(cfg.autoSleepStatus, nextAreaName) &&
+            !(cfg.autoSleepHistoryError && autoSleepAreaMatchesName(cfg.autoSleepStatus, "")) ||
           cfg.autoSleepHistory && !autoSleepAreaMatchesName(cfg.autoSleepHistory, nextAreaName)
         );
-        if (nextAreaName && (initialAreaMismatch || cfg.autoSleepAssignedAreaName && nextAreaName !== cfg.autoSleepAssignedAreaName)) {
+        // An error asking for an Area is answered once the check finds the panel has one.
+        var areaAnswered = cfg.autoSleepPrerequisite.eligible === true && cfg.autoSleepHistoryError === autoSleepRequiresAreaText();
+        // Chosen sensors keep the panel eligible when its Area goes, so the next name can be blank.
+        var areaChanged = cfg.autoSleepPrerequisite.eligible === true && !!cfg.autoSleepAssignedAreaName &&
+          nextAreaName !== cfg.autoSleepAssignedAreaName;
+        if (initialAreaMismatch || areaChanged || areaAnswered) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
           cfg.autoSleepAreaGeneration++;
           cfg.autoSleepSourceUpdating = Object.create(null);
@@ -209,27 +222,37 @@
           // expand through an empty state before every Area refresh.
           invalidateAutoSleepData();
           cfg.autoSleepHistoryWaiting = cfg.values.auto_sleep === "true";
-          cfg.autoSleepHistoryWaitingMessage = cfg.autoSleepHistoryWaiting ? cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…") : "";
           updateAutoSleepHistory();
           if (cfg.values.auto_sleep === "true") loadAutoSleepData();
-        } else if (nextAreaName) {
+        } else if (cfg.autoSleepPrerequisite.eligible === true) {
           cfg.autoSleepAssignedAreaName = nextAreaName;
-        }
-        if (phase === "unassigned") {
-          if (cfg.autoSleepAssignedAreaName) {
-            cfg.autoSleepAreaGeneration++;
-            cfg.autoSleepSourceUpdating = Object.create(null);
+          // Without current activity to show, whatever the reason, each Area check looks once more: nothing else would
+          // notice that sensors have come live. The reason stays on screen until activity arrives.
+          if (cfg.autoSleepHistoryError && !cfg.autoSleepHistoryCurrent && !autoSleepHistoryBusy()) {
+            resetAutoSleepRetryDelays();
+            loadAutoSleepData();
           }
+        }
+        if (phase === "unassigned" && (cfg.autoSleepAssignedAreaName ||
+            cfg.autoSleepStatus && !autoSleepAreaMatches(cfg.autoSleepStatus) || cfg.autoSleepHistory)) {
+          // The panel keeps Auto-sleep on without an Area and uses the touch delay: the switch stays as the panel
+          // has it, and the old Area's activity gives way to the new status.
+          cfg.autoSleepAreaGeneration++;
+          cfg.autoSleepSourceUpdating = Object.create(null);
           cfg.autoSleepAssignedAreaName = "";
-          convergeAutoSleepOffForMissingArea();
+          invalidateAutoSleepData(true);
+          updateAutoSleepHistory(true);
+          loadAutoSleepData();
         }
       })
       .catch(function () {
         if (request !== cfg.autoSleepPrerequisiteRequest) return;
-        cfg.autoSleepPrerequisite = { eligible: false, phase: "unavailable", area_name: "" };
+        setAutoSleepPrerequisite({ eligible: false, phase: "no_answer", area_name: "" });
       })
       .then(function () {
-        if (request === cfg.autoSleepPrerequisiteRequest) updateAutoSleepPrerequisiteUi();
+        if (request !== cfg.autoSleepPrerequisiteRequest) return;
+        updateAutoSleepPrerequisiteUi();
+        updateAutoSleepSummary();
       });
   }
 
@@ -247,7 +270,8 @@
     var link = cfg.el("a", { href: "#cfg-proximity-learning", class: "pbtn", text: cfg.i18nText("configure.auto_sleep.setup_proximity", "Set up proximity on panel") });
     link.addEventListener("click", function (ev) {
       ev.preventDefault();
-      location.hash = "cfg-proximity-learning";
+      if (location.hash === "#cfg-proximity-learning") cfg.jumpToHash();
+      else location.hash = "cfg-proximity-learning";
     });
     return link;
   }
@@ -264,14 +288,13 @@
       var localAnnouncement = autoSleepSummaryAnnouncementNode();
       setAutoSleepSummary(localSummary, localAnnouncement, autoSleepSummaryModel(cfg.autoSleepStatus));
       return cfg.el("div", { class: "autobright-panel", id: "auto-sleep-status" }, [
-        cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.source_panel", "This panel’s proximity sensor") }),
+        cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.source_panel", "This panel’s proximity sensor") }),
         localSummary, localAnnouncement,
         proximitySetupLink()
       ]);
     }
     if (!cfg.autoSleepStatus && !cfg.autoSleepLoading) {
       cfg.autoSleepHistoryWaiting = true;
-      cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…");
     }
     var windows = cfg.el("div", { class: "seg auto-sleep-windows", role: "group", "aria-label": cfg.i18nText("configure.auto_sleep.history_period", "Activity history period") });
     [6, 24, 48].forEach(function (hours) {
@@ -294,7 +317,7 @@
     var panel = cfg.el("div", { class: "autobright-panel", id: "auto-sleep-status" }, [
       cfg.el("div", { class: "autobright-head auto-sleep-head" }, [
       cfg.el("div", {}, [
-          cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.activity", "Auto-sleep activity") })
+          cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.activity", "Auto-sleep activity") })
         ]),
         cfg.el("div", { class: "autobright-actions" }, [windows])
       ]),
@@ -337,12 +360,28 @@
       if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
       cfg.autoSleepPresenceSources = reply.result;
       cfg.autoSleepPresenceSourcesError = "";
-    }).catch(function () {
-      cfg.autoSleepPresenceSourcesError = cfg.i18nText("configure.auto_sleep.sensors_unavailable", "The Home Assistant sensor list is unavailable.");
+    }).catch(function (error) {
+      // The panel answers not_commandable when Panel Assistant gave it no list.
+      cfg.autoSleepPresenceSourcesError = error && error.message === "not_commandable"
+        ? cfg.i18nText("configure.auto_sleep.sensors_unavailable", "This panel could not get the sensor list from Panel Assistant. Check that Panel Assistant is running and up to date in Home Assistant, then reload this page.")
+        : cfg.i18nText("configure.auto_sleep.lights_unavailable", "This page could not load this list from the panel. Reload this page to try again.");
     }).then(function () {
       cfg.autoSleepPresenceSourcesLoading = false;
       rerenderPresenceSources();
     });
+  }
+
+  function saveError(reply) {
+    var error = new Error(String(reply.code || reply.outcome));
+    error.outcome = reply.outcome;
+    return error;
+  }
+
+  // A refused change was not made; after any other failure the panel may still have made it.
+  function saveErrorText(error) {
+    return error && error.outcome === "refused"
+      ? cfg.i18nText("configure.auto_sleep.source_update_failed", "The panel did not accept this change, so nothing was changed. Reload this page, then try again.")
+      : cfg.i18nText("configure.save.unconfirmed", "The panel did not confirm this change, so it may not be saved. Check that the panel is on and connected, then check this setting and change it again if needed.");
   }
 
   function savePresenceSources(ids) {
@@ -351,15 +390,24 @@
     cfg.autoSleepPresenceSourcesError = "";
     rerenderPresenceSources();
     window.PaneldTransport.request("auto_sleep.presence_sources.choose", { entity_ids: ids }).then(function (reply) {
-      if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
+      if (reply.outcome !== "applied") throw saveError(reply);
       cfg.autoSleepPresenceSourcesSaving = false;
       cfg.autoSleepPresenceSources = null;
-      invalidateAutoSleepData();
+      // Without an Area, whether any sensor is chosen is itself the answer, even if the check below fails.
+      if (autoSleepAreaUnassigned() || autoSleepAreaAnswer().eligible === true && !cfg.autoSleepAssignedAreaName) {
+        cfg.autoSleepPrerequisite.answer = { eligible: ids.length > 0, phase: ids.length ? "assigned" : "unassigned", area_name: "" };
+      }
+      // With neither an Area nor a sensor left, the old activity is nobody's.
+      var nothingLeft = autoSleepAreaUnassigned();
+      invalidateAutoSleepData(nothingLeft);
+      if (nothingLeft) updateAutoSleepHistory(true);
       loadAutoSleepData();
       loadPresenceSources();
-    }).catch(function () {
+      // Chosen sensors need no Area, so the choice can change what the Area check answers.
+      loadAutoSleepPrerequisite();
+    }).catch(function (error) {
       cfg.autoSleepPresenceSourcesSaving = false;
-      cfg.autoSleepPresenceSourcesError = cfg.i18nText("configure.auto_sleep.sensors_save_failed", "Could not save the sensor choice.");
+      cfg.autoSleepPresenceSourcesError = saveErrorText(error);
       rerenderPresenceSources();
     });
   }
@@ -374,15 +422,20 @@
   }
 
   // What a draw shows. A read, or a save, that changes none of it draws nothing, so the list, the pop-up menu
-  // and keyboard focus stay as the owner has them. stream_live only decides whether to read again.
+  // and keyboard focus stay as the owner has them. stream_live shows only through the status line.
   function roomLightsShown() {
     return JSON.stringify([cfg.autoSleepRoomLights, cfg.autoSleepRoomLightsError, !!cfg.autoSleepRoomLightsSaving],
       function (key, value) { return key === "stream_live" ? undefined : value; });
   }
 
   function rerenderRoomLights() {
+    if (cfg.heldByPress && cfg.heldByPress(rerenderRoomLights)) return;
     var box = document.getElementById("auto-sleep-lights");
-    if (box && box.roomLightsShown !== roomLightsShown()) renderRoomLights(box);
+    if (!box) return;
+    if (box.roomLightsShown !== roomLightsShown()) { renderRoomLights(box); return; }
+    // The status line can change with the connection alone.
+    var status = box.querySelector(".auto-sleep-lights-status");
+    if (status) setRoomLightsStatus(status, cfg.autoSleepRoomLights);
   }
 
   function invalidateRoomLights() {
@@ -404,7 +457,7 @@
       cfg.autoSleepRoomLightsError = "";
     }).catch(function () {
       if (cfg.autoSleepRoomLightsReread) return;
-      cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_unavailable", "The light list is unavailable.");
+      cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_unavailable", "This page could not load this list from the panel. Reload this page to try again.");
     }).then(function () {
       cfg.autoSleepRoomLightsLoading = false;
       if (cfg.autoSleepRoomLightsReread) { loadRoomLights(); return; }
@@ -442,14 +495,20 @@
     cfg.autoSleepRoomLightsError = "";
     rerenderRoomLights();
     window.PaneldTransport.request(op, body).then(function (reply) {
-      if (reply.outcome !== "applied") throw new Error(String(reply.code || reply.outcome));
+      if (reply.outcome !== "applied") throw saveError(reply);
       cfg.autoSleepRoomLightsSaving = false;
       invalidateRoomLights();
-    }).catch(function () {
+    }).catch(function (error) {
       cfg.autoSleepRoomLightsSaving = false;
-      cfg.autoSleepRoomLightsError = cfg.i18nText("configure.auto_sleep.lights_save_failed", "Could not save the light choice.");
+      cfg.autoSleepRoomLightsError = saveErrorText(error);
       rerenderRoomLights();
     });
+  }
+
+  function setRoomLightsStatus(node, data) {
+    var text = roomLightsStatus(data);
+    if (node.textContent !== text) node.textContent = text;
+    node.hidden = !text;
   }
 
   function roomLightsStatus(data) {
@@ -459,10 +518,12 @@
       case "pending": return cfg.i18nText("configure.auto_sleep.lights_pending", "Waiting for Panel Assistant to list this panel’s lights…");
       case "unsupported": return cfg.i18nText("configure.auto_sleep.lights_too_old", "Update Panel Assistant to count room lights.");
       case "no_area": return cfg.i18nText("configure.auto_sleep.lights_no_area", "This panel has no Area, so no light counts. Set its Area or choose lights.");
-      case "no_lights": return data.mode === "chosen" ? "" : cfg.i18nText("configure.auto_sleep.lights_none_in_area", "No lights found in this panel’s Area. Choose lights instead.");
+      case "no_lights": return data.mode === "chosen" || lights.length ? "" : cfg.i18nText("configure.auto_sleep.lights_none_in_area", "No lights found in this panel’s Area. Choose lights instead.");
       case "counting":
         if (counted.length && counted.every(function (row) { return row.state === "unavailable"; })) {
-          return cfg.i18nText("configure.auto_sleep.lights_all_unavailable", "Every counted light is unavailable, so lights add nothing now.");
+          // Until the panel's own connection is live every light reads unavailable, which says nothing about the lights.
+          if (data.stream_live === false) return cfg.i18nText("configure.auto_sleep.lights_loading", "Loading lights…");
+          return cfg.i18nText("configure.auto_sleep.lights_all_unavailable", "Home Assistant reports every counted light as unavailable, so lights do not keep the screen on for now. Check the lights in Home Assistant.");
         }
         return "";
       default: return "";
@@ -473,16 +534,17 @@
     box.roomLightsShown = roomLightsShown();
     box.textContent = "";
     var data = cfg.autoSleepRoomLights;
-    box.appendChild(cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.lights_heading", "Counted lights") }));
+    box.appendChild(cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.lights_heading", "Counted lights") }));
     if (cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.autoSleepRoomLightsError }));
     if (!data) {
-      if (!cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", text: cfg.i18nText("configure.auto_sleep.lights_loading", "Loading lights…") }));
+      if (!cfg.autoSleepRoomLightsError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.i18nText("configure.auto_sleep.lights_loading", "Loading lights…") }));
       return;
     }
     var busy = !!cfg.autoSleepRoomLightsSaving;
     var noArea = cfg.i18nText("configure.auto_sleep.sensors_no_area", "No area");
-    var status = roomLightsStatus(data);
-    if (status) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: status }));
+    var status = cfg.el("div", { class: "autobright-message auto-sleep-lights-status", role: "status" });
+    setRoomLightsStatus(status, data);
+    box.appendChild(status);
     var chosen = Array.isArray(data.chosen) ? data.chosen : [];
     var chosenIds = chosen.map(function (row) { return row.entity_id; });
     var list = cfg.el("ul", { class: "auto-sleep-chosen-list" });
@@ -502,7 +564,7 @@
       });
       box.appendChild(list);
     } else if (Array.isArray(data.lights) && data.lights.length) {
-      box.appendChild(cfg.el("div", { class: "hint", text: cfg.i18nText("configure.auto_sleep.lights_area", "The lights in this panel’s Area are counted.") }));
+      if (data.lights.some(function (row) { return row.included; })) box.appendChild(cfg.el("div", { class: "hint", text: cfg.i18nText("configure.auto_sleep.lights_area", "The lights in this panel’s Area are counted.") }));
       data.lights.forEach(function (row) {
         var name = row.name || row.entity_id;
         var state = !row.included ? cfg.i18nText("configure.auto_sleep.lights_not_counted", "Not counted")
@@ -551,10 +613,10 @@
   function renderPresenceSources(box) {
     box.textContent = "";
     var data = cfg.autoSleepPresenceSources;
-    box.appendChild(cfg.el("strong", { text: cfg.i18nText("configure.auto_sleep.sensors_heading", "Activity sensors") }));
+    box.appendChild(cfg.el("strong", { role: "heading", "aria-level": "3", text: cfg.i18nText("configure.auto_sleep.sensors_heading", "Activity sensors") }));
     if (cfg.autoSleepPresenceSourcesError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.autoSleepPresenceSourcesError }));
     if (!data) {
-      if (!cfg.autoSleepPresenceSourcesError) box.appendChild(cfg.el("div", { class: "autobright-message", text: cfg.i18nText("configure.auto_sleep.sensors_loading", "Loading Home Assistant sensors…") }));
+      if (!cfg.autoSleepPresenceSourcesError) box.appendChild(cfg.el("div", { class: "autobright-message", role: "status", text: cfg.i18nText("configure.auto_sleep.sensors_loading", "Loading Home Assistant sensors…") }));
       return;
     }
     var busy = !!cfg.autoSleepPresenceSourcesSaving;
@@ -615,8 +677,11 @@
     setAutoSleepSummary(summary, announcement, currentAutoSleepSummaryModel());
   }
 
+  // A source that could not be switched says nothing about the activity itself, which has its own error.
+  function autoSleepError() { return cfg.autoSleepSourceError || cfg.autoSleepHistoryError; }
+
   function autoSleepHistoryMessage() {
-    if (cfg.autoSleepHistoryError) return cfg.autoSleepHistoryError;
+    if (autoSleepError()) return autoSleepError();
     return autoSleepHistoryBusy() && cfg.autoSleepHistory && cfg.autoSleepHistory.available !== false
       ? cfg.i18nText("configure.auto_sleep.history_refreshing", "Refreshing activity history…") : "";
   }
@@ -630,26 +695,45 @@
     return String(actual || "").trim().toLowerCase() === String(expected || "").trim().toLowerCase();
   }
 
+  function autoSleepAreaUnassigned() {
+    return autoSleepUsesHa() && String(autoSleepAreaAnswer().phase || "").toLowerCase() === "unassigned";
+  }
+
+  // The panel reports no Area until the sensors of a newly assigned Area, or newly chosen ones, are live.
+  function autoSleepAwaitsSensors(status) {
+    return autoSleepAreaAnswer().eligible === true && String(status && status.phase || "").toLowerCase() === "no_area";
+  }
+
+  function autoSleepLive(status) { return String(status && status.phase || "").toLowerCase() === "live"; }
+
+  // Until the Area check answers, or when chosen sensors stand in for an Area, any result is accepted. Once it
+  // says the panel has neither, only a status that names no Area and is not live is current.
   function autoSleepAreaMatches(value) {
     var expected = String(cfg.autoSleepAssignedAreaName || "").trim();
-    if (!expected) return true;
-    return autoSleepAreaMatchesName(value, expected);
+    if (autoSleepAreaUnassigned()) return !autoSleepLive(value) && autoSleepAreaMatchesName(value, "");
+    return !expected || autoSleepAreaMatchesName(value, expected);
   }
 
   function autoSleepAreaTransitioning(value) {
-    var expected = String(cfg.autoSleepAssignedAreaName || "").trim();
     var actual = value && (value.area_name != null ? value.area_name : value.areaName);
     actual = String(actual || "").trim();
+    // Status and the Area check can disagree until the panel has taken up a new Area or sensor choice. The sensors
+    // may never go live, so this wait ends once the read delay has backed off fully, after about 20 seconds.
+    if (autoSleepAwaitsSensors(value) || !actual && autoSleepAreaUnassigned() && autoSleepLive(value)) return cfg.autoSleepReadinessDelayMs < 5000;
     // A differently named Area is a stale-but-valid result while HA registry discovery catches up.
     // A blank Area is also how terminal failures are reported, so it must not imply endless retry.
-    return !!expected && !!actual && !autoSleepAreaMatchesName(value, expected);
+    return !!actual && !autoSleepAreaMatches(value);
   }
 
   function autoSleepHistoryReady(status) {
     var phase = String(status && status.phase || "").toLowerCase();
     var count = status && (status.source_count != null ? status.source_count : status.sourceCount);
     var discovered = status && (status.discovered_source_count != null ? status.discovered_source_count : status.discoveredSourceCount);
-    return status && status.enabled === true && autoSleepAreaMatches(status) &&
+    if (!status || status.enabled !== true) return false;
+    // With every source suppressed the panel reports the touch delay, naming no Area and no source count. The chart
+    // still loads, so one can be included again.
+    if (phase === "no_included_sources" && autoSleepAreaMatchesName(status, "")) return true;
+    return autoSleepAreaMatches(status) &&
       (phase === "live" && Number(count) > 0 || phase === "no_included_sources" && Number(discovered) > 0);
   }
 
@@ -664,19 +748,35 @@
     return reason === "request_failed" || detail === "registry_transport" || detail === "history_transport";
   }
 
+  function autoSleepRequiresAreaText() {
+    return cfg.i18nText("configure.auto_sleep.history_requires_area", "Assign this panel to a Home Assistant Area to calculate activity history.");
+  }
+
   function autoSleepHistoryTerminalMessage(status) {
     var phase = String(status && status.phase || "").toLowerCase();
     var detail = String(status && status.detail || "").toLowerCase();
-    if (phase === "no_area") return cfg.i18nText("configure.auto_sleep.history_requires_area", "Assign this panel to a Home Assistant Area to calculate activity history.");
-    if (phase === "no_credible_sources" && detail === "no_device_source") return cfg.i18nText("configure.auto_sleep.no_device_source", "This Area has no motion, occupancy or presence binary sensor from a device integration.");
-    if (phase === "no_credible_sources" && detail === "insufficient_history") return cfg.i18nText("configure.auto_sleep.insufficient_history", "This Area’s activity sensors have too little usable history or are unavailable.");
-    if (phase === "no_credible_sources") return cfg.i18nText("configure.auto_sleep.no_credible_sources", "No credible device-backed activity source is available in this Area.");
-    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.auth_failed", "Home Assistant authentication failed. Reconnect Home Assistant to calculate activity history.");
-    if (phase === "discovery_failed" && detail === "history_parse") return cfg.i18nText("configure.auto_sleep.timestamps_unreadable", "Home Assistant returned activity timestamps this panel could not read.");
-    if (phase === "discovery_failed" && detail === "history_limit") return cfg.i18nText("configure.auto_sleep.history_too_large", "Home Assistant activity history is too large to process safely.");
-    if (phase === "discovery_failed") return cfg.i18nText("configure.auto_sleep.discovery_failed", "Auto-sleep source discovery failed. Check the Home Assistant connection.");
-    if (phase === "status_failed") return cfg.i18nText("configure.auto_sleep.status_failed", "Auto-sleep status request failed (HTTP {status}).", { status: status && status.status_code });
-    return cfg.i18nText("configure.auto_sleep.history_unavailable", "Auto-sleep activity history is unavailable.");
+    if (phase === "no_area" && !autoSleepAwaitsSensors(status)) return autoSleepRequiresAreaText();
+    // While the touch delay stands in, the panel wraps the cause in a sentence.
+    if (phase === "no_credible_sources" && detail.indexOf("chosen_sources_missing") >= 0) return cfg.i18nText("configure.auto_sleep.chosen_sensors_missing", "Home Assistant does not list any of the sensors you chose, so Auto-sleep uses the touch inactivity delay. Choose another sensor, or select Back to automatic.");
+    if (phase === "no_credible_sources" && detail.indexOf("no_device_source") >= 0) return cfg.i18nText("configure.auto_sleep.no_device_source", "Auto-sleep found no motion, occupancy or presence sensor it can use in this Area, so it uses the touch inactivity delay. Add one to the Area in Home Assistant, or choose a sensor under Activity sensors.");
+    if (phase === "no_credible_sources" && detail.indexOf("insufficient_history") >= 0) return cfg.i18nText("configure.auto_sleep.insufficient_history", "The activity sensors in this Area are unavailable or have recorded too little, so Auto-sleep uses the touch inactivity delay. Check them in Home Assistant, or choose sensors under Activity sensors.");
+    if (phase === "no_credible_sources") return cfg.i18nText("configure.auto_sleep.no_credible_sources", "Auto-sleep found no activity sensor it can use, so it uses the touch inactivity delay. Choose a sensor under Activity sensors.");
+    if (phase === "auth_failed") return cfg.i18nText("configure.auto_sleep.auth_failed", "Home Assistant refused this panel’s sign-in, so Auto-sleep is paused. Select Reconnect under Configure → Home Assistant connection.");
+    if (phase === "discovery_failed" && detail === "history_limit") return cfg.i18nText("configure.auto_sleep.history_too_large", "The activity sensors have too much recorded history to work with, so Auto-sleep is paused. Choose fewer sensors under Activity sensors.");
+    if (phase === "discovery_failed") return cfg.i18nText("configure.auto_sleep.discovery_failed", "This panel could not work out which activity sensors to use, so Auto-sleep is paused. Turn Auto-sleep off and on again.");
+    if (phase === "status_failed") return cfg.i18nText("configure.auto_sleep.status_failed", "The panel refused to show Auto-sleep activity. Reload this page to try again. Code: {status}", { status: status && status.status_code });
+    if (phase === "unavailable" && detail.indexOf("presence_unsupported") >= 0) return cfg.i18nText("configure.auto_sleep.presence_too_old", "Update Panel Assistant in Home Assistant to use activity sensors. Until then, Auto-sleep uses the touch inactivity delay.");
+    if (phase === "stopped") return cfg.i18nText("configure.auto_sleep.sources_stopped", "This panel has no live connection to the activity sensors, so Auto-sleep is paused. Check Configure → Home Assistant connection, then turn Auto-sleep off and on again.");
+    return cfg.i18nText("configure.auto_sleep.history_unavailable", "Auto-sleep activity cannot be shown right now. Reload this page in a few minutes.");
+  }
+
+  // One failed read stays silent; from the second in a row the owner is told while the page keeps trying.
+  function showAutoSleepRetryError(text) {
+    if (cfg.autoSleepHistoryRetryDelayMs > 5000) cfg.autoSleepHistoryError = text;
+  }
+
+  function autoSleepStatusWaitingText() {
+    return cfg.i18nText("configure.auto_sleep.status_waiting", "This page cannot read Auto-sleep activity from the panel right now. It keeps trying. If this continues, reload this page.");
   }
 
   function scheduleAutoSleepReadiness(afterFailure) {
@@ -711,16 +811,21 @@
     sourceKey = String(sourceKey || "").trim();
     areaKey = String(areaKey || "").trim();
     if (!areaKey || !sourceKey || cfg.autoSleepSourceUpdating[sourceKey]) return;
+    var chosen = cfg.autoSleepPresenceSources && cfg.autoSleepPresenceSources.chosen;
+    if (Array.isArray(chosen) && chosen.length) {
+      cfg.autoSleepSourceError = cfg.i18nText("configure.auto_sleep.source_is_chosen", "You chose these sensors yourself, so they cannot be suppressed here. To stop using one, select Remove under Activity sensors.");
+      updateAutoSleepHistory();
+      return;
+    }
     var included = source.included !== false;
     var updateGeneration = cfg.autoSleepAreaGeneration;
     var updateToken = {};
     cfg.autoSleepSourceUpdating[sourceKey] = updateToken;
     cfg.autoSleepHistoryWaiting = true;
-    cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…");
-    cfg.autoSleepHistoryError = "";
+    cfg.autoSleepSourceError = "";
     updateAutoSleepHistory(false);
     window.PaneldTransport.request("auto_sleep.source", { area_key: areaKey, source_key: sourceKey, included: !included }).then(function (reply) {
-      if (reply.outcome !== "applied") { var error = new Error(reply.code || reply.outcome); error.status = reply.code || reply.outcome; throw error; }
+      if (reply.outcome !== "applied") throw saveError(reply);
       return reply.result;
     }).then(function () {
       if (updateGeneration !== cfg.autoSleepAreaGeneration || cfg.autoSleepSourceUpdating[sourceKey] !== updateToken) return;
@@ -731,10 +836,7 @@
       if (updateGeneration !== cfg.autoSleepAreaGeneration || cfg.autoSleepSourceUpdating[sourceKey] !== updateToken) return;
       delete cfg.autoSleepSourceUpdating[sourceKey];
       cfg.autoSleepHistoryWaiting = false;
-      cfg.autoSleepHistoryWaitingMessage = "";
-      cfg.autoSleepHistoryError = error && error.status
-        ? cfg.i18nText("configure.auto_sleep.source_update_failed_http", "Could not update this activity source (HTTP {status}).", { status: error.status })
-        : cfg.i18nText("configure.auto_sleep.source_update_failed", "Could not update this activity source.");
+      cfg.autoSleepSourceError = saveErrorText(error);
       updateAutoSleepHistory();
     });
   }
@@ -797,6 +899,7 @@
       setAutoSleepOverlayHidden(overlay, !retainedBusy || retainedSettled);
       return;
     }
+    if (chart !== target && cfg.heldByPress && cfg.heldByPress(function () { drawAutoSleepChart(null, true); })) return;
     var displayedHours = autoSleepDisplayedHours(history);
     var policySegments = autoSleepSegments(history), sourceLanes = autoSleepSourceLanes(history), bounds = autoSleepHistoryBounds(history);
     var replacement = cfg.el("div", { class: "auto-sleep-chart-snapshot" });
@@ -852,7 +955,7 @@
         class: "auto-sleep-lane " + (kind === "policy" ? "policy" : "source") + (included ? "" : " suppressed") + (updating ? " updating" : ""),
         role: sourceKey ? "button" : "img",
         "aria-label": cfg.i18nText("configure.auto_sleep.lane_label", "{label}{kind}{state}, over {hours} hours: {detail}", {
-          label: label,
+          label: labelText,
           kind: source ? cfg.i18nText("configure.auto_sleep.activity_source_separator", " activity source, ") : cfg.i18nText("configure.auto_sleep.result_separator", " result, "),
           state: stateText, hours: displayedHours, detail: detail || cfg.i18nText("configure.auto_sleep.no_intervals", "no intervals")
         })
@@ -917,7 +1020,7 @@
     var settled = chartContent && chartContent.getAttribute("data-settled") === "true";
     if (message) {
       var nextMessage = autoSleepHistoryMessage();
-      if (cfg.autoSleepHistoryError) {
+      if (autoSleepError()) {
         var detail = message.querySelector(".notice-detail");
         if (!detail || detail.textContent !== nextMessage) {
           window.HaNotice.fill(message, "warning", "", nextMessage);
@@ -943,8 +1046,8 @@
 
   function loadAutoSleepHistory() {
     if (cfg.values.auto_sleep !== "true" || cfg.autoSleepHistoryLoading) return;
-    cfg.autoSleepHistoryLoading = true; cfg.autoSleepHistoryWaiting = false; cfg.autoSleepHistoryWaitingMessage = "";
-    cfg.autoSleepHistoryError = ""; updateAutoSleepHistory();
+    cfg.autoSleepHistoryLoading = true; cfg.autoSleepHistoryWaiting = false;
+    cfg.autoSleepSourceError = ""; updateAutoSleepHistory();
     var request = ++cfg.autoSleepHistoryRequest, retryAutomatically = false, receivedHistory = false, succeeded = false;
     if (cfg.autoSleepHistoryReadyTimer) { clearTimeout(cfg.autoSleepHistoryReadyTimer); cfg.autoSleepHistoryReadyTimer = null; }
     window.PaneldTransport.request("auto_sleep.history", { hours: cfg.autoSleepHistoryHours })
@@ -961,42 +1064,34 @@
           var staleArea = new Error("stale area"); staleArea.detail = "sources_changed"; throw staleArea;
         }
         cfg.autoSleepHistory = body;
+        cfg.autoSleepHistoryCurrent = true;
         receivedHistory = true;
         succeeded = true;
-        cfg.autoSleepReadinessDelayMs = 1000;
-        cfg.autoSleepHistoryRetryDelayMs = 5000;
+        cfg.autoSleepHistoryError = "";
+        resetAutoSleepRetryDelays();
       }).catch(function (error) {
         if (request !== cfg.autoSleepHistoryRequest) return;
         if (error && error.outcome === "refused") {
-          cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_request_failed", "History request failed (HTTP {status}).", { status: error.status });
+          cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_request_failed", "The panel refused to show this activity history. Auto-sleep is not affected. Reload this page to try again. Code: {status}", { status: error.status });
         }
         else if (error && error.status) {
           retryAutomatically = true;
-          cfg.autoSleepHistoryWaiting = true;
-          cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.history_retrying", "Activity history is temporarily unavailable. Retrying automatically…");
+          showAutoSleepRetryError(autoSleepStatusWaitingText());
         }
-        else if (error && (error.detail === "runtime_unavailable" || error.detail === "sources_changed")) {
-          retryAutomatically = true;
-          cfg.autoSleepHistoryWaiting = true;
-          cfg.autoSleepHistoryWaitingMessage = error.detail === "sources_changed"
-            ? cfg.i18nText("configure.auto_sleep.sources_changed", "Activity sources changed. Refreshing history…")
-            : cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…");
-        }
-        else if (error && error.detail === "history_auth") cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_rejected", "Home Assistant rejected the history request. Reconnect Home Assistant.");
+        else if (error && (error.detail === "runtime_unavailable" || error.detail === "sources_changed")) retryAutomatically = true;
         else if (error && (error.detail === "history_transport" || error.detail === "history_unavailable")) {
           retryAutomatically = true;
-          cfg.autoSleepHistoryWaiting = true;
-          cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.ha_history_retrying", "Home Assistant history is temporarily unavailable. Retrying automatically…");
+          showAutoSleepRetryError(cfg.i18nText("configure.auto_sleep.ha_history_retrying", "This panel could not get the activity history from Home Assistant. This page keeps trying. If this continues, check that Panel Assistant is running in Home Assistant."));
         }
-        else if (error && error.name === "TypeError") {
+        else if (error && !error.detail) {
+          // No answer at all: every transport rejects differently, but none names a detail.
           retryAutomatically = true;
-          cfg.autoSleepHistoryWaiting = true;
-          cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.panel_reconnecting", "The panel connection changed. Reconnecting activity history…");
+          showAutoSleepRetryError(autoSleepStatusWaitingText());
         }
-        else if (error && error.detail === "history_parse") cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_unreadable", "Home Assistant returned activity history this build could not read.");
-        else if (error && error.detail === "history_limit") cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_rows_exceeded", "Home Assistant returned more activity history rows than the replay safety bound allows.");
-        else cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.response_unreadable", "The activity history response could not be read.");
-        if (!retryAutomatically && cfg.autoSleepHistory) cfg.autoSleepHistoryHours = autoSleepDisplayedHours(cfg.autoSleepHistory);
+        else if (error && error.detail === "history_limit") cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.history_rows_exceeded", "There is too much sensor history to draw this chart. Auto-sleep is not affected. Choose a shorter period, or fewer sensors under Activity sensors.");
+        else cfg.autoSleepHistoryError = cfg.i18nText("configure.auto_sleep.response_unreadable", "This page could not show the activity history. Reload this page to try again.");
+        if (retryAutomatically) cfg.autoSleepHistoryWaiting = true;
+        else if (cfg.autoSleepHistory) cfg.autoSleepHistoryHours = autoSleepDisplayedHours(cfg.autoSleepHistory);
       }).then(function () {
         if (request !== cfg.autoSleepHistoryRequest) return;
         cfg.autoSleepHistoryLoading = false; updateAutoSleepHistory(receivedHistory);
@@ -1008,15 +1103,20 @@
       });
   }
 
+  function resetAutoSleepRetryDelays() {
+    cfg.autoSleepReadinessDelayMs = 1000;
+    cfg.autoSleepHistoryRetryDelayMs = 5000;
+  }
+
   function invalidateAutoSleepHistory(clearSnapshot) {
     cfg.autoSleepHistoryRequest++;
     cfg.autoSleepHistoryLoading = false;
     if (clearSnapshot) cfg.autoSleepHistory = null;
+    cfg.autoSleepHistoryCurrent = false; // A chart kept until its replacement arrives.
     cfg.autoSleepHistoryError = "";
+    cfg.autoSleepSourceError = "";
     cfg.autoSleepHistoryWaiting = false;
-    cfg.autoSleepHistoryWaitingMessage = "";
-    cfg.autoSleepReadinessDelayMs = 1000;
-    cfg.autoSleepHistoryRetryDelayMs = 5000;
+    resetAutoSleepRetryDelays();
     if (cfg.autoSleepHistoryReadyTimer) { clearTimeout(cfg.autoSleepHistoryReadyTimer); cfg.autoSleepHistoryReadyTimer = null; }
   }
 
@@ -1028,13 +1128,12 @@
   }
 
   // Read status before history. Transitional discovery is followed automatically with capped backoff;
-  // once LIVE, steady state owns no timer and the replay is fetched exactly once.
+  // once LIVE, steady state owns no timer and the replay is fetched exactly once. An error already shown stays
+  // until activity arrives or a new error replaces it.
   function loadAutoSleepData() {
     if (cfg.values.auto_sleep !== "true" || autoSleepUsesTouch() || cfg.autoSleepLoading) return;
     cfg.autoSleepLoading = true;
     cfg.autoSleepHistoryWaiting = true;
-    cfg.autoSleepHistoryWaitingMessage = cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…");
-    cfg.autoSleepHistoryError = "";
     updateAutoSleepSummary();
     updateAutoSleepHistory();
     var request = ++cfg.autoSleepRequest;
@@ -1062,20 +1161,16 @@
       }
       if (autoSleepHistoryReady(cfg.autoSleepStatus)) {
         cfg.autoSleepHistoryWaiting = false;
-        cfg.autoSleepHistoryWaitingMessage = "";
-        cfg.autoSleepHistoryError = "";
         loadAutoSleepHistory();
       } else if (autoSleepAreaTransitioning(cfg.autoSleepStatus) || autoSleepHistoryPreparing(cfg.autoSleepStatus) || autoSleepStatusRetryable(cfg.autoSleepStatus)) {
         var retryAfterFailure = autoSleepStatusRetryable(cfg.autoSleepStatus);
         cfg.autoSleepHistoryWaiting = true;
-        cfg.autoSleepHistoryWaitingMessage = autoSleepAreaTransitioning(cfg.autoSleepStatus) || autoSleepHistoryPreparing(cfg.autoSleepStatus) ?
-          cfg.i18nText("configure.auto_sleep.history_preparing", "Preparing activity history…") : cfg.i18nText("configure.auto_sleep.status_waiting", "Waiting for auto-sleep status…");
-        cfg.autoSleepHistoryError = "";
+        if (retryAfterFailure) showAutoSleepRetryError(String(cfg.autoSleepStatus.phase).toLowerCase() === "discovery_failed"
+          ? cfg.i18nText("configure.auto_sleep.sensor_history_retrying", "Panel Assistant could not read the sensors’ history from Home Assistant, so Auto-sleep is paused. It tries again by itself. If this continues, check that History works in Home Assistant.") : autoSleepStatusWaitingText());
         updateAutoSleepHistory();
         scheduleAutoSleepReadiness(retryAfterFailure);
       } else {
         cfg.autoSleepHistoryWaiting = false;
-        cfg.autoSleepHistoryWaitingMessage = "";
         cfg.autoSleepHistoryError = autoSleepHistoryTerminalMessage(cfg.autoSleepStatus);
         updateAutoSleepHistory();
         if (typeof window !== "undefined" && window.configCardSizeSourceReady) {

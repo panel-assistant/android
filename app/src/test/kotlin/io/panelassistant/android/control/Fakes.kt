@@ -16,6 +16,7 @@ import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.ScreenPower
 import io.panelassistant.android.platform.SystemEnv
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Minimal [DeviceProfile] for controller tests — only the fields a controller reads need setting. */
 fun fakeProfile(
@@ -37,6 +38,7 @@ fun fakeProfile(
     hasButtonBacklight: Boolean = false,
     recommendedDensity: Int? = null,
     recommendedFontScale: Float? = null,
+    screenOff: ScreenOff = ScreenOff.BRIGHTNESS_ZERO,
 ): DeviceProfile = object : DeviceProfile {
     override val id = id
     override val revision = revision
@@ -45,7 +47,7 @@ fun fakeProfile(
     override val suForm = if (appCanSu) SuForm.TOOLBOX else SuForm.NONE
     override val appCanSu = appCanSu
     override val ledMechanism = LedMechanism.NONE
-    override val screenOff = ScreenOff.BRIGHTNESS_ZERO
+    override val screenOff = screenOff
     override val zigbeeGatewayDir = zigbeeGatewayDir
     override val ezspMode = ezspMode
     override val relayBase = relayBase
@@ -81,12 +83,13 @@ class FakeRootShell(
      *  false with this left alone. */
     private val suLaunchable: Boolean = true,
 ) : RootShell {
-    val ran = mutableListOf<String>()
+    // Tests copy these while a command thread still adds to them.
+    val ran: MutableList<String> = CopyOnWriteArrayList()
     /** The subset of [ran] sent through [runSingleAttempt], the path that never replays a command. */
-    val singleAttempts = mutableListOf<String>()
-    val outputRan = mutableListOf<String>()
-    val isolatedOutputRan = mutableListOf<String>()
-    val bytesRan = mutableListOf<String>()
+    val singleAttempts: MutableList<String> = CopyOnWriteArrayList()
+    val outputRan: MutableList<String> = CopyOnWriteArrayList()
+    val isolatedOutputRan: MutableList<String> = CopyOnWriteArrayList()
+    val bytesRan: MutableList<String> = CopyOnWriteArrayList()
     var availabilityChecks = 0
         private set
     override fun available(): Boolean { availabilityChecks++; return available }
@@ -417,8 +420,14 @@ class FakeDreamAccessibility(
  */
 internal fun transitionGateFreeForAnotherThread(waitMs: Long = 2_000L): Boolean {
     val entered = java.util.concurrent.CountDownLatch(1)
-    Thread({ RemoteDebugSecurityTransitionGate.withLock { entered.countDown() } }, "gate-probe")
-        .apply { isDaemon = true }
-        .start()
-    return entered.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    val probe = Thread({ RemoteDebugSecurityTransitionGate.withLock { entered.countDown() } }, "gate-probe")
+        .apply { isDaemon = true; start() }
+    val deadline = System.nanoTime() + waitMs * 1_000_000L
+    var blocked = 0
+    // A probe still blocked on the gate 100 ms on has found it held.
+    while (blocked < 20 && System.nanoTime() < deadline) {
+        if (entered.await(5, java.util.concurrent.TimeUnit.MILLISECONDS)) return true
+        blocked = if (probe.state == Thread.State.BLOCKED) blocked + 1 else 0
+    }
+    return entered.count == 0L
 }

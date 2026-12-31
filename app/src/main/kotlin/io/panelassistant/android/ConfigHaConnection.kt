@@ -169,6 +169,15 @@ internal fun Config.setHomeDashboardLaunchPathIfOwned(ownerFingerprint: String, 
         }
     }
 
+/** Whether this panel last took the dashboard's Assist button, for the page a cold start draws before it knows. */
+internal var Config.dashboardAssistRemembered: Boolean
+    get() = voiceEnabled && prefs.getBoolean("dashboard_assist_offered", false)
+    set(value) {
+        if (prefs.getBoolean("dashboard_assist_offered", false) != value) {
+            prefs.edit().putBoolean("dashboard_assist_offered", value).apply()
+        }
+    }
+
 /** A CONFIRMED no-legal-dashboards answer is the one case that must erase the accelerator —
  *  otherwise every relaunch replays a path the completed list read just proved unreachable.
  *  Transient failures never reach here. */
@@ -205,6 +214,8 @@ internal fun Config.managedHaRefreshFingerprint(): String =
     prefs.getString(HaConnectionRoutes.MANAGED_REFRESH_KEY, "").orEmpty()
 
 internal fun Config.haConnectionRecord(): String = prefs.getString(HaConnectionRoutes.RECORD_KEY, "").orEmpty()
+internal fun Config.haAddressBook(): String = prefs.getString(HaAddressBook.KEY, "").orEmpty()
+internal fun Config.saveHaAddressBook(value: String) = prefs.edit().putString(HaAddressBook.KEY, value).apply()
 /** The last Home Assistant facts Panel Assistant stated, with the account they belong to ([io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore]). */
 internal fun Config.panelAssistantHaFactsRecord(): String =
     prefs.getString(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF, "").orEmpty()
@@ -357,6 +368,7 @@ internal fun Config.forgetHaRoutes(editor: SharedPreferences.Editor) {
         }
     }
     editor.remove(HaConnectionRoutes.RECORD_KEY)
+    editor.remove(HaAddressBook.KEY)
     // Facts Panel Assistant stated belong to the account that learned them.
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore.PREF)
     editor.remove(io.panelassistant.android.panelassistant.PanelAssistantPresenceStore.PREF)
@@ -495,7 +507,7 @@ fun Config.setBorrowedRendererSettings(
     setHaClientId(clientId)
     zoom?.let { borrowed ->
         val spec = specOf("dashboard_zoom")
-        setDashboardZoom(borrowed.coerceIn(requireNotNull(spec.min).toInt(), requireNotNull(spec.max).toInt()))
+        setDashboardZoom(borrowed.coerceIn(spec.intRange))
     }
     edit { putBoolean("renderer_launch_pending", true) }
 }

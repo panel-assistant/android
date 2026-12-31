@@ -39,6 +39,8 @@ enum class CameraRefusal(val token: String) {
     STREAM_ENCODER("camera-stream-encoder-unavailable"),
     /** The stream transport already serves as many clients as it will; try again when one leaves. */
     BUSY("camera-busy"),
+    /** A page on this panel's dashboard is using the camera. */
+    DASHBOARD("camera-in-use-by-dashboard"),
     /** The service is tearing down. */
     STOPPING("camera-stopping"),
     ;
@@ -306,11 +308,8 @@ data class CameraPresentation(
          *
          * Each case gets an action, because "no camera on this panel" with nothing to do next is the
          * whole complaint: a suppressed camera is somebody's decision and reversible, an enumeration
-         * that found nothing is a fact about the board, and a probe that has not answered is neither and
-         * must not be read as either. The enumeration case names the profile flag *and* the indication
-         * route, because a profile with no off-display indication may not enable the camera at all
-         * (privacy contract §2) and guidance that stops at the flag would send somebody down a path the
-         * panel will refuse.
+         * that found nothing is a fact about the board that no profile edit changes, and a probe that has not answered is neither and
+         * must not be read as either.
          */
         fun absent(reason: CameraCapabilityReason = CameraCapabilityReason.NOT_ENUMERATED): CameraPresentation {
             val summary = when (reason) {
@@ -324,7 +323,7 @@ data class CameraPresentation(
                 CameraCapabilityReason.UNDETERMINED ->
                     "the camera enumeration has not answered yet; this is not yet a statement about the hardware"
                 else ->
-                    "if this panel has a camera, declare hardware.camera in its profile alongside an LED the panel can light"
+                    "Android lists no camera on this panel, and changing the device profile cannot add one"
             }
             return CameraPresentation(
                 state = CameraState.ABSENT, outcome = CameraRefusal.ABSENT.token, fault = CameraFault.NONE,
@@ -338,7 +337,7 @@ data class CameraPresentation(
             state = CameraState.DISABLED, outcome = CameraRefusal.DISABLED.token, fault = CameraFault.NONE,
             faultDetail = null, recovery = "none", clients = 0, lastFrameAgeMs = null,
             consecutiveFailures = 0, indication = CameraIndication.NONE,
-            summary = "camera off", action = "turn on the camera setting to serve snapshots and a stream",
+            summary = "camera off", action = "turn on the camera setting to serve a stream",
         )
 
         private const val REENABLE_ACTION = "turn the camera setting off and on again, then grant the permission when Android asks"

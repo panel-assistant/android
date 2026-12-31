@@ -950,15 +950,47 @@ static int finish_failed_transaction(live_entry *entries, size_t count, int stag
     return clear_transaction_marker(stage_dir, 0) == 0 ? 1 : -1;
 }
 
-// 0 committed, 1 failed with the prior live set intact, -1 rollback failed/partial state, and -2
-// test-only simulated interruption or an indeterminate phase-marker durability failure. Both negative
-// results suppress relaunch and leave the marker/rollback set for the next pre-command recovery.
+static int rollback_matches_capture(
+    const target_dirs *target,
+    const live_entry *entries,
+    size_t count,
+    const char *db_sha,
+    const char *wal_sha
+) {
+    const char *const expected[2] = { db_sha, wal_sha };
+    for (int slot = SLOT_DB; slot <= SLOT_DB_WAL; slot++) {
+        const live_entry *entry = NULL;
+        for (size_t i = 0; i < count; i++) {
+            if (entries[i].spec == &SLOTS[slot]) { entry = &entries[i]; break; }
+        }
+        const char *name = (entry && entry->moved) ? SLOTS[slot].rollback_name : SLOTS[slot].name;
+        opened_file file;
+        int found = open_named_file(slot_parent(target, &SLOTS[slot]), &SLOTS[slot], name,
+            target->uid, target->label, target->label_len, slot == SLOT_DB_WAL, &file);
+        int absent = found == 0 || (found == 1 && file.st.st_size == 0);
+        char actual[65];
+        int same = found >= 0 && (strcmp(expected[slot], "-") == 0
+            ? absent
+            : !absent && hapaneld_sha256_fd(file.fd, (uint64_t)file.st.st_size, actual) == 0 &&
+                strcmp(actual, expected[slot]) == 0);
+        if (found == 1) close(file.fd);
+        if (!same) return -1;
+    }
+    return 0;
+}
+
+// 0 committed, 1 failed with the prior live set intact, 2 EXPECT changed (rolled back cleanly),
+// -1 rollback failed/partial state, and -2 test-only simulated interruption or an indeterminate
+// phase-marker durability failure. Both negative results suppress relaunch and leave the
+// marker/rollback set for the next pre-command recovery.
 static int commit_restore(
     const target_dirs *target,
     int stage_dir,
     const char *pkg,
     const uint64_t sizes[3],
-    const int sources[3]
+    const int sources[3],
+    const char *expect_db_sha,
+    const char *expect_wal_sha
 ) {
     live_entry entries[SLOT_COUNT];
     size_t count = 0;
@@ -1009,6 +1041,12 @@ static int commit_restore(
     // Persist every prior live->rollback rename before any new live name can become durable.
     if (fsync_target_dirs(target) != 0)
         return finish_failed_transaction(entries, count, stage_dir);
+    // Re-verify EXPECT against the moved rollback files before publishing new live files so a
+    // write that landed between live_matches_capture() and renameat() is never overwritten.
+    if (expect_db_sha &&
+        rollback_matches_capture(target, entries, count, expect_db_sha, expect_wal_sha) != 0) {
+        return finish_failed_transaction(entries, count, stage_dir) == 1 ? 2 : -1;
+    }
     if (TEST_FAULT(COMPANION_TEST_FAULT_AFTER_MOVES)) return -2;
 
     for (size_t i = 0; i < count; i++) {
@@ -1139,7 +1177,14 @@ void cmd_companionrestore(conn_ctx *ctx, const char *args) {
     target_dirs target = { .base = -1, .databases = -1, .shared_prefs = -1 };
     if (stopped && open_target(pkg, &target) == 0) {
         changed = recovery_safe && expect && live_matches_capture(&target, db_sha, wal_sha) != 0;
-        if (!changed) commit_result = commit_restore(&target, stage_dir, pkg, sizes, sources);
+        if (!changed) {
+            commit_result = commit_restore(&target, stage_dir, pkg, sizes, sources,
+                expect ? db_sha : NULL, expect ? wal_sha : NULL);
+            if (commit_result == 2) {
+                changed = 1;
+                commit_result = 1;
+            }
+        }
     }
     close_target(&target);
     // Never execute a partially restored application. A known rollback failure is a terminal safety

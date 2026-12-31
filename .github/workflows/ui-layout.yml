@@ -1,8 +1,9 @@
-# Web interface layout. The language layout gate lays out every page in every catalogue locale, light and
-# dark, Chromium and WebKit, at the panel sizes and in the Panel Assistant sidebar views, and fails on
-# cut-off text, overflow or overlap, unreachable controls and excess wrapping. Groups of pages per browser
-# run in parallel; the `ui-layout` job aggregates them so a single required check can be configured.
-# The CLS matrix stays report-only. Nothing in ci.yml needs or waits for this workflow. See tools/test/README.md.
+# Web interface layout. The language layout gate lays out every page in every catalogue locale in dark
+# (plus English and German in light, whose CSS overrides colours only), in Chromium and WebKit, at the
+# panel sizes and in the Panel Assistant sidebar views, and fails on cut-off text, overflow or overlap,
+# unreachable controls and excess wrapping. Groups of pages per browser run in parallel; the `ui-layout`
+# job aggregates them so a single required check can be configured. The CLS matrix stays report-only.
+# Nothing in ci.yml needs or waits for this workflow. See tools/test/README.md.
 name: UI layout
 run-name: UI layout · ${{ github.head_ref || github.ref_name }}
 
@@ -10,16 +11,15 @@ on:
   pull_request:
     paths: ['app/src/main/assets/**', 'tools/test/**', '.github/workflows/ui-layout.yml']
   push:
-    branches: [main]
+    branches: [main, 'release/[0-9]+.[0-9]+']
     paths: ['app/src/main/assets/**', 'tools/test/**', '.github/workflows/ui-layout.yml']
   workflow_dispatch:
 
-# Branch and PR updates supersede their predecessors. Main checks belong to a
-# commit, so later pushes cannot evict a release cut even while it is pending.
-# Tags, manual trials and schedules each retain their own independent run.
+# Keep every release source commit's push checks, even while pending.
+# Only pull requests supersede earlier runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.sha || (github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/'))) && 'latest' || github.run_id }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || github.event_name == 'pull_request' && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

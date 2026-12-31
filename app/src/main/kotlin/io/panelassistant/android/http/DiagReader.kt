@@ -15,10 +15,15 @@ import io.panelassistant.android.i18n.Strings as AppStrings
 import io.panelassistant.android.device.LedMechanism
 import io.panelassistant.android.device.LocalWake
 import io.panelassistant.android.device.ScreenOff
+import io.panelassistant.android.device.probe.readPassiveDeviceFacts
+import io.panelassistant.android.device.profile.DeviceFacts
+import io.panelassistant.android.device.profile.ProfileFact
+import io.panelassistant.android.device.profile.of
 import io.panelassistant.android.hardware.LedBackend
 import io.panelassistant.android.input.ButtonCaptureHealth
 import io.panelassistant.android.input.EvdevButtonClient
 import io.panelassistant.android.metrics.PanelMetrics
+import io.panelassistant.android.metrics.ProcessResources
 import io.panelassistant.android.platform.AndroidVendorSoftwareStore
 import io.panelassistant.android.platform.PublicVendorMetadata
 import io.panelassistant.android.platform.VendorSoftwareState
@@ -30,7 +35,6 @@ import io.panelassistant.android.util.BoundedLaunchGate
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.MonotonicDeadline
 import io.panelassistant.android.util.SystemProps
-import io.panelassistant.android.util.UpdateChecker
 import io.panelassistant.android.util.runBoundedLaunch
 import java.io.File
 import java.util.Locale
@@ -132,7 +136,7 @@ object DiagReader {
         Cap("rgb_led", if (backend.ready) "ok" else "none",
             when (backend) {
                 LedBackend.LEDJNI -> note("rockchip_led_direct")
-                LedBackend.WS2812, LedBackend.HELPER_LEGACY -> note("available")
+                LedBackend.WS2812, LedBackend.SYSFS, LedBackend.HELPER_LEGACY -> note("available")
                 LedBackend.HELPER_LEDJNI -> note("rockchip_led_helper")
                 LedBackend.HELPER_SYSFS -> note("sysfs_led_helper")
                 LedBackend.ABSENT, LedBackend.UNAVAILABLE -> note("led_unreachable")
@@ -243,10 +247,10 @@ object DiagReader {
             ScreenOff.SCREEN_TIMEOUT -> when {
                 canWriteSettings && !stayOnDefeatsTimeout -> androidSleep("android_timeout")
                 deviceAdminActive -> androidSleep("device_admin_lock")
-                else -> dimOnly("dim_android_sleep_grant")
+                else -> dimOnly(if (stayOnDefeatsTimeout) "dim_stay_awake" else "dim_android_sleep_grant")
             }
             ScreenOff.DEVICE_ADMIN ->
-                if (deviceAdminActive) androidSleep("device_admin_lock") else dimOnly("dim_android_sleep_grant")
+                if (deviceAdminActive) androidSleep("device_admin_lock") else dimOnly("dim_device_admin")
             ScreenOff.ACCESSIBILITY_LOCK -> when {
                 accessibilityLockReady -> androidSleep("accessibility_lock")
                 deviceAdminActive -> androidSleep("device_admin_lock")
@@ -316,6 +320,7 @@ object DiagReader {
         // Capture metadata — a normalise-me line for the regression harness: when this dump was taken +
         // how long the panel has been up (uptime is often more telling than wall-clock on a panel).
         appendLine("[captured] ${java.time.OffsetDateTime.now()} uptime=${fmtUptime(android.os.SystemClock.elapsedRealtime())}")
+        appendLine(ProcessResources.shared.sample(ProcessResources.processAgeMs()))
         // Which application id wrote this dump.
         appendLine("[package] ${BuildConfig.APPLICATION_ID}")
         if (facts.isNotEmpty()) {
@@ -343,7 +348,9 @@ object DiagReader {
                 "hardware=${vendorMetadata.vendorText(Build.HARDWARE) ?: "?"} " +
                 "abis=${Build.SUPPORTED_ABIS.joinToString(",") { vendorMetadata.vendorText(it) ?: "?" }}",
         )
+        appendLine(matchFactsLine(readPassiveDeviceFacts(context = ctx), vendorMetadata))
         appendLine(PanelInfo.webViewSigningLine(ctx))
+        appendLine("webview-command-line=${webViewCommandLine()}")
         appendLine(PanelInfo.tlsTrustLine())
         appendLine(profileLine(profile, vendorMetadata))
         appendLine(bootSecurityLine(SystemProps::get, Build.TYPE))
@@ -352,7 +359,13 @@ object DiagReader {
         appendLine(localAdbRecoveryCacheLine({ ctx.cacheDir }, { ctx.noBackupFilesDir }))
         appendLine("[helper install] ${io.panelassistant.android.util.BundledHelperInstaller.diagnostics.summary()}")
         io.panelassistant.android.util.BundledHelperInstaller.diagnostics.detailLines().forEach(::appendLine)
-        appendLine("[env] selinux=${PanelMetrics.shared.selinuxEnforce() ?: "?"} su=$su write_settings=${Settings.System.canWrite(ctx)} ${io.panelassistant.android.platform.AndroidDeviceName.of(ctx).diagnostic()} a11y=${a11yEnabled(ctx)} daemon=$daemon evdev=${evdev.state.name.lowercase()}/${evdev.mode?.name?.lowercase() ?: "none"}")
+        val deviceAdminState = when (io.panelassistant.android.platform.observeDeviceAdminActive(ctx)) {
+            true -> "active"
+            false -> "inactive"
+            null -> "unknown"
+        }
+        val deviceAdminNeed = if (profile.screenOff.usesDeviceAdmin) "required" else "not_needed"
+        appendLine("[env] selinux=${PanelMetrics.shared.selinuxEnforce() ?: "?"} su=$su write_settings=${Settings.System.canWrite(ctx)} ${io.panelassistant.android.platform.AndroidDeviceName.of(ctx).diagnostic()} a11y=${a11yEnabled(ctx)} device_admin=$deviceAdminState/$deviceAdminNeed daemon=$daemon evdev=${evdev.state.name.lowercase()}/${evdev.mode?.name?.lowercase() ?: "none"}")
         displaySizing?.let { appendLine(displaySizingLine(it, profile)) }
         // The renderer/Home Assistant line leads the health block deliberately: a pasted report whose
         // dashboard is down should answer that question before it answers anything about storage or
@@ -418,25 +431,30 @@ object DiagReader {
         profile.vendorHomePackages.firstOrNull()?.let { appendLine(vendorAppLine(pkgVer(ctx, it), vendorMetadata)) }
         vendorSoftware?.let { vendorSoftwareLines(it, vendorMetadata).forEach(::appendLine) }
         appendLine("[capabilities] " + capabilityRows.joinToString(" | ") { "${it.name(english)}=${it.status}" })
-        val updates = UpdateChecker.current(ctx)   // revalidated: no stale entry for an uninstalled Companion
-        if (updates.isNotEmpty()) {
-            appendLine("[updates] " + updates.joinToString(" | ") { "${it.label}: ${it.currentVersion} → ${it.latestVersion}" })
-        }
-        appendLine(updateCheckLine(UpdateChecker.lastScheduled))
         }
     }
-
-    /** The daily Companion release lookup's last attempt, so a firewalled owner can see what the panel tried. */
-    internal fun updateCheckLine(attempt: UpdateChecker.ScheduledAttempt?): String =
-        if (attempt == null) "[update-check] scheduled Companion release lookup: not run yet"
-        else "[update-check] scheduled Companion release lookup at " +
-            "${java.time.Instant.ofEpochSecond(attempt.atMs / 1000)}: ${attempt.result}"
 
     /** Which profile the panel matched, so a report from an unknown panel shows a generic fallback. */
     internal fun profileLine(
         profile: DeviceProfile,
         metadata: PublicVendorMetadata = PublicVendorMetadata(profile.vendorHomePackages),
     ): String = "[profile] id=${metadata.vendorText(profile.id) ?: "?"} revision=${metadata.vendorText(profile.revision)?.take(12) ?: "?"}"
+
+    /**
+     * Every value a profile can match on, under its profile field name; a field this panel leaves empty is dropped.
+     * Package-shaped text is hidden, known or not, except a build name in a vendor format profiles match on.
+     */
+    internal fun matchFactsLine(facts: DeviceFacts, metadata: PublicVendorMetadata): String =
+        "[match] " + ProfileFact.entries.mapNotNull { fact ->
+            fact.of(facts).takeIf(String::isNotBlank)?.let { "${fact.yamlName}=${matchText(fact, it, metadata) ?: "?"}" }
+        }.joinToString(" | ")
+
+    private fun matchText(fact: ProfileFact, value: String, metadata: PublicVendorMetadata): String? =
+        metadata.vendorText(value)
+            ?: metadata.text(value)?.takeIf { fact == ProfileFact.BUILD_DISPLAY && NUMBERED_BUILD.matches(it) }
+
+    /** A board code, then numbered fields only: `AB123C.O1.V10.32.RC-V01.1234`. */
+    private val NUMBERED_BUILD = Regex("""[A-Z]+[0-9]+[A-Z]?\.O[0-9]+\.V[0-9]+\.[0-9]+\.RC-V[0-9]+\.[0-9]+""")
 
     /** SELinux labels of the LED and backlight nodes. A node this model lacks is dropped; a denied
      *  read is kept, because it says the app cannot see nodes that exist. */

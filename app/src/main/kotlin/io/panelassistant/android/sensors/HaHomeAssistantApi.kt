@@ -9,6 +9,7 @@ import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.HaCredentialManager
 import io.panelassistant.android.haAuthSnapshot
 import io.panelassistant.android.haUrl
+import io.panelassistant.android.security.AndroidTls13
 import io.panelassistant.android.stableOwner
 import io.panelassistant.android.util.BoundedStreams
 import io.panelassistant.android.util.HaTransportEvidence
@@ -87,10 +88,14 @@ internal class HaAuthenticationException(message: String) : RuntimeException(mes
 
 internal open class HaProtocolException(message: String) : RuntimeException(message)
 
+/** Home Assistant, or a proxy in front of it, answered a REST read with the error status [code]. */
+internal class HaHttpStatusException(val code: Int) :
+    HaProtocolException("Home Assistant REST request failed (HTTP $code)")
+
 /**
  * One bounded, authenticated Home Assistant REST GET. Redirects are refused so the bearer token
  * never follows one; 401/403 are [HaAuthenticationException], any other non-2xx is
- * [HaProtocolException], and a 404 is null only when [missingIsNull] says absence is an answer.
+ * [HaHttpStatusException], and a 404 is null only when [missingIsNull] says absence is an answer.
  */
 internal suspend fun haRestGet(
     baseUrl: String,
@@ -100,7 +105,7 @@ internal suspend fun haRestGet(
     connectTimeoutMs: Int,
     readTimeoutMs: Int,
     missingIsNull: Boolean = false,
-    openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    openConnection: (URL) -> HttpURLConnection,
 ): String? = withContext(Dispatchers.IO) {
     val connection = openConnection(URL(baseUrl.trim().trimEnd('/') + path)).apply {
         instanceFollowRedirects = false
@@ -117,7 +122,7 @@ internal suspend fun haRestGet(
             code == HttpURLConnection.HTTP_NOT_FOUND && missingIsNull -> null
             code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN ->
                 throw HaAuthenticationException("Home Assistant rejected the REST access token")
-            code !in 200..299 -> throw HaProtocolException("Home Assistant REST request failed (HTTP $code)")
+            code !in 200..299 -> throw HaHttpStatusException(code)
             else -> connection.inputStream.use { input ->
                 String(BoundedStreams.readBytes(input, maxBytes), Charsets.UTF_8)
             }
@@ -128,7 +133,7 @@ internal suspend fun haRestGet(
 }
 
 internal class KtorHaAmbientTransport(
-    private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+    private val openConnection: (URL) -> HttpURLConnection = { AndroidTls13.openRacingConnection(it) },
 ) : HaAmbientTransport {
     override suspend fun state(baseUrl: String, accessToken: String, entityId: String): JSONObject? =
         restGet(baseUrl, accessToken, "/api/states/$entityId", MAX_STATE_BYTES, missingIsNull = true)
