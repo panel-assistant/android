@@ -542,7 +542,7 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         if (now < 0) return 1;
         if ((supervised || secondary) && executor <= 1 && pending_work == GUARD_WORK_NONE &&
             now >= retirement_after_ms && helper_app_data_absent()) {
-            if (zigbee_supervisor_drain() || sysexec_reap_pending()) {
+            if (zigbee_supervisor_drain() == ZIGBEE_DRAIN_PENDING || sysexec_reap_pending()) {
                 lifecycle_idle(recovery);
                 continue;
             }
@@ -575,12 +575,22 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             retirement_after_ms = now + 1000;
         }
         if (pending_replacement) {
-            if (zigbee_supervisor_drain()) {
+            enum zigbee_drain_result zigbee_drain = zigbee_supervisor_drain();
+            if (zigbee_drain == ZIGBEE_DRAIN_PENDING) {
                 lifecycle_idle(recovery);
                 continue;
             }
             int preserve_adb = pending_replacement == 2;
             pending_replacement = 0;
+            if (zigbee_drain == ZIGBEE_DRAIN_TIMED_OUT) {
+                zigbee_supervisor_resume();
+                if (guard_maintenance_replacement_parent_abort_requested() != 0) {
+                    close(listener);
+                    return 1;
+                }
+                worker_after_ms = now;
+                continue;
+            }
             char nonce[65];
             if (executor > 1 || pending_work != GUARD_WORK_NONE) {
                 /* A valid durable request may not preempt package work. */

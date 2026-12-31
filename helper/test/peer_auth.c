@@ -120,6 +120,7 @@ int guard_maintenance_retire_uninstalled(void) { return -1; }
 int guard_maintenance_replacement_parent_grant(char nonce[65]) { (void)nonce; return -1; }
 int guard_maintenance_replacement_export_lease(void) { return -1; }
 int guard_maintenance_replacement_parent_abort(const char nonce[65]) { (void)nonce; return -1; }
+int guard_maintenance_replacement_parent_abort_requested(void) { return -1; }
 int guard_maintenance_replacement_stage_app(const char nonce[65]) { (void)nonce; return -1; }
 int guard_maintenance_replacement_supervisor_adopt_app(const char nonce[65]) {
     (void)nonce; return -1;

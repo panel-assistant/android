@@ -30,14 +30,24 @@
 #define LEASE_MS 1800u
 #define CHECK_MS 100u
 #define FIRST_RETRY_MS 200u
+#define HANDBACK_TIMEOUT_MS 2500u
+#define HANDBACK_KILL_GRACE_MS 1500u
+#define SHUTDOWN_TIMEOUT_MS 2500u
+#define SHUTDOWN_RETRY_MS 200u
+#define SHUTDOWN_KILL_GRACE_MS 1500u
 #else
 #define LEASE_MS 20000u
 #define CHECK_MS 5000u
 #define FIRST_RETRY_MS 3000u
+#define HANDBACK_TIMEOUT_MS 12000u
+#define HANDBACK_KILL_GRACE_MS 2500u
+#define SHUTDOWN_TIMEOUT_MS 2500u
+#define SHUTDOWN_RETRY_MS 500u
+#define SHUTDOWN_KILL_GRACE_MS 2000u
 #endif
 #define GUARDIAN_STALL_MS 5000u
 #define REQUEST_MS 1000u
-#define CONTAIN_WAIT_MS 2500u
+#define CONTAIN_WAIT_MS 3500u
 
 enum operation { STATUS, RENEW, RELEASE, OFF };
 enum response { UNSUPPORTED, READY, ACTIVE, IDLE, ERROR };
@@ -52,6 +62,7 @@ static const char *const responses[] = {
 
 struct custody {
     _Atomic unsigned deadline, heartbeat;
+    _Atomic unsigned restore_deadline, shutdown_deadline;
     _Atomic int intent, phase, retirement_armed;
 };
 
@@ -73,7 +84,7 @@ static struct zb_vendor_snapshot target;
 static pid_t guardian = -1, app_peer;
 static uint64_t app_started;
 static unsigned retry_at;
-static int draining;
+static int draining, drain_failed;
 #ifdef __ANDROID__
 static int independent_custody;
 #endif
@@ -166,6 +177,25 @@ static bool authorize_handback_launch(void *context) {
     return atomic_load(&custody->intent) == RESTORE;
 }
 
+static unsigned arm_deadline(_Atomic unsigned *slot, unsigned now, unsigned limit) {
+    unsigned existing = atomic_load(slot);
+    if (existing) return existing;
+    unsigned next = now + limit;
+    if (!next) next = 1u;
+    if (atomic_compare_exchange_strong(slot, &existing, next)) return next;
+    return existing;
+}
+
+static unsigned active_handback_deadline(unsigned now, int intent) {
+    return intent == SHUT_DOWN
+        ? arm_deadline(&custody->shutdown_deadline, now, SHUTDOWN_TIMEOUT_MS)
+        : arm_deadline(&custody->restore_deadline, now, HANDBACK_TIMEOUT_MS);
+}
+
+static unsigned handback_kill_grace(int intent) {
+    return intent == SHUT_DOWN ? SHUTDOWN_KILL_GRACE_MS : HANDBACK_KILL_GRACE_MS;
+}
+
 static void handback(void) {
     const struct zb_vendor_guard_control control = {
         .authorize_launch = authorize_handback_launch,
@@ -179,6 +209,8 @@ static void handback(void) {
         if (clock_ms(&now)) break;
         atomic_store(&custody->heartbeat, now);
         int intent = atomic_load(&custody->intent);
+        unsigned limit = active_handback_deadline(now, intent);
+        if (due(now, limit)) break;
         const struct zb_vendor_process *pending = atomic_load(&custody->retirement_armed)
             ? &target.guard : NULL;
         int result = intent == SHUT_DOWN ? zb_vendor_quiesce_guard(target.layout, &control)
@@ -188,7 +220,15 @@ static void handback(void) {
             atomic_store(&custody->phase, intent == SHUT_DOWN ? QUIESCED : RESTORED);
             return;
         }
-        pause_ms(FIRST_RETRY_MS);
+        if (clock_ms(&now) || due(now, limit)) break;
+        unsigned retry = intent == SHUT_DOWN ? SHUTDOWN_RETRY_MS : FIRST_RETRY_MS;
+        unsigned next = now + retry;
+        if (due(next, limit)) next = limit;
+        while (!clock_ms(&now) && !due(now, next) && atomic_load(&custody->intent) == intent) {
+            atomic_store(&custody->heartbeat, now);
+            unsigned step = next - now;
+            pause_ms(step < 50u ? step : 50u);
+        }
     }
     atomic_store(&custody->phase, FAILED);
 }
@@ -359,24 +399,42 @@ static void clear_custody(void) {
 
 static void reap_guardian(unsigned now) {
     if (!custody) return;
+    int intent = atomic_load(&custody->intent);
+    unsigned limit = intent != RUN ? active_handback_deadline(now, intent) : 0;
     if (guardian > 0) {
         pid_t result = waitpid(guardian, NULL, WNOHANG);
         if (result == 0) {
-            if (due(now, atomic_load(&custody->heartbeat) + GUARDIAN_STALL_MS))
+            if (due(now, atomic_load(&custody->heartbeat) + GUARDIAN_STALL_MS) ||
+                (limit && due(now, limit + handback_kill_grace(intent))))
                 (void)kill(guardian, SIGKILL);
             return;
         }
         if (result < 0 && errno != ECHILD) return;
         guardian = -1;
+        (void)clock_ms(&now);
+        intent = atomic_load(&custody->intent);
         int phase = atomic_load(&custody->phase);
         if (phase == QUIESCED ||
-            (phase == RESTORED && atomic_load(&custody->intent) != SHUT_DOWN)) {
+            (phase == RESTORED && intent != SHUT_DOWN)) {
             clear_custody();
             return;
         }
-        if (atomic_load(&custody->intent) != SHUT_DOWN) atomic_store(&custody->intent, RESTORE);
+        if (intent != SHUT_DOWN) {
+            atomic_store(&custody->intent, RESTORE);
+            intent = RESTORE;
+        }
+        limit = active_handback_deadline(now, intent);
+        if (due(now, limit)) {
+            if (draining) drain_failed = 1;
+            clear_custody();
+            return;
+        }
         atomic_store(&custody->phase, RECOVERING);
         retry_at = now;
+    } else if (limit && due(now, limit)) {
+        if (draining) drain_failed = 1;
+        clear_custody();
+        return;
     }
     if (due(now, retry_at) && spawn_guardian(now, 1)) retry_at = now + FIRST_RETRY_MS;
 }
@@ -398,6 +456,8 @@ static enum response begin_custody(unsigned now, const struct request *request) 
     atomic_init(&custody->retirement_armed, 0);
     atomic_init(&custody->heartbeat, now);
     atomic_init(&custody->deadline, now + LEASE_MS);
+    atomic_init(&custody->restore_deadline, 0);
+    atomic_init(&custody->shutdown_deadline, 0);
     app_peer = request->peer;
     app_started = request->started;
     if (spawn_guardian(now, 0)) { clear_custody(); return ERROR; }
@@ -476,11 +536,12 @@ void zigbee_supervisor_worker_lost(void) {
     (void)zigbee_supervisor_owner_init();
 }
 
-int zigbee_supervisor_drain(void) {
+enum zigbee_drain_result zigbee_supervisor_drain(void) {
     draining = 1;
     if (custody && atomic_load(&custody->intent) != SHUT_DOWN) atomic_store(&custody->intent, RESTORE);
     zigbee_supervisor_poll();
-    return custody ? -1 : 0;
+    if (custody) return ZIGBEE_DRAIN_PENDING;
+    return drain_failed ? ZIGBEE_DRAIN_TIMED_OUT : ZIGBEE_DRAIN_READY;
 }
 
 static enum response ask_owner_locked(enum operation op, pid_t peer) {
@@ -545,7 +606,10 @@ void zigbee_supervisor_containment_end(void) {
     pthread_mutex_unlock(&request_lock);
 }
 
-void zigbee_supervisor_resume(void) { draining = 0; }
+void zigbee_supervisor_resume(void) {
+    draining = 0;
+    drain_failed = 0;
+}
 
 void cmd_zigbeesupervise(conn_ctx *ctx, const char *args) {
     enum operation op;

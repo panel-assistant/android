@@ -456,9 +456,12 @@ $(BUILD)/zigbee-supervisor-fixture-no-pidfd: ZIGBEE_FIXTURE_FLAGS := -DZB_TEST_N
 $(BUILD)/zigbee-supervisor-fixture-pause: ZIGBEE_FIXTURE_FLAGS := -DZB_VENDOR_FIXTURE_PAUSE
 run-zigbee-supervisor-fixture-pause: ZIGBEE_CASES := unknown_layout pause_release pause_lease_expiry \
 	pause_holder_exit pause_custody_exit pause_router_off pause_broker_recovery \
-	pause_app_uninstall pause_gateway_fallback
+	pause_app_uninstall pause_gateway_fallback \
+	pause_replacement_during_custody pause_replacement_handback_timeout \
+	pause_app_uninstall_handback_timeout pause_router_off_handback_timeout
 $(addprefix $(BUILD)/,$(ZIGBEE_FIXTURES)): Makefile $(DAEMON_SRCS) $(wildcard $(SRC_DIR)/*.h) $(SRC_DIR)/commands.def $(VERIFIER_JAR) | $(BUILD)
-	$(CC) $(CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) $(ZIGBEE_FIXTURE_FLAGS) -DZB_VENDOR_FIXTURE_ROOT='"$(ZIGBEE_FIXTURE_ROOT)"' \
+	$(CC) $(CFLAGS) -DHAPANELD_TEST $(UNIT_TMP) $(ZIGBEE_FIXTURE_FLAGS) -DHAPANELD_BUILD_ID='"$(REPLACEMENT_OLD_BUILD_ID)"' \
+		-DZB_VENDOR_FIXTURE_ROOT='"$(ZIGBEE_FIXTURE_ROOT)"' \
 		-DSOCK_NAME='"$(ZIGBEE_FIXTURE_SOCKET)"' -DAPP_DATA='"$(ZIGBEE_FIXTURE_ROOT)/app"' \
 		-DAPP_USER_DATA='"$(ZIGBEE_FIXTURE_ROOT)/user-app"' -I$(SRC_DIR) $(DAEMON_SRCS) $(LDLIBS) -o $@
 $(ZIGBEE_RUNS): run-%: $(BUILD)/%
