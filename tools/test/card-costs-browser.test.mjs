@@ -10,6 +10,18 @@ const asset = readFileSync(fileURLToPath(new URL('../../app/src/main/assets/card
 const chrome = process.env.CHROME || '/usr/bin/chromium';
 
 function build() {
+  // The page's clock moves only by what a card costs, so a busy machine cannot change a figure. The cards still work
+  // for that long. In two rounds of three something else on the panel takes 50 ms more.
+  const real = performance.now.bind(performance);
+  let clock = 0;
+  performance.now = () => clock;
+  // What a script that waits this way would see: the next 16 ms frame, and a timer that runs on while a card works.
+  // Only the timing script is given these; the test's own waiting must not move the clock.
+  window.frame = (then) => requestAnimationFrame(() => { clock = (Math.floor(clock / 16) + 1) * 16; then(clock); });
+  window.timer = (then, ms = 0) => {
+    const due = clock + Math.max(ms, 4);
+    return setTimeout(() => { clock = Math.max(clock, due); then(); }, ms);
+  };
   // Redraws after its own script has returned, as Lit does, and only for a data object it was not given before.
   customElements.define('invented-card', class extends HTMLElement {
     set hass(hass) {
@@ -18,7 +30,11 @@ function build() {
       this.draws = (this.draws || 0) + 1;
       if (this.broken) throw new Error('an invented card that fails');
       for (const child of this.children) child._element.hass = hass;
-      queueMicrotask(() => { const from = performance.now(); while (performance.now() - from < this.cost); });
+      queueMicrotask(() => {
+        const from = real();
+        while (real() - from < this.cost);
+        clock += this.cost + (this.draws % 3 ? 50 : 0);
+      });
     }
   });
   const root = document.body.appendChild(document.createElement('home-assistant'));
@@ -51,7 +67,7 @@ async function open(t) {
   return page;
 }
 // Started and not waited for, as the app does.
-const ask = (page, run) => page.evaluate(`${asset}(${run}); 0`);
+const ask = (page, run) => page.evaluate(`((requestAnimationFrame, setTimeout) => ${asset}(${run}))(window.frame, window.timer); 0`);
 const answer = async (page) => {
   await ask(page, 7);
   return answered(page, 1);
@@ -76,9 +92,7 @@ test('each card is timed on its own, slowest first, and the dashboard is handed 
   assert.deepEqual(payload.cards.map(({ type: card, name }) => [card, name]),
     [['invented-slow', 'light.a'], ['invented-middling', 'Weather'], ['invented-quick', 'Lamp']],
     'a stack that only holds other cards, and a card nobody can see, are not in the list');
-  for (const [index, cost] of [12, 6, 0].entries()) {
-    assert.ok(Math.abs(payload.cards[index].ms - cost) < 1.5, `${payload.cards[index].type} took ${payload.cards[index].ms} ms of ${cost}`);
-  }
+  assert.deepEqual(payload.cards.map(({ ms }) => ms), [12, 6, 0]);
   assert.ok(await ownDataBack(page));
   const drawn = await draws(page);
   await page.waitForTimeout(300);
@@ -110,8 +124,7 @@ test('a later request stops the one still running, and only it gives figures', {
   const [first, second] = (await answered(page, 2)).map(({ payload }) => payload);
   assert.deepEqual(first, { run: 1, error: 'failed' });
   assert.equal(second.run, 2);
-  assert.equal(second.cards[0].type, 'invented-slow');
-  assert.ok(Math.abs(second.cards[0].ms - 12) < 1.5, `${second.cards[0].ms} ms of 12`);
+  assert.deepEqual([second.cards[0].type, second.cards[0].ms], ['invented-slow', 12]);
 });
 
 test('a page that shows no dashboard says so', { skip: !existsSync(chrome) }, async (t) => {
