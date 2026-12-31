@@ -1,0 +1,185 @@
+package io.panelassistant.android.dashboard
+
+import io.panelassistant.android.testsupport.Node
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Cards fed by the frontend's "states" context read through the collector's proxy, as hass.states readers do. */
+class EntityLearningContextReadsTest {
+    private val setup = """
+        const assert=require('node:assert/strict'),vm=require('node:vm');
+        const timers=[],messages=[],microtasks=[],listeners=[];
+        const value={state:'on'},states={'light.a':value,'light.b':{state:'off'}};
+        const root={hass:{states}};
+        const host={location:{href:'https://ha.example/dashboard-x/0'},
+          document:{querySelector(){return root}},
+          setInterval(fn,ms){timers.push([fn,ms]);return timers.length},clearInterval(){},
+          queueMicrotask(fn){microtasks.push(fn)},
+          addEventListener(type,fn,capture){listeners.push([type,fn,capture])},
+          haPaneldV2:{postMessage(raw){messages.push(raw)}},URL,console};
+        function Native(){}
+        Native.prototype.send=function(){};Native.prototype.addEventListener=function(){};
+        Native.CONNECTING=0;Native.OPEN=1;Native.CLOSING=2;Native.CLOSED=3;
+        host.WebSocket=Native;host.window=host;
+        const context=vm.createContext(host);
+        const flush=()=>timers.find(([,ms])=>ms===2000)[0]();
+        const poll=()=>timers.find(([,ms])=>ms===1000)[0]();
+        // A context consumer as @lit/context dispatches it; the provider then calls the event's callback.
+        const request=(name,received)=>{
+          const event={context:name,subscribe:true,callback:received};
+          for(const [type,fn,capture] of listeners)if(type==='context-request'&&capture)fn(event);
+          return event.callback;
+        };
+    """.trimIndent()
+
+    /** Home Assistant 2027.1: hass.states is a getter over the live states, and hass is not replaced when a state changes. */
+    private val liveStates = """
+        $setup
+        const live=new Map(Object.entries(states));let record;
+        const change=(id,state)=>{live.set(id,state);record=undefined};
+        root.hass=Object.defineProperty({locale:'en'},'states',{enumerable:true,configurable:true,
+          get:()=>record??=Object.fromEntries(live)});
+        // How that frontend replaces hass when anything but a state changes.
+        const updateHass=changes=>{root.hass=Object.defineProperties({},{...Object.getOwnPropertyDescriptors(root.hass),
+          ...Object.getOwnPropertyDescriptors(changes)})};
+    """.trimIndent()
+
+    /** Home Assistant 2027.1: built-in cards read one entity at a time from the states hub. */
+    private val statesHub = """
+        $setup
+        class Hub{
+          #states=new Map(Object.entries(states));#listeners=new Set();ready=true;
+          get states(){return this.#states}
+          get(id){return this.#states.get(id)}
+          subscribe(listener){this.#listeners.add(listener);return ()=>this.#listeners.delete(listener)}
+          subscribeEntities(ids,callback){return this.subscribe((_,change)=>{if([...ids].some(id=>change.changed.has(id)))callback()})}
+          change(id,state){this.#states.set(id,state);for(const listener of [...this.#listeners])listener(this.#states,{replace:false,changed:new Map([[id,state]])})}
+        }
+        const hub=new Hub();
+    """.trimIndent()
+
+    @Test fun aStatesContextConsumerIsLearnedLikeAHassStatesReader() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $setup
+            vm.runInContext(${JSONObject.quote(script)},context);
+            const got=[];
+            const deliver=request('states',(map,unsubscribe)=>got.push([map,unsubscribe]));
+            const dispose=()=>{};
+            deliver(states,dispose);deliver(states,dispose);
+            assert.equal(got.length,2);
+            assert.equal(got[0][0],got[1][0],'the same states map keeps one proxy, so consumers see no spurious change');
+            assert.notEqual(got[0][0],states);assert.equal(got[0][1],dispose,'the unsubscribe handle passes through');
+            assert.equal(got[0][0]['light.a'],value,'the consumer reads the real state object');
+            assert.equal('sensor.gone' in got[0][0],false);
+            flush();
+            assert.deepEqual(messages,[JSON.stringify({type:'entityLearningAccesses',payload:{accessed:{'light.a':1},missing:['sensor.gone']}})]);
+            const next={...states};deliver(next,dispose);
+            assert.notEqual(got[2][0],got[0][0],'a new states map is a change for the consumer');
+            assert.equal(got[2][0]['light.b'],states['light.b']);
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun otherContextsAndMalformedRequestsAreUntouched() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $setup
+            vm.runInContext(${JSONObject.quote(script)},context);
+            const original=()=>{};
+            assert.equal(request('entities',original),original);
+            for(const event of [null,{context:'states'},{context:'states',callback:'x'}])
+              for(const [type,fn] of listeners)if(type==='context-request')fn(event);
+            let got;const deliver=request('states',map=>{got=map});
+            deliver(states);const proxy=got;deliver(proxy);
+            assert.equal(got,proxy,'a delivered proxy is never wrapped twice');
+            deliver(null);assert.equal(got,null);
+            deliver(undefined);assert.equal(got,undefined);
+            flush();assert.deepEqual(messages,[],'delivery alone is not a read');
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun oneConsumerCallbackGetsOneWrapperAcrossRepeatedRequests() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $setup
+            vm.runInContext(${JSONObject.quote(script)},context);
+            const consumer=()=>{};
+            assert.equal(request('states',consumer),request('states',consumer),
+              'a provider keyed by callback sees one subscription when a consumer re-requests');
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun liveHassStatesStayLiveAndAreLearnedForAsLongAsThePageIsOpen() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $liveStates
+            vm.runInContext(${JSONObject.quote(script)},context);
+            poll();
+            assert.equal(root.hass.states['light.a'],value);
+            assert.equal(root.hass.states,root.hass.states,'unchanged states keep one identity');
+            const wrapped=root.hass;poll();assert.equal(root.hass,wrapped,'hass is replaced once, not on every poll');
+            const off={state:'off'};change('light.a',off);
+            assert.equal(root.hass.states['light.a'],off,'a state change reaches hass.states without a new hass');
+            updateHass({locale:'nl'});poll();
+            assert.equal(root.hass.locale,'nl');
+            change('light.a',value);assert.equal(root.hass.states['light.a'],value,'and still does after another update');
+            assert.equal(root.hass.states['sensor.gone'],undefined);
+            flush();
+            assert.deepEqual(JSON.parse(messages[0]).payload,{accessed:{'light.a':3},missing:['sensor.gone']});
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun aCardReadingTheStatesHubIsLearned() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $statesHub
+            vm.runInContext(${JSONObject.quote(script)},context);
+            const got=[];const deliver=request('entityStatesHub',value=>got.push(value));
+            hub.ready=false;deliver(hub);assert.equal(got[0].get('sensor.early'),undefined);hub.ready=true;
+            deliver(hub);assert.equal(got[0],got[1],'one hub keeps one identity, so consumers do not subscribe again');
+            const [seen]=got;
+            assert.equal(seen.ready,true);assert.equal(seen.states instanceof Map,true);assert.equal(seen.states.size,2);
+            assert.equal(seen.states,seen.states);
+            assert.equal(seen.get('light.a'),value);assert.equal(seen.states.get('light.b'),states['light.b']);
+            assert.equal(seen.get('sensor.gone'),undefined);assert.equal(seen.states.has('sensor.lost'),false);
+            let changed=0;const unsubscribe=seen.subscribeEntities(['light.a'],()=>changed++);
+            const off={state:'off'};hub.change('light.a',off);assert.equal(changed,1);
+            assert.equal(seen.get('light.a'),off);
+            unsubscribe();hub.change('light.a',value);assert.equal(changed,1);
+            flush();
+            assert.deepEqual(JSON.parse(messages[0]).payload,{accessed:{'light.a':2,'light.b':1},missing:['sensor.gone','sensor.lost']},
+              'a read before the states have loaded is not a missing entity');
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun aCardThatLooksThroughEveryEntityInTheHubIsNotLearnedAsUsingThemAll() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $statesHub
+            vm.runInContext(${JSONObject.quote(script)},context);
+            let seen;request('entityStatesHub',value=>{seen=value})(hub);
+            const ids=[];for(const [id] of seen.states)ids.push(seen.states.get(id)&&id);
+            assert.deepEqual(ids,['light.a','light.b']);
+            for(const run of microtasks.splice(0))run();
+            seen.states.forEach((state,id)=>assert.equal(seen.get(id),state));
+            for(const run of microtasks.splice(0))run();
+            let heard;seen.subscribe((_,change)=>{for(const id of change.changed.keys())heard=seen.states.get(id)});
+            const off={state:'off'};hub.change('light.b',off);assert.equal(heard,off);
+            flush();assert.deepEqual(messages,[]);
+            seen.get('light.b');flush();assert.equal(messages.length,1,'a card asking for one entity afterwards still counts');
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+}

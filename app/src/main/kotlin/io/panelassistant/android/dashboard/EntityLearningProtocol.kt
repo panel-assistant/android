@@ -520,25 +520,95 @@ object EntityLearningProtocol {
           Object.setPrototypeOf(LearningWebSocket,Parent);LearningWebSocket.prototype=Parent.prototype;
           for(const k of ['CONNECTING','OPEN','CLOSING','CLOSED'])Object.defineProperty(LearningWebSocket,k,{value:Parent[k]});
           window.WebSocket=LearningWebSocket;
+          function statesProxy(s){
+            return new Proxy(s,{
+              ownKeys(t){enumerating=true;queueMicrotask(()=>enumerating=false);return Reflect.ownKeys(t)},
+              get(t,p,r){
+                if(validId(p)&&!enumerating){
+                  recordAccess(p,Reflect.has(t,p));
+                }
+                return Reflect.get(t,p,r)
+              },
+              has(t,p){
+                if(validId(p)&&!enumerating){
+                  recordAccess(p,Reflect.has(t,p));
+                }
+                return Reflect.has(t,p)
+              }
+            })
+          }
+          // The states hub as its reader sees it. A read before the states have loaded says nothing about the
+          // entity, and a reader that goes through every entity, or hears of every change, uses none in particular.
+          function hubProxy(hub){
+            const all=(fn,self,args)=>{const before=enumerating;enumerating=true;try{return fn.apply(self,args)}finally{enumerating=before}};
+            const read=(states,id)=>{if(validId(id)&&!enumerating&&hub.ready)recordAccess(id,states.has(id))};
+            const maps=new WeakMap();
+            const map=states=>{
+              let view=maps.get(states);if(view)return view;
+              const get=id=>{read(states,id);return states.get(id)},has=id=>{read(states,id);return states.has(id)};
+              view=new Proxy(states,{get(t,p){
+                if(p==='get')return get;if(p==='has')return has;
+                const v=Reflect.get(t,p,t);if(typeof v!=='function')return v;
+                return (...args)=>{if(p!=='forEach'){enumerating=true;queueMicrotask(()=>enumerating=false)}return all(v,t,args)};
+              }});
+              maps.set(states,view);return view;
+            };
+            const get=id=>{read(hub.states,id);return hub.get(id)};
+            const subscribe=listener=>hub.subscribe((...args)=>all(listener,undefined,args));
+            return new Proxy(hub,{get(t,p){
+              if(p==='get')return get;if(p==='states')return map(t.states);if(p==='subscribe')return subscribe;
+              const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
+            }});
+          }
+          // Built-in cards on newer Home Assistant versions never read root.hass.states. They take entity states from
+          // the "states" context or, from 2027.1, one at a time from the hub in the "entityStatesHub" context, and
+          // both are fed raw states. Wrapping the contexts' deliveries records those reads.
+          const contextProxies=new WeakMap(),contextCallbacks=new WeakMap(),
+            contextKinds=new Map([['states',statesProxy],['entityStatesHub',hubProxy]]);
+          function contextStates(value,make){
+            try{
+              if(!value||typeof value!=='object'||wrapped.has(value))return value;
+              let proxy=contextProxies.get(value);
+              if(!proxy){proxy=make(value);wrapped.add(proxy);contextProxies.set(value,proxy)}
+              return proxy;
+            }catch(e){return value}
+          }
+          if(typeof window.addEventListener==='function')window.addEventListener('context-request',event=>{
+            try{
+              const make=event&&contextKinds.get(event.context);
+              if(!make||typeof event.callback!=='function')return;
+              const callback=event.callback;
+              let wrapper=contextCallbacks.get(callback);
+              if(!wrapper){
+                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,make),unsubscribe)};
+                contextCallbacks.set(callback,wrapper);
+              }
+              event.callback=wrapper;
+            }catch(e){}
+          },true);
+          // From Home Assistant 2027.1 hass.states is a getter, and hass stays the same object when a state
+          // changes. Replacing it with one proxy would freeze the page's states, so the getter is wrapped instead.
+          const liveGetters=new WeakSet();
+          function setLiveStates(root,h,source){
+            const proxies=new WeakMap();
+            function get(){
+              const s=source.call(h);if(!s||typeof s!=='object')return s;
+              let proxy=proxies.get(s);
+              if(!proxy){proxy=statesProxy(s);wrapped.add(proxy);proxies.set(s,proxy)}
+              return proxy;
+            }
+            liveGetters.add(get);
+            root.hass=Object.defineProperties({},{...Object.getOwnPropertyDescriptors(h),
+              states:{get,enumerable:true,configurable:true}});
+          }
           setInterval(()=>{
             try{
-              const root=document.querySelector('home-assistant'),h=root&&root.hass,s=h&&h.states;
+              const root=document.querySelector('home-assistant'),h=root&&root.hass;
+              const source=h&&(Object.getOwnPropertyDescriptor(h,'states')||{}).get;
+              if(source){if(!liveGetters.has(source)&&source.call(h))setLiveStates(root,h,source);return}
+              const s=h&&h.states;
               if(!root||!h||!s||wrapped.has(s))return;
-              const proxy=new Proxy(s,{
-                ownKeys(t){enumerating=true;queueMicrotask(()=>enumerating=false);return Reflect.ownKeys(t)},
-                get(t,p,r){
-                  if(validId(p)&&!enumerating){
-                    recordAccess(p,Reflect.has(t,p));
-                  }
-                  return Reflect.get(t,p,r)
-                },
-                has(t,p){
-                  if(validId(p)&&!enumerating){
-                    recordAccess(p,Reflect.has(t,p));
-                  }
-                  return Reflect.has(t,p)
-                }
-              });
+              const proxy=statesProxy(s);
               wrapped.add(proxy); root.hass=Object.assign({},h,{states:proxy});
             }catch(e){}
           },1000);
