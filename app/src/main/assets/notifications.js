@@ -27,6 +27,12 @@
   function keep(list) {
     try { if (list.length) window.localStorage.setItem(STORE, JSON.stringify(list.slice(-MAX_HELD))); else window.localStorage.removeItem(STORE); } catch (e) {}
   }
+  // A conversation stops a card's clock. A dashboard loaded anew goes by the time stored here: until `left` from now, or,
+  // while the clock stands still, that long from when the card is back.
+  function keepTime(owned, left) {
+    var time = owned.deadline === null ? {deadlineWall: null, left: left} : {deadlineWall: Date.now() + left, left: null};
+    keep(stored().map(function (entry) { return entry && entry.id === owned.id ? Object.assign({}, entry, time) : entry; }));
+  }
   function forget(id) { keep(stored().filter(function (entry) { return entry && entry.id !== id; })); }
   var unsubscribe = null, rootObserver = null, bodyObserver = null, waitTimer = null, waitPoll = null;
   var stopped = false, ready = false, lit = false, snapshotReceived = false, generation = 0;
@@ -113,8 +119,9 @@
   // nothing on that card may act for what nobody has seen.
   function stale(hold) { return records[hold.id] !== hold.record; }
   // A replacement is a new revision, shown or hidden: old buttons must never act for it.
+  // While Home Assistant is away there is no list to hold a card to: its first one settles that.
   function reconcile(hold) {
-    if (!stale(hold)) return;
+    if (!snapshotReceived || !stale(hold)) return;
     if (!records[hold.id] || hold.actions.length) release(hold.id);
     else if (!presentation || presentation.hold !== hold) revise(hold, records[hold.id]);
   }
@@ -339,19 +346,22 @@
   var holdOrder = 0;
   function hold(intent) {
     if (held.has(intent.id)) return;
-    // A camera a gesture opened is nobody's alert, so it takes no alert's place.
-    var alerts = Array.from(held.values()).filter(function (other) { return !other.local; });
-    while (!intent.local && alerts.length >= MAX_HELD) expire(alerts.shift());
     // The buttons belong to this exact HA record: any later revision under the same id releases them.
     var owned = {id: intent.id, record: records[intent.id], actions: intent.actions || [], image: intent.image, camera: intent.camera, call: intent.call, note: null, order: ++holdOrder, busy: false, timer: null, settle: null, shown: !!intent.shown, local: !!intent.local,
       deadline: intent.restored ? (intent.deadlineWall ? performance.now() + (intent.deadlineWall - Date.now()) : null) : intent.timeout ? intent.receivedAt + intent.timeout * 1000 : null,
       // A quiet delivery is still a card: on a wall panel an arrival nobody sees is worth nothing.
       prominence: levels[intent.prominence] < levels.active ? 'active' : intent.prominence};
     held.set(intent.id, owned);
-    if (!intent.restored && !owned.local) {
+    // Of too many, the least important goes, the oldest among equals: it can be this one, but no card somebody is
+    // talking on. A camera a gesture opened is nobody's alert, so it takes no alert's place.
+    var alerts = Array.from(held.values()).filter(function (other) { return !other.local; });
+    var spare = alerts.filter(function (other) { return !talking(other); }).sort(outranks);
+    for (var extra = alerts.length - MAX_HELD; extra > 0; extra--) expire(spare.shift());
+    if (!held.has(owned.id)) return;
+    if (!owned.local) {
       keep(stored().filter(function (entry) { return entry && entry.id !== owned.id; }).concat([{id: owned.id, prominence: owned.prominence,
         actions: owned.actions, image: owned.image, camera: owned.camera, call: owned.call, deadlineWall: owned.deadline === null ? null : Date.now() + (owned.deadline - performance.now()),
-        message: owned.record.message, title: owned.record.title}]));
+        message: owned.record.message, title: owned.record.title, shown: owned.shown}]));
     }
     if (owned.deadline !== null) {
       var remaining = owned.deadline - performance.now();
@@ -517,12 +527,13 @@
     else ask('talkQuery');
   }
   function endInTime(l) {
+    window.clearTimeout(l.end);
     l.end = window.setTimeout(function () { l.ended = true; dropPlayer(l); arrange(); tellLive(l, false); settle(l); }, LIVE_MS);
   }
   // Talk, on a card whose camera takes sound. The app opens the microphone and carries the voices; this page asks, and
   // shows what the app says. The card, its picture and the lit screen last as long as the conversation, and the
   // conversation no longer than its card is on screen, because Hang up is on it.
-  var talk = null, takesSound = Object.create(null), TALK_SETTLE_MS = 600, TALK_NOTE_MS = 3000;
+  var talk = null, pressedAt = -Infinity, takesSound = Object.create(null), TALK_SETTLE_MS = 600, TALK_NOTE_MS = 3000;
   // A card for a call rings for as long as it is on screen and unanswered, and has Answer from the start.
   var ringTimer = null, RING_EVERY_MS = 3000, ANSWER_MS = 10000;
   var TALK_REFUSED = {muted: ['talk_muted', 'Microphone muted'], busy: ['talk_busy', 'Microphone in use'], hung_up: null, left: null, limit: null};
@@ -579,11 +590,15 @@
     var owned = presentation && presentation.hold, since = owned && (owned.call ? presentation.since : live && live.takes);
     // A button that has just moved under a finger was not what it aimed for.
     if (!since || performance.now() - since < TALK_SETTLE_MS || presentation.dismissing) return;
-    if (talk) { if (talking(owned)) hangUp(); return; }
+    // Nor was the second tap of a double tap meant to hang up, or to talk again.
+    if (performance.now() - pressedAt < TALK_SETTLE_MS || talk && !talking(owned)) return;
+    pressedAt = performance.now();
+    if (talk) { hangUp(); return; }
     if (live && live.ended) { closeLive(); openLive(); if (!live) return; }
     talk = {hold: owned, left: owned.deadline === null ? null : Math.max(0, owned.deadline - performance.now()), connected: false, ending: false, remove: null, caller: ''};
     if (owned.timer !== null) window.clearTimeout(owned.timer);
     owned.timer = owned.deadline = null;
+    keepTime(owned, talk.left);
     if (live) window.clearTimeout(live.end);
     if (owned.call) ask('callAnswer'); else ask('talkStart', {camera: live.camera});
     render();
@@ -621,6 +636,7 @@
     if (over) { release(owned.id); showHeld(); return; }
     if (held.get(owned.id) === owned && left !== null) {
       owned.deadline = performance.now() + left;
+      keepTime(owned, left);
       owned.timer = window.setTimeout(function () { owned.timer = null; expire(owned); }, left);
     }
     if (note) {
@@ -689,7 +705,10 @@
         l.url = picture.url;
       }
       if (l.over) dropPlayer(l);
-      if (l.url || !l.over) {
+      // Whoever talks at the door goes on talking without a picture, and the card asks for one again.
+      var blind = l.over && !l.url;
+      if (!blind || (talking(l.owner.hold) && !l.owner.hold.call)) {
+        if (blind) l.ratio = 0;
         if (picture && !l.playing) l.ratio = picture.width / picture.height;
         arrange(); reportActions();
         if (!l.ended) l.next = window.setTimeout(function () { if (!l.playing) still(l); }, STILL_MS);
@@ -807,7 +826,7 @@
         if (held.has(entry.id) || !Object.prototype.hasOwnProperty.call(levels, entry.prominence)) return;
         remember(entry.id);
         hold({id: entry.id, prominence: entry.prominence, actions: Array.isArray(entry.actions) ? entry.actions : [], image: entry.image, camera: validCamera(entry.camera) ? entry.camera : undefined, call: validCall(entry.call) ? entry.call : undefined,
-          deadlineWall: entry.deadlineWall || null, shown: entry.shown === true, restored: true, receivedAt: performance.now()});
+          deadlineWall: typeof entry.left === 'number' ? Date.now() + entry.left : entry.deadlineWall || null, shown: entry.shown === true, restored: true, receivedAt: performance.now()});
       });
     } else if (event.type !== 'added' && event.type !== 'updated' && event.type !== 'removed') return;
     Object.keys(event.notifications).forEach(function (id) {
