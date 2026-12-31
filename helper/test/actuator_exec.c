@@ -32,7 +32,8 @@ static int failures, checks;
 
 enum fixture { FAST, WEDGE_FIRST, WEDGE_SECOND, SHARED_RELOAD,
     SHARED_BOOTCHIME, SHARED_ACCESSIBILITY, BATTERY_FALLBACK, BATTERY_TIMEOUT,
-    SLOW_INSTALL, FAILED_INSTALL, SCRIPTED_INSTALL, INSTALL_NO_SPACE, INSTALL_SYNC_NO_SPACE,
+    SLOW_INSTALL, FAILED_INSTALL, SCRIPTED_INSTALL, INSTALL_NO_SPACE, INSTALL_STALE_STAGE_NO_SPACE,
+    INSTALL_SYNC_NO_SPACE,
     INSTALL_EARLY_EOF, INSTALL_INTERRUPTED, INSTALL_WRITE_NO_SPACE, INSTALL_WRITE_IO_ERROR,
     VERIFY_REJECTED, VERIFY_UNAVAILABLE, VERIFY_MISSING_VERDICT, VERIFY_WRONG_VERDICT,
     VERIFY_COMPANION_MISSING_VERDICT, VERIFY_STAGE_SLOW, VERIFY_REQUIRE_ROOTS,
@@ -62,7 +63,10 @@ static struct observations *observed;
 int __real_statvfs(const char *path, struct statvfs *space);
 int __wrap_statvfs(const char *path, struct statvfs *space) {
     int rc = __real_statvfs(path, space);
-    if (rc == 0 && mode == INSTALL_NO_SPACE) space->f_bavail = 0;
+    if (rc == 0 && (mode == INSTALL_NO_SPACE ||
+        (mode == INSTALL_STALE_STAGE_NO_SPACE &&
+         access(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk", F_OK) == 0)))
+        space->f_bavail = 0;
     return rc;
 }
 
@@ -721,6 +725,16 @@ static void reasoned_install_replies(void) {
         "reasoned install deadline closes without a false PackageManager result");
     install_request(INSTALL_NO_SPACE, "INSTALLSTREAM2 4\n", NULL, "FAIL NO_SPACE\n", 0,
         "reasoned install identifies insufficient staging headroom before upload");
+    {
+        /* Funnel 1b: a leftover hapaneld-install.apk must be unlinked before statvfs headroom check. */
+        (void)mkdir(HAPANELD_TEST_TMP "/.hapaneld-helper-test", 0700);
+        int sfd = open(HAPANELD_TEST_TMP "/.hapaneld-helper-test/hapaneld-install.apk",
+            O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+        CHECK(sfd >= 0 && write(sfd, "stale", 5) == 5 && close(sfd) == 0,
+            "preplant stale install stage APK before free-space check");
+        install_request(INSTALL_STALE_STAGE_NO_SPACE, "INSTALLSTREAM2 4\n", "APK!", "OK\n", 1,
+            "install unlinks previous hapaneld-install.apk before statvfs free-space check");
+    }
     install_request(INSTALL_SYNC_NO_SPACE, "INSTALLSTREAM2 4\n", "APK!", "FAIL NO_SPACE\n", 0,
         "reasoned install identifies staging sync ENOSPC before invoking PackageManager");
     install_request(FAST, "INSTALLSTREAM2 4\n", "APK", "FAIL UPLOAD_FAILED\n", 0,
