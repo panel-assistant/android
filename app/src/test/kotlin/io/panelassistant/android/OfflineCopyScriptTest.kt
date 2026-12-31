@@ -7,7 +7,7 @@ import org.junit.Test
 class OfflineCopyScriptTest {
     @Test fun `the dashboard finds no service workers and what Home Assistant stored is removed`() {
         assertEquals(
-            """{"offered":false,"workers":["https://ha/add-on/"],"caches":["a-card"],"databases":["icons"]}""",
+            """{"offered":false,"workers":["https://ha/add-on/"],"caches":["a-card","workbox-a-card","workbox-precache-v2-https://ha/add-on/"],"databases":["workbox-expiration","icons"]}""",
             page(framed = false),
         )
     }
@@ -15,7 +15,7 @@ class OfflineCopyScriptTest {
     @Test fun `an add-on's page in a frame keeps its service worker`() {
         assertEquals(
             """{"offered":true,"workers":["https://ha/","https://ha/add-on/"],""" +
-                """"caches":["workbox-precache-v2-https://ha/","file-cache","brands","a-card"],"databases":["workbox-expiration","icons"]}""",
+                """"caches":["workbox-precache-v2-https://ha/","file-cache","brands","a-card","workbox-a-card","workbox-precache-v2-https://ha/add-on/"],"databases":["workbox-expiration","icons"]}""",
             page(framed = true),
         )
     }
@@ -27,7 +27,7 @@ class OfflineCopyScriptTest {
             stdin = """
                 const define=(name,value)=>Object.defineProperty(globalThis,name,{value,configurable:true});
                 let workers=['https://ha/','https://ha/add-on/'],databases=['workbox-expiration','icons'];
-                let stored=['workbox-precache-v2-https://ha/','file-cache','brands','a-card'];
+                let stored=['workbox-precache-v2-https://ha/','file-cache','brands','a-card','workbox-a-card','workbox-precache-v2-https://ha/add-on/'];
                 class Navigator{
                   get serviceWorker(){return {getRegistrations:async()=>workers.map(scope=>({scope,unregister(){workers=workers.filter(it=>it!==scope);}}))};}
                 }

@@ -16,8 +16,9 @@ internal object OfflineCopyScript {
           if(window.top!==window||!workers)return;
           delete Navigator.prototype.serviceWorker;
           workers.getRegistrations().then(all=>all.forEach(worker=>{if(worker.scope===location.origin+'/')worker.unregister();}));
-          caches.keys().then(names=>names.forEach(name=>{if(/^(workbox-|file-cache$|brands$)/.test(name))caches.delete(name);}));
-          indexedDB.deleteDatabase('workbox-expiration');
+          // Workbox uses one expiration database across scopes. Leave it and other workers' caches alone.
+          const frontend=['workbox-precache-v2-'+location.origin+'/','file-cache','brands'];
+          caches.keys().then(names=>names.forEach(name=>{if(frontend.includes(name))caches.delete(name);}));
         }catch(_){}})()
         """.trimIndent()
 }
