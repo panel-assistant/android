@@ -6,36 +6,23 @@ import io.panelassistant.android.AudioPlaybackPreparation
 import io.panelassistant.android.AudioTransfer
 import io.panelassistant.android.Churn
 import io.panelassistant.android.DownloadedAudioRun
-import io.panelassistant.android.assist.wakeword.LoadedWakeWordModel
-import io.panelassistant.android.assist.wakeword.MicroWakeWordModelConfig
 import io.panelassistant.android.assist.wakeword.WakeWordCatalog
-import io.panelassistant.android.assist.wakeword.WakeWordScorer
 import io.panelassistant.android.audio.AudioRecordCaptureDevice
 import io.panelassistant.android.audio.CaptureRoute
-import io.panelassistant.android.audio.FakeMicrophoneSource
 import io.panelassistant.android.audio.FakeRecorder
 import io.panelassistant.android.audio.MIC_READ_DEAD_OBJECT
 import io.panelassistant.android.audio.MicPurpose
 import io.panelassistant.android.audio.MicState
 import io.panelassistant.android.audio.MicrophoneFanOut
-import io.panelassistant.android.audio.MicrophoneForegroundClaims
 import io.panelassistant.android.audio.MicrophonePresence
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.audio.PcmConsumer
 import io.panelassistant.android.audio.PcmFrame
-import io.panelassistant.android.audio.PlaybackActivity
 import io.panelassistant.android.audio.RoomNoiseMonitor
-import io.panelassistant.android.media.AudioPlaybackCoordinator
 import io.panelassistant.android.media.AudioPlaybackRun
-import io.panelassistant.android.media.AudioPlaybackRunFactory
-import io.panelassistant.android.media.StreamedSpeechRun
-import io.panelassistant.android.panelassistant.PanelAssistantTransportConnection
 import io.panelassistant.android.panelassistant.PanelAssistantVoice
-import io.panelassistant.android.panelassistant.PanelAssistantVoiceConfiguration
-import io.panelassistant.android.panelassistant.PanelAssistantVoiceStream
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant
 import io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamPeer
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -92,55 +79,19 @@ class VoiceChurnTest {
         assertTrue("wakes were kept as clips", panel.clipsHandedOver > 0)
     }
 
-    /** The panel's voice as the service wires it, with the microphone, the models and Home Assistant played by the test. */
-    private class Panel(root: File) {
-        private val clock = TestCoroutineScheduler()
-        private val dispatcher = StandardTestDispatcher(clock)
-        private val job = SupervisorJob()
-        private var failure: Throwable? = null
-        private val scope = CoroutineScope(job + dispatcher + CoroutineExceptionHandler { _, error -> failure = error })
+    /** A panel whose days follow one another; the test counts what they leave behind. */
+    private class Panel(root: File) : VoicePanelRig() {
         private val sounds = File(root, "sounds").apply { mkdirs() }
         private val clipFolder = File(root, "clips")
-
-        // --- What the owner sets, and the microphone.
-        private var enabled = true
-        private var word = "okay_nabu"
-        private var ownerMute = false
-        private var presence = MicrophonePresence.PROVEN
-        private var foregroundAllowed = true
-        private var foregroundHeld = false
+        private var nowNs = 0L
+        override fun nowNs() = nowNs
         var clipsHandedOver = 0
             private set
-        private val mic = FakeMicrophoneSource()
-        private var nowNs = 0L
-        private var saying: String? = null
-        private var openModels = 0
-        private val audible = ShortArray(MicrophoneSource.SAMPLES_PER_FRAME) { it.toShort() }
-
-        private fun model(id: String): LoadedWakeWordModel {
-            openModels++
-            return LoadedWakeWordModel(
-                MicroWakeWordModelConfig(
-                    id = id, wakeWord = id, author = "test", website = null, modelFile = "$id.tflite",
-                    trainedLanguages = listOf("en"), version = 2, probabilityCutoff = 0.9f,
-                    featureStepSizeMs = 10, slidingWindowSize = 5, tensorArenaSize = 0,
-                ),
-                object : WakeWordScorer {
-                    private var closed = false
-                    override fun score(samples: ShortArray, count: Int) = if (saying == id) 255 else 0
-                    override fun reset() = Unit
-                    override fun close() {
-                        if (!closed) openModels--
-                        closed = true
-                    }
-                },
-            )
-        }
 
         private fun hear(frames: Int, says: String? = null) {
             saying = says
             repeat(frames) {
-                mic.pushFrame(audible, timestampNs = nowNs)
+                mic.pushFrame(AUDIBLE, timestampNs = nowNs)
                 nowNs += 10_000_000L
             }
             saying = null
@@ -155,127 +106,50 @@ class VoiceChurnTest {
         private var starts: Boolean? = true
         private var playerClosed: () -> Unit = {}
         private var playerSends: (ByteArray, Boolean) -> Unit = { _, _ -> }
-        private val connection = object : PanelAssistantTransportConnection {
-            override suspend fun send(text: String) = Unit
-            override suspend fun receive(timeoutMs: Long): String? = null
-            override suspend fun close() = Unit
-            override suspend fun sendBinary(bytes: ByteArray) = Unit
+        override val player = object : PanelAssistantVoiceStreamPeer {
+            override fun clientId() = "C".repeat(43)
+            override fun open(grant: PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) {
+                playerClosed = closed
+                playerSends = send
+            }
+            override fun receive(frame: ByteArray, text: Boolean) = Unit
+            override fun mute() = Unit
+            override fun unmute() = Unit
+            override fun close() = Unit
         }
-        private val stream = PanelAssistantVoiceStream(
-            object : PanelAssistantVoiceStreamPeer {
-                override fun clientId() = "C".repeat(43)
-                override fun open(grant: PanelAssistantVoiceStreamGrant, closed: () -> Unit, send: (ByteArray, Boolean) -> Unit) {
-                    playerClosed = closed
-                    playerSends = send
-                }
-                override fun receive(frame: ByteArray, text: Boolean) = Unit
-                override fun mute() = Unit
-                override fun unmute() = Unit
-                override fun close() = Unit
-            },
-            requireAcceptance = true,
-        )
-        private lateinit var coordinator: VoiceAssistantCoordinator
-        private val voice: PanelAssistantVoice = PanelAssistantVoice(
-            scope,
-            configuration = {
-                PanelAssistantVoiceConfiguration(true, emptyList(), listOf(word), emptyMap(), coordinator.microphoneStatus())
-            },
-            onAnnouncement = { said ->
-                coordinator.announce(
-                    VoiceAnnouncement(said.url, said.preannounceUrl, said.listenAfter, said.stream, said.message) { stopped ->
-                        answered(said.announceId, stopped)
-                    },
-                )
-            },
-            acceptVoiceStream = { stream.accept(it) },
-        )
-
-        private fun answered(announceId: String, stopped: Boolean) = voice.played(announceId, stopped)
 
         // --- The panel's speaker: a sound plays to its end unless its address says "hold" or "broken".
-        private val playing = PlaybackActivity(now = { nowNs })
         private var asFileIsMade: () -> Unit = {}
-        private val audio = AudioPlaybackCoordinator(
-            object : AudioPlaybackRunFactory {
-                override fun create(url: String): AudioPlaybackRun = DownloadedAudioRun(
-                    url,
-                    createTemp = { File.createTempFile("sound", ".media", sounds).also { asFileIsMade() } },
-                    transfer = object : AudioTransfer {
-                        override fun download(url: String, destination: File) = destination.writeBytes(byteArrayOf(1))
-                        override fun cancel() = Unit
-                        override fun close() = Unit
-                    },
-                    clip = object : AudioClip {
-                        override suspend fun play(file: File) {
-                            if ("hold" in url) awaitCancellation()
-                            if ("broken" in url) throw IOException("cannot play")
-                        }
-                        override fun cancel() = Unit
-                        override suspend fun close() = Unit
-                    },
-                    dispatcher = dispatcher,
-                    preparation = object : AudioPlaybackPreparation {
-                        override suspend fun prepare(source: File, destination: File) = destination.writeBytes(source.readBytes())
-                        override fun cancel() = Unit
-                    },
-                )
-                override fun createStream(streamId: String): AudioPlaybackRun = StreamedSpeechRun(stream, streamId)
-                override fun streamEnded(streamId: String) = stream.ended(streamId)
-                override fun retireStream(streamId: String) = stream.retire(streamId)
-                override suspend fun awaitRetiredOutput() = stream.awaitRetiredOutput()
+        override fun sound(url: String?): AudioPlaybackRun = DownloadedAudioRun(
+            checkNotNull(url),
+            createTemp = { File.createTempFile("sound", ".media", sounds).also { asFileIsMade() } },
+            transfer = object : AudioTransfer {
+                override fun download(url: String, destination: File) = destination.writeBytes(byteArrayOf(1))
+                override fun cancel() = Unit
+                override fun close() = Unit
             },
-            dispatcher,
-            onBusyChanged = { playing.set("announcement", it) },
+            clip = object : AudioClip {
+                override suspend fun play(file: File) {
+                    if ("hold" in url) awaitCancellation()
+                    if ("broken" in url) throw IOException("cannot play")
+                }
+                override fun cancel() = Unit
+                override suspend fun close() = Unit
+            },
+            dispatcher = dispatcher,
+            preparation = object : AudioPlaybackPreparation {
+                override suspend fun prepare(source: File, destination: File) = destination.writeBytes(source.readBytes())
+                override fun cancel() = Unit
+            },
         )
 
-        private val clips = WakeClips(
+        override val clips = WakeClips(
             clipFolder, until = { Long.MAX_VALUE }, versionCode = 1, clock = { nowNs / 1_000_000L }, sync = {},
             configuredOwner = { "home" }, nanoTime = { nowNs },
         ).apply { consentChanged() }
 
-        // --- The thinking sound: what it did, whether it sounds, and whether the panel wants and can play it.
-        val thinkingLog = mutableListOf<String>()
-        private var thinking = false
-        private var thinkingWanted = true
-        private var thinkingPlays = true
-
-        private val conversation = VoiceConversation { nowNs / 1_000_000L }
-        private val state = VoiceStateAuthority()
-        private val claims = MicrophoneForegroundClaims { active ->
-            (foregroundAllowed || !active).also { if (it) foregroundHeld = active }
-        }
-
         init {
-            conversation.waitingChanged = ThinkingSound(
-                wanted = { thinkingWanted },
-                play = { thinkingPlays.also { if (it) thinkingLog += "on" } },
-                stop = { thinkingLog += "off" },
-                onSounding = { playing.set("thinking", it); thinking = it },
-            )::waiting
-            state.setChangeListener { conversation.state(state.current()) }
-            val runner = SatelliteTurnRunner(voice, nanoTime = { clock.currentTime * 1_000_000L }, onEvent = conversation::event)
-            coordinator = VoiceAssistantCoordinator(
-                scope = scope,
-                settings = { VoiceSettings(enabled, listOf(word), emptyMap(), stopWord = true) },
-                microphone = { presence },
-                source = { mic },
-                engineFactory = MicroWakeWordEngineFactory(::model, speechModel = { model("vad") }, speechHolds = { emptySet() }),
-                runnerFactory = { runner },
-                playback = AnnouncementLanePlayback(audio, onStarted = { state.set(VoiceState.RESPONDING) }),
-                foregroundMicrophone = { claims.set("voice", it) },
-                state = state,
-                attention = { _, _ -> conversation.begin() },
-                onMicrophoneStatus = { voice.configurationChanged() },
-                muted = { ownerMute },
-                ownerMuted = { ownerMute },
-                stopWordModel = { model("stop") },
-                // The meter's own end is on the real clock, so here it ends as soon as it is looked at.
-                levelLeaseMs = 0L,
-                wakeClips = clips,
-                voice = voice,
-                playbackActive = playing::gatesWake,
-            )
+            build()
             connect()
             coordinator.start()
             settle()
@@ -285,16 +159,14 @@ class VoiceChurnTest {
             connected = true
             nextId = 2L
             clips.grant(true, "home")
-            voice.open(connection, "session", "https://ha.example")
-            stream.open("session", PanelAssistantVoiceStreamGrant("S".repeat(43), ByteArray(32)))
+            openSession()
             settle()
         }
 
         private fun drop() {
             connected = false
             clips.disconnect()
-            voice.close()
-            stream.close()
+            closeSession()
             settle()
         }
 
@@ -316,7 +188,7 @@ class VoiceChurnTest {
             } else {
                 answer.put("success", true)
             }
-            check(voice.onFrame(answer, HELLO) || stream.onFrame(answer, HELLO)) { "nobody took the answer to $request" }
+            receive(answer)
             return true
         }
 
@@ -326,10 +198,7 @@ class VoiceChurnTest {
         }
 
         private fun say(id: Long, kind: String, vararg fields: Pair<String, Any>) {
-            val event = JSONObject().put("kind", kind)
-            fields.forEach { (name, value) -> event.put(name, value) }
-            val frame = JSONObject().put("id", id).put("type", "event").put("event", event)
-            check(voice.onFrame(frame, HELLO) || stream.onFrame(frame, HELLO)) { "nobody took $frame" }
+            receive(event(id, kind, *fields))
             settle()
         }
 
@@ -810,7 +679,6 @@ class VoiceChurnTest {
     }
 
     private companion object {
-        const val HELLO = 1L
         const val UPLOAD = "/api/panel_assistant/blob/u4lbZp1y6wVKw3ZQx7_3iA"
 
         fun field(owner: Any, name: String): Any? = owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
