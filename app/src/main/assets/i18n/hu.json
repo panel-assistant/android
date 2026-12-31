@@ -11753,6 +11753,16 @@
       "sourceHash": "dc98926a38f72e6a68859603a57e17df4175078d3dfbcacfebb144fe09ad70e4",
       "state": "machine-cross-checked"
     },
+    "configure.wifi.error.password_changed": {
+      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
+      "state": "english-fallback"
+    },
+    "configure.wifi.error.saved_in_android": {
+      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
+      "state": "english-fallback"
+    },
     "configure.wifi.error.scan_failed": {
       "text": "Nem sikerült Wi-Fi-hálózatokat keresni.",
       "sourceHash": "b677c437d145d3164ac581156172d2bb12d8dccf427c91d2327a148fff3adb4a",
@@ -11907,6 +11917,11 @@
       "text": "A Wi-Fi állapota nem olvasható.",
       "sourceHash": "035faab6d7dabfb6d7ed19889b0f764b5f717f280c8a7cb4bc2c6c0eb6047f08",
       "state": "machine-cross-checked"
+    },
+    "configure.wifi.suggestion": {
+      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
+      "state": "english-fallback"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

@@ -223,6 +223,10 @@
 
   function pollJoin(token, ssid, isSuggestion, netId, added) {
     var deadline = Date.now() + JOIN_TIMEOUT_MS;
+    var timeoutText = isSuggestion
+      ? i18nText("configure.wifi.suggestion", "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.")
+      : i18nText("configure.wifi.error.timeout", "Timed out waiting for Wi-Fi to connect.");
+    if (isSuggestion) statusEl.textContent = timeoutText;
     function step() {
       if (token !== runToken) return Promise.resolve();
       return ask("wifi.status", { net_id: netId }).then(function (st) {
@@ -256,7 +260,7 @@
             if (f && f.connected === true) {
               // Still connected (e.g. previous network A or redacted SSID during slow DHCP):
               // preserve live Wi-Fi without calling /forget, and warn instead of falsely reporting success.
-              showNotice("warning", i18nText("configure.wifi.error.timeout", "Timed out waiting for Wi-Fi to connect."));
+              showNotice("warning", timeoutText);
               return;
             }
             var explicitlyDisconnected = f && f.connected === false &&
@@ -264,7 +268,7 @@
             var cleanup = explicitlyDisconnected ? forgetAdded(isSuggestion, netId, added) : Promise.resolve();
             return cleanup.then(function () {
               if (token !== runToken) return;
-              showNotice("warning", i18nText("configure.wifi.error.timeout", "Timed out waiting for Wi-Fi to connect."));
+              showNotice("warning", timeoutText);
             });
           });
         }
@@ -321,6 +325,9 @@
         showNotice("action_needed", i18nText("configure.wifi.error.invalid_password", "Wi-Fi passwords must be 8 to 63 characters."));
       } else if (err === "unsupported_security") {
         showNotice("warning", i18nText("configure.wifi.error.unsupported_security", "This network's security type is not supported on this panel."));
+      } else if (err === "saved_in_android") {
+        showNotice("action_needed", i18nText("configure.wifi.error.saved_in_android", "This network is saved in Android. Open Android’s Wi-Fi settings to join it."),
+          needsPassword(security) ? i18nText("configure.wifi.error.password_changed", "If the password changed, edit the saved network there and enter the new password.") : "");
       } else if (err === "suggestions_disallowed") {
         showNotice("action_needed", i18nText("configure.wifi.error.suggestions_disallowed", "Wi-Fi suggestions are disallowed for Panel Assistant. Join from Android's Wi-Fi settings instead."));
       } else if (err === "wifi_enable_failed") {

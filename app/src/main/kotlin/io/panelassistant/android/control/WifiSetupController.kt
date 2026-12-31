@@ -126,6 +126,9 @@ internal enum class WifiForgetOutcome {
     FAILED,
 }
 
+/** The legacy snapshot identifies existing entries without retaining Android's saved credentials. */
+internal data class SavedWifiNetwork(val id: Int, val quotedSsid: String?, val security: WifiSecurity)
+
 /** Platform boundary for Wi-Fi scan/join operations; real Android impl uses [WifiManager]. */
 internal interface WifiSetupPlatform {
     val sdkInt: Int
@@ -135,7 +138,7 @@ internal interface WifiSetupPlatform {
     fun startScan(): Boolean
     /** Throws [SecurityException] when scan results are permission-restricted. */
     fun scanResults(): List<WifiRawScanEntry>
-    fun configuredNetworkIds(): Set<Int>?
+    fun configuredNetworks(): List<SavedWifiNetwork>?
     /** Returns the created network ID (>= 0), or -1 on failure. Never persists or logs password. */
     fun addLegacyNetwork(request: WifiJoinRequest): Int
     fun enableAndReconnect(netId: Int): Boolean
@@ -221,13 +224,14 @@ internal class WifiSetupController(
             if (caps.sdkInt == ANDROID_10_SDK) {
                 return joinWithSuggestion(request)
             }
-            val preExistingIds = runCatching { platform.configuredNetworkIds() }.getOrNull()
+            val saved = runCatching { platform.configuredNetworks() }.getOrNull()
             val netId = runCatching { platform.addLegacyNetwork(request) }.getOrDefault(-1)
             if (netId < 0) {
-                return WifiJoinOutcome.Failed("add_network_failed")
+                val exists = saved?.any { it.quotedSsid == quoteWpaString(request.ssid) && it.security == request.security }
+                return WifiJoinOutcome.Failed(if (exists == true) "saved_in_android" else "add_network_failed")
             }
             // Only mark as session-owned when pre-existing IDs were readable and did not contain netId.
-            val added = preExistingIds != null && netId !in preExistingIds
+            val added = saved != null && saved.none { it.id == netId }
 
             // Arm the auth-error monitor only right before enableAndReconnect so any live
             // ERROR_AUTHENTICATING broadcast from a prior network during Wi-Fi enable or
@@ -627,9 +631,17 @@ private class AndroidWifiSetupPlatform(
 
     @SuppressLint("MissingPermission") // The caller catches a refusal and then never treats the network as its own.
     @Suppress("DEPRECATION")
-    override fun configuredNetworkIds(): Set<Int>? {
+    override fun configuredNetworks(): List<SavedWifiNetwork>? {
         val list = wifiManager()?.configuredNetworks ?: return null
-        return list.mapTo(hashSetOf()) { it.networkId }
+        return list.map { network ->
+            val security = when {
+                network.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.WPA_PSK) -> WifiSecurity.WPA2
+                network.allowedKeyManagement.get(WifiConfiguration.KeyMgmt.NONE) &&
+                    network.wepKeys.none { it != null } -> WifiSecurity.OPEN
+                else -> WifiSecurity.UNSUPPORTED
+            }
+            SavedWifiNetwork(network.networkId, network.SSID, security)
+        }
     }
 
     @Suppress("DEPRECATION")

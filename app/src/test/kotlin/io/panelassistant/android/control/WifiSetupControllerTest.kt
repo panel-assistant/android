@@ -18,6 +18,7 @@ internal class FakeWifiSetupPlatform(
     var scanThrowsSecurity: Boolean = false
     var rawScans: List<WifiRawScanEntry> = emptyList()
     var configuredIds: MutableSet<Int>? = mutableSetOf(0, 1)
+    var savedNetwork: SavedWifiNetwork? = null
     var nextNetId: Int = 2
     var addNetworkOverride: ((WifiJoinRequest) -> Int)? = null
     var addSuggestionOverride: ((WifiJoinRequest) -> WifiSuggestionOutcome)? = null
@@ -84,7 +85,9 @@ internal class FakeWifiSetupPlatform(
         return rawScans
     }
 
-    override fun configuredNetworkIds(): Set<Int>? = configuredIds?.toSet()
+    override fun configuredNetworks(): List<SavedWifiNetwork>? = configuredIds?.map { id ->
+        savedNetwork?.takeIf { it.id == id } ?: SavedWifiNetwork(id, null, WifiSecurity.UNSUPPORTED)
+    }
 
     override fun addLegacyNetwork(request: WifiJoinRequest): Int {
         addedRequests += request
@@ -275,6 +278,26 @@ class WifiSetupControllerTest {
         assertEquals(0, platform.activeMonitors)
         // Second forget is idempotent/not-owned and does not remove again.
         assertEquals(WifiForgetOutcome.NOT_OWNED, controller.forget(6))
+    }
+
+    @Test fun refusedJoinOnlyNamesAnExactSavedNetworkAndNeverTakesOwnership() {
+        val platform = FakeWifiSetupPlatform(sdkInt = 28).apply {
+            savedNetwork = SavedWifiNetwork(1, "\"Home\"", WifiSecurity.OPEN)
+            addNetworkOverride = { -1 }
+        }
+        val controller = WifiSetupController(platform)
+        val generic = WifiJoinOutcome.Failed("add_network_failed")
+        val home = WifiJoinRequest("Home", WifiSecurity.OPEN, "")
+        assertEquals(generic, controller.join(WifiJoinRequest("Home ", WifiSecurity.OPEN, "")))
+        assertEquals(generic, controller.join(WifiJoinRequest("Home", WifiSecurity.WPA2, "passphrase1")))
+        assertEquals(WifiJoinOutcome.Failed("saved_in_android"), controller.join(home))
+        platform.configuredIds = null
+        assertEquals(generic, controller.join(home))
+        assertEquals(WifiForgetOutcome.NOT_OWNED, controller.forget(1))
+        assertTrue(platform.enabledNetIds.isEmpty())
+        assertTrue(platform.removedNetIds.isEmpty())
+        assertEquals(0, platform.activeMonitors)
+        controller.close()
     }
 
     @Test fun reusedPreExistingNetworkIdIsNeverMarkedAddedOrForgotten() {
