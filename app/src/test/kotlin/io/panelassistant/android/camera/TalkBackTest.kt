@@ -5,6 +5,9 @@ import io.panelassistant.android.audio.MicPurpose
 import io.panelassistant.android.audio.MicState
 import io.panelassistant.android.audio.MicrophoneSource
 import io.panelassistant.android.camera.CameraRtspServerTest.Client
+import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
@@ -398,7 +401,10 @@ class TalkBackTest {
             servers.single().setSoundServed(false)
             caller.awaitEnd()
         }
-        assertTrue("nothing listens", runCatching { Client(port).close() }.exceptionOrNull() is java.io.IOException)
+        // The system keeps a closed port open until the thread that waited on it has woken.
+        await("the port to refuse") {
+            runCatching { Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 500) } }.exceptionOrNull() is ConnectException
+        }
         servers.single().setSoundServed(true)
         val again = requireNotNull(servers.single().boundPort)
         Client(again).use { it.open(again, 1, 2, address = "intercom") }

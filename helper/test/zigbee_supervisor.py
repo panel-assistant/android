@@ -937,17 +937,24 @@ def replacement_wedged_custodian_timeout(fixture):
     assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "replacement requires the exact installed helper path"
     fixture.takeover()
     staged_sha = fixture.stage_replacement()
+    with connection(fixture.address) as wire:
+        assert send(wire, "PING") == "OK"
+        old_worker = wait_for(fixture.socket_worker, "could not identify the worker before replacement")
+    custodian = wait_for(fixture.custodian, "could not identify the independent custodian")
+    # The stall timeout runs from the stop and the kill grace from the request, so nothing slow goes in between.
     started = time.monotonic()
-    custodian = stop_custodian(fixture)
+    signal_process(custodian, signal.SIGSTOP)
     try:
-        request_replacement_and_wait_worker_exit(fixture, staged_sha)
-        wait_for(lambda: fixture.socket_ready(timeout=0.2),
-                 "helper did not recover after wedged custodian handback timeout", seconds=6.5)
+        request_replacement(fixture, staged_sha)
+        wait_for(lambda: process_state(old_worker) is None, "old socket worker did not exit after GUARDRETIRE")
+        wait_for(lambda: process_state(custodian) is None, "wedged custodian was not killed")
         elapsed = time.monotonic() - started
         assert elapsed >= 3.5, f"wedged custodian was killed before kill grace ({elapsed:.2f}s)"
         assert elapsed < STALL_SECONDS - 0.25, (
             f"wedged custodian relied on stall timeout instead of handback kill grace ({elapsed:.2f}s)"
         )
+        wait_for(lambda: fixture.socket_ready(timeout=0.2),
+                 "helper did not recover after wedged custodian handback timeout")
         assert fixture.owner.poll() is None, "supervisor exited after wedged custodian timeout"
         assert request(fixture.address, "BUILDID") == f"BUILDID {OLD_BUILD_ID}", (
             "helper was replaced after wedged custodian timeout"
