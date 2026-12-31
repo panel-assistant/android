@@ -107,6 +107,10 @@ class NavbarController(
     private val overlayRoot: RootShell = Su,
     // How a physical mode change reaches the main thread; a JVM test runs it inline to see the windows added.
     private val postModeToMain: ((Runnable) -> Boolean)? = null,
+    // Test seams for strip tap replay over other apps; production defaults to accessibility-first replay
+    // gated on Android's pre-draw + next-frame window relayout.
+    private val stripTap: ((Float, Float) -> Unit)? = null,
+    private val awaitStripUntouchable: ((View, () -> Unit, () -> Unit) -> () -> Unit)? = null,
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val main = Handler(Looper.getMainLooper())
@@ -127,6 +131,17 @@ class NavbarController(
     private var bar: View? = null      // the visible button row
     private var hideAfterMs = AUTO_HIDE_MS
     private var strip: View? = null    // the swipe-reveal edge trigger (Swipe-reveal mode only)
+    private val stripReplay = StripTapReplay(
+        wm = wm,
+        main = main,
+        postToMain = { task -> postModeToMain?.invoke(task) ?: main.post(task) },
+        isActiveStrip = { edge -> !isClosed() && strip === edge && appliedMode == MODE_SWIPE },
+        swipeMinPx = { dp(SWIPE_MIN_DP) },
+        onSwipeUp = ::reveal,
+        submitReplay = ::submitNavWork,
+        performTap = { x, y -> stripTap?.invoke(x, y) ?: NavActions.replayStripTap(appCanSu, x, y, allowSuFallback) },
+        awaitUntouchable = awaitStripUntouchable,
+    )
     private var brightLabel: TextView? = null  // live brightness % (wide panels only)
     private var volLabel: TextView? = null     // live volume % (wide panels only)
     private var volReceiver: BroadcastReceiver? = null  // refreshes volLabel on external volume changes
@@ -808,53 +823,7 @@ class NavbarController(
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         }
-        // Consume the whole gesture (return true for all events) so the dashboard WebView doesn't
-        // receive partial swipes — returning false on MOVE previously let an off-screen-origin swipe-up
-        // scroll the dashboard while also revealing the bar. Touches above the strip still pass through
-        // normally (they're outside this window's bounds).
-        // Reveal is gated on a genuine upward swipe (≥ SWIPE_MIN_DP travel) so taps don't accidentally
-        // pop the bar up. Taps consumed by the strip are re-injected through root or accessibility: the
-        // strip is briefly flagged FLAG_NOT_TOUCHABLE so the tap reaches the app behind it rather than
-        // looping back to the strip itself.
-        var downX = 0f; var downY = 0f; var swiped = false
-        val tapToken = AtomicLong()
-        edge.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; swiped = false
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (!swiped && downY - e.rawY >= dp(SWIPE_MIN_DP)) { swiped = true; reveal() }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (!swiped) {
-                        val x = downX.toInt(); val y = downY.toInt()
-                        val token = tapToken.incrementAndGet()
-                        // Pause strip touchability so the re-injected tap routes to the window behind
-                        // instead of back to the strip. Restored after the routed tap completes.
-                        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                        runCatching { wm.updateViewLayout(edge, lp) }
-                        submitNavWork(
-                            action = { NavActions.tap(appCanSu, x.toFloat(), y.toFloat(), allowSuFallback) },
-                            finish = {
-                                if (!isClosed() && tapToken.get() == token) {
-                                    main.post {
-                                        if (!isClosed() && tapToken.get() == token && strip === edge && mode == MODE_SWIPE) {
-                                            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                                            runCatching { wm.updateViewLayout(edge, lp) }
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                    }
-                    true
-                }
-                else -> true
-            }
-        }
+        stripReplay.attach(edge, lp)
         // A switch or screen reader cannot swipe: the strip is its button for the bar.
         exposeAsButton(edge, R.string.nav_show) { reveal(ACCESSIBLE_HIDE_MS) }
         try {
@@ -916,6 +885,7 @@ class NavbarController(
     }
 
     private fun removeStrip() {
+        stripReplay.cancel()
         strip?.let { runCatching { wm.removeView(it) } }
         strip = null
     }

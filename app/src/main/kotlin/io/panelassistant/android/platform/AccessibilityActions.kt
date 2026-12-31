@@ -1,5 +1,12 @@
 package io.panelassistant.android.platform
 
+/**
+ * Outcome of an accessibility tap attempt, distinguishing a gesture Android never accepted (safe to fall
+ * back to another route) from one Android accepted and may already have injected (must never be sent a
+ * second time via another route).
+ */
+enum class AccessibilityTapResult { COMPLETED, SUBMITTED_UNCONFIRMED, NOT_DISPATCHED }
+
 /** Optional accessibility-service boundary for global navigation, gesture injection and screen capture. */
 interface AccessibilityActions {
     /** Whether the service is connected now, so [back] and [recents] can act. */
@@ -19,6 +26,14 @@ interface AccessibilityActions {
 
     /** Inject and complete a tap at device-pixel coordinates. */
     fun tap(x: Int, y: Int): Boolean
+
+    /** Inject a tap and report whether Android accepted it. Default is fail-safe against double-send:
+     *  a connected implementation returning false from [tap] is treated as [AccessibilityTapResult.SUBMITTED_UNCONFIRMED]. */
+    fun tapDispatch(x: Int, y: Int): AccessibilityTapResult = when {
+        !connected() -> AccessibilityTapResult.NOT_DISPATCHED
+        tap(x, y) -> AccessibilityTapResult.COMPLETED
+        else -> AccessibilityTapResult.SUBMITTED_UNCONFIRMED
+    }
 
     /** Whether [screenshot] can work now: the service is connected on Android 11 or later and its
      *  connection holds the screenshot capability ([accessibilityScreenshotGranted]). */
