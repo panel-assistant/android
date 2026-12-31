@@ -299,7 +299,6 @@ internal object BundledHelperShellFixtures {
             """.trimIndent() + "\n", 755)
             // A sync that kills its caller with SIGKILL, as BoundedLaunch's destroyForcibly or the app's death
             // does, the first time the shell condition in kill-on-sync holds. Tests put stubbin first on PATH.
-            val realSync = runCommand("command -v sync").output.trim()
             File(root, "stubbin").mkdirs()
             writeExecutable(File(root, "stubbin/sync"), """
                 #!/bin/bash
@@ -307,7 +306,6 @@ internal object BundledHelperShellFixtures {
                 if [ -f "${dollar}marker" ] && bash -c "${dollar}(cat "${dollar}marker")"; then
                   rm -f "${dollar}marker"; kill -9 "${dollar}PPID"; exit 0
                 fi
-                exec '$realSync'
             """.trimIndent() + "\n", 755)
             writeExecutable(File(root, "system/bin/mount"), """
                 #!/bin/sh
