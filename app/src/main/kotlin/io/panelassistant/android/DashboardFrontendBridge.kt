@@ -111,6 +111,8 @@ internal class DashboardFrontendBridge(
         fun onNotificationActions(bounds: Pair<Double, Double>?) {}
         /** Someone is watching a camera or on a call, so the screen stays on. */
         fun onCameraWatched(watched: Boolean) {}
+        /** Somebody is talking hands-free, so nobody needs to touch the page for it to stay. */
+        fun onConversing() {}
         /** The screen is lit, as the renderer last saw it. */
         fun screenAwake(): Boolean = true
         fun openConfigScreen()
@@ -822,6 +824,7 @@ internal class DashboardFrontendBridge(
     private val renewScreenDelay = object : Runnable {
         override fun run() {
             PanelNotificationRuntime.watched()
+            if (WatchedCamera.CONVERSATION in watched) host.onConversing()
             main.postDelayed(this, SCREEN_DELAY_RENEWAL_MS)
         }
     }

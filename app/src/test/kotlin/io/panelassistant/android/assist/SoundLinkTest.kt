@@ -412,6 +412,17 @@ class SoundLinkTest {
         assertFalse(panel.watched)
     }
 
+    @Test fun `the page is not left for the home dashboard while it lasts`() = runTest {
+        val panel = Panel(this)
+        panel.dial()
+        SystemClock.advanceSensorTest(5 * 60_000)
+        assertTrue("a call counts as use up to its last seconds", SystemClock.elapsedRealtime() - panel.usedAt <= 2_000)
+        panel.hangUp()
+        val hungUp = panel.usedAt
+        SystemClock.advanceSensorTest(60_000)
+        assertEquals("the delay runs from there", hungUp, panel.usedAt)
+    }
+
     // ---- from Home Assistant's own camera dialog -----------------------------------------------------------
 
     @Test fun `the dialog is offered the panel's microphone only where the panel has one to send`() = runTest {
@@ -535,6 +546,7 @@ class SoundLinkTest {
         var playback: suspend () -> Unit = {}
         var connects: suspend () -> AssistSocket? = { Socket().also { socket = it } }
         var watched = false
+        var usedAt = 0L
         var pages = 0
         lateinit var hidden: Hidden
         lateinit var socket: Socket
@@ -615,6 +627,7 @@ class SoundLinkTest {
                     "currentWeb" -> web
                     "soundLink" -> link
                     "onCameraWatched" -> { watched = args[0] as Boolean; null }
+                    "onConversing" -> { usedAt = SystemClock.elapsedRealtime(); null }
                     "nativeAssist", "hasVoiceSettings", "getHasSplashscreen" -> false
                     else -> null
                 }
