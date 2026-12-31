@@ -36,6 +36,7 @@ class EntityBlockedScanTest {
     @Test fun firstEnableWithoutCountWaitsForTheCompleteScan() = runIsolated("fresh-complete")
     @Test fun firstEnableWithoutCountHonorsNonIgnorableBlocks() = runIsolated("fresh-blocked")
     @Test fun pinDuringBlockPreservesPreviouslyProtectedIds() = runIsolated("pin")
+    @Test fun pinBeyondLimitRollsBackDuringBlockedScan() = runIsolated("pin-limit")
 
     class Scenario(private val dir: File, private val scenario: String) : Runnable {
         @Volatile private var cards = """{"type":"entity","entity":"light.old"}"""
@@ -95,6 +96,27 @@ class EntityBlockedScanTest {
             assertEquals(!blocked, config.dashboardEntityLearningApplied)
             assertEquals(!blocked, config.dashboardEntityFilterEnabled)
             assertEquals("settled subscription", expected, config.dashboardEntityFilterIds)
+        }
+
+        private fun pinAtLimit() {
+            assertTrue(manager.setEnabled(true))
+            settle()
+            cards = mixed
+            assertTrue(manager.syncNow())
+            assertTrue(settle().getBoolean("automatic_activation_blocked"))
+            val installed = (listOf("light.old") + List(EntityFilterProtocol.MAX_ENTITY_IDS - 1) { "sensor.s$it" }).sorted()
+            assertTrue(config.commitDashboardEntitySubscription(true, installed, applied = true))
+            // A pin already covered by the full selection still fits.
+            manager.setOverride("light.old", "pinned", false)
+            assertEquals(installed, config.dashboardEntityFilterIds)
+            val rejected = runCatching { manager.setOverride("sensor.extra", "pinned", false) }.exceptionOrNull()
+            assertEquals("a blocked pin must not overflow the renderer", installed.size, config.dashboardEntityFilterIds.size)
+            assertTrue(rejected is IllegalArgumentException)
+            assertTrue(config.dashboardEntityFilterEnabled)
+            assertEquals(installed, config.dashboardEntityFilterIds)
+            assertEquals(mapOf("light.old" to "pinned"), config.dashboardEntityOverrides)
+            val row = JSONObject(manager.entitiesJson("sensor.extra", "all", 1, 0)).getJSONArray("items").getJSONObject(0)
+            assertFalse("the rejected pin must also roll back in the store", row.getBoolean("pinned"))
         }
 
         private fun pin() {
@@ -181,6 +203,7 @@ class EntityBlockedScanTest {
                     "fresh-complete" -> enable(count = false, blocked = false)
                     "fresh-blocked" -> enable(count = false, blocked = true)
                     "pin" -> pin()
+                    "pin-limit" -> pinAtLimit()
                     else -> error(scenario)
                 }
             } finally {
