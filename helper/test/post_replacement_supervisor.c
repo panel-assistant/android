@@ -483,6 +483,71 @@ static void test_supervisor_starts_in_guard_hold_after_reboot_with_armed_manifes
     stop_supervisor(supervisor);
 }
 
+static void test_unreadable_boot_id_preserves_apks_and_worker_hold(void) {
+    static const char same_boot[] = "123e4567-e89b-12d3-a456-426614174000";
+    /* Part A: an unreadable boot_id during startup hold must NOT delete same-boot APKs. */
+    char a_sha[65], b_sha[65];
+    reach_prepared_at(100000, a_sha, b_sha);
+    guard_test_set_now_ms(0);
+    (void)unlink(BOOT_FILE);
+    guard_test_drop_runtime();
+
+    pid_t supervisor = spawn_supervisor(0);
+    int alive = wait_for_pong(2500) == 0;
+    CHECK(alive,
+        "supervised helper starts in hold when boot_id is unreadable\n");
+    if (alive) {
+        char cmd[512], reply[512];
+        CHECK(send_cmd("GUARDSTATUS", reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD record\n") == 0,
+            "unreadable boot_id reports Guard HOLD record (got %s)\n", reply);
+        CHECK(access(CUSTODY "/a.apk", F_OK) == 0 && access(CUSTODY "/b.apk", F_OK) == 0,
+            "failed boot_id read does not delete same-boot Guard APKs\n");
+        /* Restore original same-boot ID and respawn worker: inherited parent hold must stay. */
+        write_file_mode(BOOT_FILE, same_boot, sizeof same_boot - 1, 0600);
+        pid_t worker_before = find_socket_worker_pid(supervisor);
+        CHECK(worker_before > 1 && kill(worker_before, SIGKILL) == 0 &&
+              wait_for_pid_exit(worker_before, 2000) == 0,
+            "worker killed before boot_id recovery exits cleanly (pid=%ld)\n",
+            (long)worker_before);
+        CHECK(wait_for_pong(3500) == 0,
+            "supervisor respawns worker after boot_id becomes readable\n");
+        snprintf(cmd, sizeof cmd, "GUARDACTION %s 7 FINALIZE", SESSION);
+        CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD startup\n") == 0,
+            "respawned worker preserves parent Guard hold on manifest after boot_id recovery (got %s)\n",
+            reply);
+    }
+    stop_supervisor(supervisor);
+
+    /* Part B: same-boot draft where boot_id recovers before worker respawn must stay held. */
+    setup();
+    prepare();
+    (void)unlink(BOOT_FILE);
+    guard_test_drop_runtime();
+
+    supervisor = spawn_supervisor(0);
+    alive = wait_for_pong(2500) == 0;
+    CHECK(alive, "supervised helper starts in hold for draft with unreadable boot_id\n");
+    if (alive) {
+        char cmd[512], reply[512];
+        write_file_mode(BOOT_FILE, same_boot, sizeof same_boot - 1, 0600);
+        pid_t worker_before = find_socket_worker_pid(supervisor);
+        CHECK(worker_before > 1 && kill(worker_before, SIGKILL) == 0 &&
+              wait_for_pid_exit(worker_before, 2000) == 0,
+            "draft worker killed before boot_id recovery exits cleanly (pid=%ld)\n",
+            (long)worker_before);
+        CHECK(wait_for_pong(3500) == 0,
+            "supervisor respawns draft worker after boot_id becomes readable\n");
+        snprintf(cmd, sizeof cmd, "GUARDCANCEL %s 1", SESSION);
+        CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD startup\n") == 0,
+            "respawned worker preserves parent Guard hold on draft after boot_id recovery (got %s)\n",
+            reply);
+    }
+    stop_supervisor(supervisor);
+}
+
 static void test_supervisor_still_exits_on_owner_lock_contention(void) {
     setup();
     pid_t contender = spawn_supervisor(1);
@@ -563,6 +628,7 @@ int main(void) {
     test_adopted_supervisor_ticks_guard_after_adoption();
     test_supervisor_starts_in_guard_hold_after_reboot_with_draft();
     test_supervisor_starts_in_guard_hold_after_reboot_with_armed_manifest();
+    test_unreadable_boot_id_preserves_apks_and_worker_hold();
     test_supervisor_still_exits_on_owner_lock_contention();
     test_guardstream_does_not_hold_custody_flock_during_upload();
     guard_test_reset();

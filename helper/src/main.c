@@ -361,6 +361,10 @@ static int open_main_listener(int may_retire_replaced) {
     return sfd;
 }
 
+/* Set by run_lifecycle when supervised startup enters Guard hold; inherited across
+ * worker forks/respawns so a worker cannot clear hold while the parent skips Guard ticks. */
+static int guard_startup_hold;
+
 static int run_daemon(
         int argc,
         char **argv,
@@ -368,7 +372,7 @@ static int run_daemon(
         int listener) {
     int sfd = listener;
     signal(SIGPIPE, SIG_IGN);   // a dead subscriber's socket must not kill the daemon
-    if (!replacement_nonce && guard_maintenance_init() != 0)
+    if (!replacement_nonce && !guard_startup_hold && guard_maintenance_init() != 0)
         fprintf(stderr, "hapaneld-helper guard maintenance recovery is in fail-closed hold\n");
     input_init();
     gpio_init();
@@ -475,15 +479,18 @@ static void lifecycle_idle(int recovery) {
 static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, int supervised, int secondary) {
     if (geteuid() != 0) return 1;
     sysexec_set_lifecycle_owner(1);
+    guard_startup_hold = 0;
     if (supervised && !replacement_nonce) {
         int guard_init = guard_maintenance_init();
         if (guard_init < 0) return 1;
-        if (guard_init > 0)
+        if (guard_init > 0) {
+            guard_startup_hold = 1;
             fprintf(stderr, "hapaneld-helper guard maintenance recovery is in fail-closed hold\n");
+        }
     }
     if (supervised) guard_maintenance_set_supervisor_owner();
     int may_retire_replaced = !secondary && supervised && replacement_nonce == NULL &&
-        guard_maintenance_replacement_safe() == 0;
+        !guard_startup_hold && guard_maintenance_replacement_safe() == 0;
 #ifdef HAPANELD_TEST_ALLOW_STALE_OWNER_RETIREMENT
     if (!secondary) may_retire_replaced = 1;
 #endif

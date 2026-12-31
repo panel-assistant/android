@@ -1597,12 +1597,14 @@ int acquire_owner_lock(int dir) {
  * b-primary.db, settings.v2, and the plan/journal records so Guard stays in fail-closed hold. */
 static void reclaim_prior_boot_artifacts_at(int dir) {
     if (!namespace_has_only_known_names(dir)) return;
+    char boot[65];
+    if (current_boot_nonce(boot) != 0) return;
     guard_plan plan;
     int raw_manifest = load_plan_at(dir, GUARD_MANIFEST, &plan);
-    int prior_boot = raw_manifest == 1 && !plan_boot_is_current(&plan);
+    int prior_boot = raw_manifest == 1 && strcmp(plan.boot, boot) != 0;
     if (!prior_boot && raw_manifest == 0) {
         int raw_draft = load_plan_at(dir, GUARD_DRAFT, &plan);
-        prior_boot = raw_draft == 1 && !plan_boot_is_current(&plan);
+        prior_boot = raw_draft == 1 && strcmp(plan.boot, boot) != 0;
     }
     if (!prior_boot) return;
     static const char *const resumeless[] = {
