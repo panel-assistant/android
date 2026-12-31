@@ -16,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -25,6 +26,8 @@ import org.junit.Test
  * Per-JVM loopback addresses keep other responder tests' advertisers from ever counting these services.
  */
 class MdnsOwnAdbSerialResponderTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     @Test fun ownAdbAnnouncementReachesTxtAndHealthWhileForeignAndInvalidOnesNeverDo() {
         val panel = "adb-serial-test-panel-$RUN"
         val serial = "TESTSERIAL1$RUN"

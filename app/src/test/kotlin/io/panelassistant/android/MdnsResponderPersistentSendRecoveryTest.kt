@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -25,6 +26,8 @@ import org.junit.Test
  * JmDNS browser. One test per class, so the slow responder tests spread across test forks.
  */
 class MdnsResponderPersistentSendRecoveryTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     @Test fun persistentFailedResponseSendRecoversAfterCompletedTeardown() {
         val remainingFailures = AtomicInteger(0)
         val failedSends = CountDownLatch(2)

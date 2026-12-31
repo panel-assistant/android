@@ -8,10 +8,13 @@ import java.net.InetAddress
 import javax.jmdns.JmDNS
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Rule
 import org.junit.Test
 
 /** One TXT entry holds 255 bytes; JmDNS answers a longer one by publishing no entries at all. */
 class MdnsLongPanelNameResponderTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     @Test fun aLongNameIsShortenedAndEveryOtherKeyStillArrives() {
         val panel = "long-name-test-panel-$RUN"
         val advertiser = MdnsAdvertiser(
