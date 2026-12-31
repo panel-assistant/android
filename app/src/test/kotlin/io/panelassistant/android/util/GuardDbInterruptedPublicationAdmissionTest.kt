@@ -249,6 +249,7 @@ object GuardDbPublishCutMain {
         settingsAuthorityBytes = 3L,
         settingsAuthoritySha256 = "c".repeat(64),
         securityAuthorityEpoch = 42L,
+        hardened = true,
         httpPort = 8888,
     )
 
