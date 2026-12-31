@@ -398,6 +398,22 @@ class DashboardPageCameraTest {
         assertEquals("a minute into the call", CALL_GOES_ON, panel.seen())
     }
 
+    @Test fun idleReturnWaitsUntilAfterTheCall() {
+        rig.homeResolved("dashboard-home")
+        rig.config.edit { putInt("dashboard_idle_return_min", 2) }
+        rig.homeChoice.startIdleReturn()
+        inACall()
+        val before = rig.navigations
+        pass(190 * SECOND)
+        assertEquals("still on the call page", 0L, rig.navigations - before)
+
+        cameras.setInUse(false)
+        pass(90 * SECOND)
+        assertEquals("inside the delay after the call", 0L, rig.navigations - before)
+        pass(110 * SECOND)
+        assertEquals("back home after the delay", 1L, rig.navigations - before)
+    }
+
     /** A page with the camera open, on a call it was granted. */
     private fun inACall() {
         val call = asks(VIDEO)

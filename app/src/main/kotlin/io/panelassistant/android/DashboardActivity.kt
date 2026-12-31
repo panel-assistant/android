@@ -225,7 +225,10 @@ class DashboardActivity private constructor(
     private fun pageCapture(): DashboardPageCapture = pageCaptureOwner
         ?: createPageCapture(getSystemService(android.media.AudioManager::class.java)).also { pageCaptureOwner = it }
     private fun createPageCapture(audio: android.media.AudioManager) =
-        DashboardPageCapture(main, audio, ::pageMicrophoneAdmitted, bridge::watchPageCamera, endPage = { pacer.reload(it) })
+        DashboardPageCapture(main, audio, ::pageMicrophoneAdmitted, cameraWatched = { inUse ->
+            bridge.watchPageCamera(inUse)
+            if (inUse) home.touched()
+        }, endPage = { pacer.reload(it) })
 
     /** A page may have the microphone unless the owner mutes and nothing on this WebView can hold the page silent. */
     private fun pageMicrophoneAdmitted(): Boolean = !(activityConfig.microphoneMute && !pageMediaInstalled)
