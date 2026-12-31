@@ -670,6 +670,8 @@ jobs:
           base=HEAD^1
           if [[ "$GITHUB_EVENT_NAME" == push && -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
             base="$BEFORE"
+            # A release brings weeks of commits whose tests were each checked when they were made.
+            git diff --quiet "$BEFORE" HEAD -- app/version.properties || base=HEAD^1
           fi
           python3 tools/check_test_waits.py --base "$base"
 

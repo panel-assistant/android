@@ -122,3 +122,11 @@ val name = "Thread.sleep(5)"
         push = run("push", self.base)
         self.assertEqual(1, push.returncode)
         self.assertIn("Thread.sleep(42)", push.stderr)
+
+        # A release push carries commits that were each checked when they were made.
+        Path("app").mkdir(exist_ok=True)
+        Path("app/version.properties").write_text("versionName=1.0.0\n")
+        subprocess.run(["git", "add", "app/version.properties"], check=True)
+        subprocess.run(commit, check=True)
+        release = run("push", self.base)
+        self.assertEqual(0, release.returncode, release.stderr)
