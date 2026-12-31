@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Não guardada: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "O painel não confirmou esta alteração, pelo que pode não ter sido guardada. Verifique se o painel está ligado e tem ligação à rede. Depois, verifique esta definição e volte a alterá-la se necessário.",

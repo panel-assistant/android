@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Ikke lagret: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "Panelet bekreftet ikke endringen, så det er mulig den ikke er lagret. Sjekk at panelet er på og tilkoblet. Sjekk deretter denne innstillingen, og endre den på nytt ved behov.",

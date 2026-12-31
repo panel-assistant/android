@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "未儲存：{reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "面板未確認此變更，因此可能尚未儲存。請確認面板已開機並連線，然後檢查此設定，必要時再次變更。",

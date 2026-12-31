@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Ei tallennettu: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "Paneeli ei vahvistanut muutosta, joten se ei ehkä tallentunut. Tarkista, että paneeli on päällä ja yhteydessä verkkoon. Tarkista sitten tämä asetus ja muuta sitä tarvittaessa uudelleen.",

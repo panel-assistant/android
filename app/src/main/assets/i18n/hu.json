@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Nincs mentve: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "A panel nem erősítette meg a módosítást, így lehet, hogy nem mentette. Ellenőrizd, hogy a panel be van-e kapcsolva és csatlakozik-e a hálózathoz, majd ellenőrizd ezt a beállítást, és szükség esetén módosítsd újra.",

@@ -61,7 +61,6 @@ internal fun releaseReady(locale: String, key: String, translated: TargetString)
 // These source records need a copy or caller correction before the eight new locales can translate them.
 private val CLASS_C_SOURCE_HOLDS = mapOf(
     "configure.auto_sleep.lights_none_in_area" to "7163877124482df56540b6e9754c7c4aa873b56ebe73cad039bda1fb789115a0",
-    "configure.save.refused" to "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
     "dashboard.controls.input_required" to "41af12319dcb350491ba5326995add52a1145052811e1d8dc1bb958a074587fd",
     "dashboard.inspect.instructions" to "4d4bde17b98b24bd56c637a96ebcb90b9adc7cdfb9a6e43f14eead421735fed7",
     "dashboard.performance.peak_core" to "0f520be08837255e92703ad37a957c7f2f582b4ac22156400a7c3b48853b6020",

@@ -2329,9 +2329,9 @@
       "state": "machine-cross-checked"
     },
     "configure.save.refused": {
-      "text": "Not saved: {reason}",
+      "text": "Ikke gemt: {reason}",
       "sourceHash": "efd0fb5c5d944eaf6a7e4ebb5b08b47cc65284f06ee919bb04e2777a1e27538e",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.save.unconfirmed": {
       "text": "Panelet bekræftede ikke ændringen, så den er muligvis ikke gemt. Kontrollér, at panelet er tændt og har forbindelse. Kontrollér derefter indstillingen, og ret den igen, hvis det er nødvendigt.",
