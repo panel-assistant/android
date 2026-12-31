@@ -3,7 +3,6 @@ package io.panelassistant.android.http
 import android.content.SharedPreferences
 import io.panelassistant.android.Config
 import java.net.HttpURLConnection
-import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.URL
 import org.json.JSONObject
@@ -20,8 +19,10 @@ class HttpPortReturnTest {
             withFullReadServer { config, fixture ->
                 val server = fixture.server
                 prepare(server, config)
-                val fallback = holdingDefault { startedPort(server) }
-                assertNotEquals(Config.DEFAULT_PORT, fallback)
+                val (defaultPort, fallback) = holdingDefault(config) { port ->
+                    port to startedPort(server)
+                }
+                assertNotEquals(defaultPort, fallback)
                 assertEquals(fallback, config.httpPort)
 
                 try {
@@ -31,9 +32,10 @@ class HttpPortReturnTest {
                     assertEquals("The running listener keeps answering where it is", "ok", answer(fallback))
                     assertEquals("Nothing reads the new port before it answers", fallback, config.httpPort)
 
-                    assertEquals(Config.DEFAULT_PORT, restart(server))
-                    assertEquals(Config.DEFAULT_PORT, config.httpPort)
-                    assertEquals("ok", answer(Config.DEFAULT_PORT))
+                    useTestPortForRestart(config, defaultPort)
+                    assertEquals(defaultPort, restart(server))
+                    assertEquals(defaultPort, config.httpPort)
+                    assertEquals("ok", answer(defaultPort))
                     assertNull("The request is consumed by the start", config.httpPortRequest)
                 } finally { stopListener(server) }
             }
@@ -44,13 +46,14 @@ class HttpPortReturnTest {
             withFullReadServer { config, fixture ->
                 val server = fixture.server
                 prepare(server, config)
-                holdingDefault {
+                holdingDefault(config) { defaultPort ->
                     val fallback = startedPort(server)
                     try {
                         val (status, body) = postPort(fallback, "8888")
                         assertEquals(body, 200, status)
+                        useTestPortForRestart(config, defaultPort)
                         val next = restart(server)
-                        assertNotEquals(Config.DEFAULT_PORT, next)
+                        assertNotEquals(defaultPort, next)
                         assertEquals(next, config.httpPort)
                         assertEquals("ok", answer(next))
                         assertNull("A start that could not get the default still consumes the request", config.httpPortRequest)
@@ -64,8 +67,7 @@ class HttpPortReturnTest {
             withFullReadServer { config, fixture ->
                 val server = fixture.server
                 prepare(server, config)
-                // Kept off the default port so no other test here finds it with lingering connections.
-                holdingDefault {
+                holdingDefault(config) {
                     val port = startedPort(server)
                     try {
                         val (status, body) = postPort(port, "9999")
@@ -82,11 +84,17 @@ class HttpPortReturnTest {
         server.field("securityModeChanged", SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> })
     }
 
-    private fun <T> holdingDefault(block: () -> T): T =
-        ServerSocket().use { held ->
-            held.bind(InetSocketAddress(Config.DEFAULT_PORT))
-            block()
+    private fun <T> holdingDefault(config: Config, block: (Int) -> T): T =
+        ServerSocket(0).use { held ->
+            config.httpPort = held.localPort
+            block(held.localPort)
         }
+
+    private fun useTestPortForRestart(config: Config, port: Int) {
+        // Verify the real request before substituting the fixture's port for the socket bind.
+        assertEquals(Config.DEFAULT_PORT, config.httpPortRequest)
+        config.setHttpPortRequest(port)
+    }
 
     private fun startedPort(server: PaneldServer): Int {
         server.start()
