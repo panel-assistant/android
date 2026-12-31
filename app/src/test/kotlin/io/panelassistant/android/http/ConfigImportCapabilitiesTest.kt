@@ -14,6 +14,12 @@ import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.ConfigBundle
 import io.panelassistant.android.config.SettingsRegistry
+import io.panelassistant.android.control.FakeRootShell
+import io.panelassistant.android.control.OwnOverlayPermissionTest
+import io.ktor.client.request.accept
+import io.ktor.client.request.forms.submitForm
+import io.ktor.http.ContentType
+import io.ktor.http.Parameters
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -27,6 +33,32 @@ import kotlin.test.assertTrue
 
 /** Complete HTTP import, production kiosk admission and durable Config readback. */
 internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupport.PanelRuntimeRig() {
+    @Test fun configureReportsTheLockRefusalWithoutSavingIt() = withRealConfigFixture { config, fixture ->
+        val kiosk = OwnOverlayPermissionTest().kiosk(FakeRootShell(available = false), config)
+        val runtime = rig(sharedConfig = config, kioskApply = kiosk::apply)
+        try {
+            field(fixture.server, "applySetting", { key: String, value: String ->
+                check(key == "kiosk_lock")
+                requestKioskSetting(config, { runtime.commands }, value) { false }
+            })
+            capabilities(fixture, Capabilities(appCanSu = false, networkAdb = true))
+            testApplication {
+                application { fixture.mount(this) }
+                val response = client.submitForm("/api/v1/config", Parameters.build {
+                    append("kiosk_lock", "true")
+                }) { accept(ContentType.Application.Json) }
+                val receipt = JSONObject(response.bodyAsText())
+                assertEquals(HttpStatusCode.InternalServerError, response.status)
+                assertEquals(listOf("kiosk_lock"), strings(receipt, "rejected"))
+                assertEquals("kiosk-root", receipt.getString("error"))
+                assertEquals("Locking the dashboard requires direct root access. Check Root (su) under Capabilities.", receipt.getString("message"))
+                assertFalse(config.kioskLock)
+            }
+        } finally {
+            runtime.close()
+        }
+    }
+
     @Test fun aLaterRefusalKeepsEarlierPendingWorkOutOfTheAppliedReceipt() = withRealConfigFixture { config, fixture ->
         capabilities(fixture, Capabilities(appCanSu = true, networkAdb = true))
         val called = mutableListOf<String>()

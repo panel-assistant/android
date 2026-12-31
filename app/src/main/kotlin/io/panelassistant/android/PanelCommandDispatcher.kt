@@ -9,6 +9,7 @@ import io.panelassistant.android.config.Validation
 import io.panelassistant.android.control.BuiltinDashboard
 import io.panelassistant.android.control.ControlApplyOutcome
 import io.panelassistant.android.control.DeviceCredentialRebootRefusalException
+import io.panelassistant.android.control.KioskRefused
 import io.panelassistant.android.control.LedCommandPolicy
 import io.panelassistant.android.control.openForNetworkAdbOn
 import io.panelassistant.android.control.SystemController
@@ -1132,6 +1133,7 @@ internal class PanelCommandDispatcher(
         if (key !in APPLY_SETTING_KEYS) return LiveSettingApplication.immediate(LiveSettingApplyResult.FAILED)
         if (!lifecycle.isOpen()) return LiveSettingApplication.immediate(LiveSettingApplyResult.DEFERRED)
         var started = false
+        var refusal: LiveSettingRequestOutcome? = null
         // Written on the dispatcher thread by the handler below, read by this caller and by the late
         // completion observer, so it must be published across both.
         val unavailable = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1156,6 +1158,7 @@ internal class PanelCommandDispatcher(
                 cost.outcome(FeatureCostOutcome.FAILURE)
                 throw e
             } catch (e: Exception) {
+                if (e is KioskRefused) refusal = e.outcome
                 cost.outcome(FeatureCostOutcome.FAILURE)
                 throw e
             } finally {
@@ -1175,6 +1178,9 @@ internal class PanelCommandDispatcher(
             FeatureCostOperation.COMMAND_DISPATCH,
             queue.pendingCount(),
         )
+        if (result.execution == CommandQueue.Execution.FAILED && refusal != null) {
+            return LiveSettingApplication(LiveSettingApplyResult.FAILED, refusal)
+        }
         return liveSettingApplication(result, unavailable::get)
     }
 

@@ -1,5 +1,6 @@
 package io.panelassistant.android
 
+import android.os.SystemClock
 import android.view.View
 import android.view.Gravity
 import android.widget.FrameLayout
@@ -7,6 +8,9 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import io.panelassistant.android.assist.MicrophoneMutedChip
+import io.panelassistant.android.control.WorkingViews
+import io.panelassistant.android.control.WorkingViewsRunner
 import io.panelassistant.android.assist.VoiceTimerChip
 import io.panelassistant.android.assist.VoiceTimers
 import io.panelassistant.android.dashboard.EntityLearningProtocol.HomeDashboardResolution
@@ -15,8 +19,35 @@ import io.panelassistant.android.testsupport.packagedCatalogues
 import io.panelassistant.android.util.DashboardPath
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
 
+@RunWith(WorkingViewsRunner::class)
 class DashboardSubstituteChipTest {
+    @Test fun `opposite microphone changes before one draw only animate the last state`() {
+        val view = DashboardRendererRig.allocate(RecordingNoticeView::class.java).apply {
+            host = DashboardRendererRig.allocate(NoticeRoot::class.java).apply { tags = mutableMapOf() }
+        }
+        val chip = MicrophoneMutedChip::class.java.getDeclaredConstructor(
+            CompactNotice::class.java, String::class.java, String::class.java,
+        ).apply { isAccessible = true }.newInstance(notice(view), "Muted", "On")
+        SystemClock.beginSensorTest()
+        try {
+            for (muted in listOf(false, true)) {
+                view.posts = 0
+                chip.show(!muted, announce = true)
+                chip.show(muted, announce = true)
+                WorkingViews.draw()
+                assertEquals(if (muted) "Muted" else "On", view.contentDescription)
+                assertEquals("only the last transition may schedule an animation", 1, view.posts)
+                checkNotNull(view.next).run()
+                SystemClock.advanceSensorTest(1_000)
+                assertEquals(if (muted) View.VISIBLE else View.GONE, view.visibility)
+            }
+        } finally {
+            SystemClock.endSensorTest()
+        }
+    }
+
     @Test fun `substitute notice keeps configured path literal and clears when no substitute is shown`() {
         // The mockable Android jar cannot construct views. Only framework leaves are stand-ins;
         // DashboardSubstituteChip.update and CompactNotice.show and hide all execute unchanged.
@@ -199,8 +230,10 @@ class DashboardSubstituteChipTest {
         var notice: CompactNotice? = null
         var announcements = 0
         var next: Runnable? = null
+        var posts = 0
         var delay = 0L
         override fun postDelayed(action: Runnable?, delayMillis: Long): Boolean {
+            posts++
             next = action
             delay = delayMillis
             return true

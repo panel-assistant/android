@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewParent
+import android.view.ViewTreeObserver
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.ViewPropertyAnimator
@@ -273,6 +275,19 @@ internal object WorkingViews {
         listener.onClick(view)
         return true
     }
+
+    private val observer = allocate(ViewTreeObserver::class.java)
+    private val pending = mutableListOf<ViewTreeObserver.OnPreDrawListener>()
+    @JvmStatic fun getParent(view: View): ViewParent? = view.rootView as? ViewParent
+    @JvmStatic fun getViewTreeObserver(view: View): ViewTreeObserver = observer
+    @JvmStatic fun addOnPreDrawListener(tree: ViewTreeObserver, listener: ViewTreeObserver.OnPreDrawListener) { pending += listener }
+    @JvmStatic fun removeOnPreDrawListener(tree: ViewTreeObserver, listener: ViewTreeObserver.OnPreDrawListener) { pending -= listener }
+    fun draw() = pending.toList().forEach { it.onPreDraw() }
+
+    @JvmStatic fun translationX(animator: ViewPropertyAnimator, value: Float): ViewPropertyAnimator = animator
+    @JvmStatic fun scaleX(animator: ViewPropertyAnimator, value: Float): ViewPropertyAnimator = animator
+    @JvmStatic fun scaleY(animator: ViewPropertyAnimator, value: Float): ViewPropertyAnimator = animator
+    @JvmStatic fun alpha(animator: ViewPropertyAnimator, value: Float): ViewPropertyAnimator = animator
 
     @JvmStatic fun animate(view: View): ViewPropertyAnimator = animators.getOrPut(view) {
         allocate(ViewPropertyAnimator::class.java).also { motions[it] = Motion(Handler(Looper.getMainLooper())) }

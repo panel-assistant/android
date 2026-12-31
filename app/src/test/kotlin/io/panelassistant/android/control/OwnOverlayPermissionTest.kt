@@ -160,7 +160,7 @@ class OwnOverlayPermissionTest {
         return controls
     }
 
-    private fun kiosk(root: RootShell, config: Config = Config(fakePreferences().instance)) = KioskController(
+    internal fun kiosk(root: RootShell, config: Config = Config(fakePreferences().instance)) = KioskController(
         TestContext(), allocate(SystemController::class.java), config, root = root, overlayHeld = { false },
     )
 

@@ -4866,6 +4866,54 @@
       "softMaxChars": 24,
       "hardMaxChars": 36
     },
+    "configure.kiosk.marker": {
+      "text": "Panel Assistant could not save the recovery file needed to unlock Android safely.",
+      "sourceHash": "9e45d6dd4303ed26443f4b45c92513fa6fc812c1045341adc3e58c589e6b7c07",
+      "surface": "configure",
+      "context": "Reason shown after Not saved under Lock Android to dashboard on Configure. Root (su) is a row under Capabilities.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 125,
+      "hardMaxChars": 200
+    },
+    "configure.kiosk.policy": {
+      "text": "Android did not accept the immersive mode command for the dashboard lock.",
+      "sourceHash": "08cdc8f071a8af742a81d2f514fdf0f18523255a1a2a016d4a86f891631ce85c",
+      "surface": "configure",
+      "context": "Reason shown after Not saved under Lock Android to dashboard on Configure. Root (su) is a row under Capabilities.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 125,
+      "hardMaxChars": 200
+    },
+    "configure.kiosk.root": {
+      "text": "Locking the dashboard requires direct root access. Check Root (su) under Capabilities.",
+      "sourceHash": "567991511005643d8302b10a47098a51bca6f302feebc7f24d066f0a9f21479a",
+      "surface": "configure",
+      "context": "Reason shown after Not saved under Lock Android to dashboard on Configure. Root (su) is a row under Capabilities.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 125,
+      "hardMaxChars": 200
+    },
+    "configure.kiosk.stopping": {
+      "text": "Panel Assistant is restarting. Try locking the dashboard again in a moment.",
+      "sourceHash": "0ca9f301fd84a34612dfa02a80f009b7c69d5597d59850700cadaaff2fd84699",
+      "surface": "configure",
+      "context": "Reason shown after Not saved under Lock Android to dashboard on Configure. Root (su) is a row under Capabilities.",
+      "risk": "consequential",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 125,
+      "hardMaxChars": 200
+    },
     "configure.language.automatic": {
       "text": "Automatic",
       "sourceHash": "d461a493a3753877c9486cffa3444265a33370af8a7fff242fb119b71750839c",

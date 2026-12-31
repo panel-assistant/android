@@ -14,6 +14,7 @@ import android.view.View
 import android.view.WindowManager
 import io.panelassistant.android.Config
 import io.panelassistant.android.KioskAdminUi
+import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.shouldKioskReturnToDashboard
 import io.panelassistant.android.metrics.FeatureCostOperation
 import io.panelassistant.android.metrics.FeatureCostOutcome
@@ -77,9 +78,9 @@ class KioskController(
      *  main thread (a command thread, a boot coroutine, or the service's unlock thread); the overlay work is
      *  posted to the main thread internally. */
     fun apply(on: Boolean): Boolean = synchronized(applyLock) {
-        if (on && admissionClosed.get()) return false
+        if (on && admissionClosed.get()) throw KioskRefused(LiveSettingRequestOutcome.KIOSK_STOPPING)
         if (on) {
-            if (!policyRecovery.enable()) return false
+            policyRecovery.enable()?.let { throw KioskRefused(it) }
             // apply() is explicitly off-main; grant before posting view-only overlay work so a slow or
             // wedged root shell can never block the Android UI looper.
             ensureOverlayPerm()
@@ -88,7 +89,7 @@ class KioskController(
             if (admissionClosed.get()) {
                 locked = false
                 hideUnlockCorner()
-                return false
+                throw KioskRefused(LiveSettingRequestOutcome.KIOSK_STOPPING)
             }
             startReturnLoop()
             Log.i(TAG, "kiosk lock ON")
@@ -244,20 +245,14 @@ internal class KioskPolicyRecovery(
     private val statusBarMarker: DurableRecoveryMarker,
     private val immersiveMarker: DurableRecoveryMarker,
 ) {
-    /** Only live direct root admits a lock, whatever the profile predicts. A refusal leaves its reason in the log. */
-    fun enable(): Boolean {
-        val refusal = when {
-            !root.available() -> "no direct root access"
-            !immersiveMarker.arm() -> "its recovery marker could not be saved"
-            root.run(IMMERSIVE_ON) -> return true
-            else -> {
-                // A failed command may still have changed Android. The marker stays until OFF is read back.
-                disable()
-                "Android did not accept the immersive command"
-            }
-        }
-        Log.w("ha-paneld/kiosk", "kiosk lock refused: $refusal")
-        return false
+    /** Return the refusal reason, or null once Android accepts the lock. */
+    fun enable(): LiveSettingRequestOutcome? {
+        if (!root.available()) return LiveSettingRequestOutcome.KIOSK_ROOT
+        if (!immersiveMarker.arm()) return LiveSettingRequestOutcome.KIOSK_MARKER
+        if (root.run(IMMERSIVE_ON)) return null
+        // A failed command may still have changed Android. Retain ownership until OFF is verified.
+        disable()
+        return LiveSettingRequestOutcome.KIOSK_POLICY
     }
 
     fun disable(): Boolean {
@@ -286,3 +281,9 @@ internal class KioskPolicyRecovery(
 
 internal fun AtomicLong.isCurrent(generation: Long, enabled: Boolean): Boolean =
     enabled && get() == generation
+
+internal class KioskRefused(val outcome: LiveSettingRequestOutcome) : IllegalStateException(outcome.reason) {
+    init {
+        Log.w("ha-paneld/kiosk", "Lock refused: ${outcome.reason}")
+    }
+}

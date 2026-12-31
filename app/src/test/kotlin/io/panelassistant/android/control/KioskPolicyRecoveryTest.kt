@@ -2,6 +2,7 @@ package io.panelassistant.android.control
 
 import io.panelassistant.android.testsupport.scratchDirectory
 
+import io.panelassistant.android.LiveSettingRequestOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.DeviceFiles
 import io.panelassistant.android.util.DurableFiles
@@ -24,7 +25,7 @@ class KioskPolicyRecoveryTest {
                 DurableRecoveryMarker(directory.resolve("immersive.pending")),
             )
 
-            assertFalse(recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_ROOT, recovery.enable())
             assertTrue(directory.listFiles().orEmpty().isEmpty())
             assertTrue(root.commands.isEmpty())
         } finally {
@@ -47,7 +48,7 @@ class KioskPolicyRecoveryTest {
                 DurableRecoveryMarker(immersiveFile),
             )
 
-            assertFalse(recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_POLICY, recovery.enable())
             assertEquals(
                 listOf(
                     KioskPolicyRecovery.IMMERSIVE_ON,
@@ -83,10 +84,10 @@ class KioskPolicyRecoveryTest {
                 DurableRecoveryMarker(directory.resolve("status.pending")),
                 DurableRecoveryMarker(immersiveFile, files),
             )
-            assertTrue(recovery.enable())
+            assertEquals(null, recovery.enable())
 
             diskFails = true
-            assertFalse(recovery.enable())
+            assertEquals(LiveSettingRequestOutcome.KIOSK_MARKER, recovery.enable())
             assertEquals(listOf(KioskPolicyRecovery.IMMERSIVE_ON), root.commands)
             assertTrue(immersiveFile.isFile)
         } finally {
@@ -111,7 +112,7 @@ class KioskPolicyRecoveryTest {
                 DurableRecoveryMarker(immersiveFile),
             )
 
-            assertTrue(recovery.enable())
+            assertEquals(null, recovery.enable())
             assertFalse(statusFile.exists())
             assertTrue(immersiveFile.isFile)
             assertTrue(recovery.disable())
