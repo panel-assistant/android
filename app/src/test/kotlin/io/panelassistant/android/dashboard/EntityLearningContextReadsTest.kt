@@ -156,8 +156,10 @@ class EntityLearningContextReadsTest {
               assert.deepEqual(retired,[]);
               assert.deepEqual(callbacks,[{accessed:{'light.a':1,'light.b':1},missing:[]}],
                 'only reads through proxies made after the capture count: not the early proxy, nor the raw map handed over during the load');
-              // The next load: a proxy kept from the first load stops recording, so it cannot spoil the second.
+              // The next load: a proxy or a hass kept from the first load stops recording, so it cannot spoil the second.
+              const kept=root.hass;
               await new Panel()._fetchConfig(true);
+              assert.equal(kept.states['light.a'],value,'a hass kept from the first load still reads');
               let card2;request('states',map=>{card2=map})({...states});card2['light.b'];
               early['light.a'];
               flush();await host.observerPort.settled();
@@ -222,6 +224,22 @@ class EntityLearningContextReadsTest {
             stop();change('light.b',value);
             assert.equal(root.hass.states['light.b'],value,'a stopped observer leaves hass.states live');
             assert.equal(reads.length,3);
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun anIdlePollDoesNotMakeHomeAssistantBuildItsStates() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example", observerPortName = "observerPort",
+            accessOnly = true)
+        val (code, output) = Node.run(stdin = """
+            $liveStates
+            let built=0;const source=Object.getOwnPropertyDescriptor(root.hass,'states').get;
+            Object.defineProperty(root.hass,'states',{enumerable:true,configurable:true,get:()=>{built++;return source()}});
+            let arm;host.observerPort={bind(fn){arm=fn},owner(){return 'a'},owned(){return true},read(){},flush(){},drop(){},stop(){}};
+            vm.runInContext(${JSONObject.quote(script)},context);
+            arm(root,root.hass);const before=built;poll();poll();
+            assert.equal(built,before,'Home Assistant builds hass.states only when something asks for it');
         """.trimIndent())
         assertEquals(output, 0, code)
     }
@@ -338,24 +356,6 @@ class EntityLearningContextReadsTest {
             const got=[],both=value=>got.push(value);
             request('states',both)(states);request('entityStatesHub',both)(hub);
             assert.equal(got[0]['light.a'],value);assert.equal(got[1].get('light.a'),value);assert.equal(got[1].states.size,2);
-        """.trimIndent())
-        assertEquals(output, 0, code)
-    }
-
-    @Test fun aHassKeptFromTheLoadBeforeIsNotReadIntoTheNewOne() {
-        Node.assumeAvailable()
-        val script = EntityLearningProtocol.documentStartScript("https://ha.example", observerPortName = "observerPort",
-            accessOnly = true)
-        val (code, output) = Node.run(stdin = """
-            $setup
-            const a=Object.freeze({load:'a'}),b=Object.freeze({load:'b'}),reads=[];let owner=a,arm;
-            host.observerPort={bind(fn){arm=fn},owner(){return owner},owned(){return true},
-              read(captured,id,present){reads.push([captured,id,present])},flush(){},drop(){},stop(){}};
-            vm.runInContext(${JSONObject.quote(script)},context);
-            arm(root,root.hass);const kept=root.hass;
-            owner=b;arm(root,root.hass);
-            assert.equal(kept.states['light.a'],value);root.hass.states['light.b'];
-            assert.deepEqual(reads,[[b,'light.b',true]]);
         """.trimIndent())
         assertEquals(output, 0, code)
     }
