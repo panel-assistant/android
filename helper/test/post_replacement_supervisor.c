@@ -474,8 +474,10 @@ static void test_supervisor_starts_in_guard_hold_after_reboot_with_armed_manifes
               strcmp(reply, "ERR HOLD record\n") == 0 &&
               access(CUSTODY "/manifest.v1", F_OK) == 0 &&
               access(CUSTODY "/journal.v1", F_OK) == 0 &&
-              access(CUSTODY "/baseline.db", F_OK) == 0,
-            "prior-boot armed Guard custody stays held without autonomous mutation (got %s)\n",
+              access(CUSTODY "/baseline.db", F_OK) == 0 &&
+              access(CUSTODY "/a.apk", F_OK) != 0 &&
+              access(CUSTODY "/b.apk", F_OK) != 0,
+            "prior-boot armed Guard custody preserves baseline.db/records and reclaims resumeless APKs (got %s)\n",
             reply);
     }
     stop_supervisor(supervisor);
