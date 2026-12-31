@@ -213,10 +213,12 @@ class EntityLearningContextReadsTest {
               read(captured,id,present){reads.push([captured,id,present])},flush(){},drop(){},stop(){}};
             vm.runInContext(${JSONObject.quote(script)},context);
             arm(root,root.hass);root.hass.states['light.a'];
+            const kept=root.hass,keptStates=kept.states;
             owner=b;arm(root,root.hass);root.hass.states['light.b'];
+            assert.equal(kept.states['light.a'],value);assert.equal(keptStates['light.a'],value,'a hass kept from the load before still reads');
             const off={state:'off'};change('light.b',off);
-            assert.equal(root.hass.states['light.b'],off);
-            assert.deepEqual(reads,[[a,'light.a',true],[b,'light.b',true],[b,'light.b',true]],'one read each, for the load that made it');
+            assert.equal(root.hass.states['light.b'],off);assert.equal(kept.states['light.b'],off);
+            assert.deepEqual(reads,[[a,'light.a',true],[b,'light.b',true],[b,'light.b',true]],'one read each, for the load that made it, and none for a hass kept from the load before');
             stop();change('light.b',value);
             assert.equal(root.hass.states['light.b'],value,'a stopped observer leaves hass.states live');
             assert.equal(reads.length,3);
@@ -283,7 +285,7 @@ class EntityLearningContextReadsTest {
         assertEquals(output, 0, code)
     }
 
-    @Test fun aMissingEntityAskedForWithHasOwnPropertyIsLearned() {
+    @Test fun anEntityAskedForWithHasOwnPropertyIsLearned() {
         Node.assumeAvailable()
         val script = EntityLearningProtocol.documentStartScript("https://ha.example")
         val (code, output) = Node.run(stdin = """
@@ -293,7 +295,65 @@ class EntityLearningContextReadsTest {
             assert.equal(own('sensor.gone'),false);assert.equal(own('light.a'),true);
             assert.deepEqual({...root.hass.states},states);
             flush();
-            assert.deepEqual(JSON.parse(messages[0]).payload.missing,['sensor.gone']);
+            assert.deepEqual(JSON.parse(messages[0]).payload,{accessed:{'light.a':1},missing:['sensor.gone']});
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun lookingThroughTheHubHidesOnlyTheEntityBeingLookedAt() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $statesHub
+            vm.runInContext(${JSONObject.quote(script)},context);poll();
+            let seen;request('entityStatesHub',value=>{seen=value})(hub);
+            const reads=()=>{flush();return messages.length?JSON.parse(messages.pop()).payload:null};
+            assert.deepEqual([...seen.states.keys()],['light.a','light.b']);
+            assert.equal(root.hass.states['sensor.missing'],undefined);assert.equal(seen.get('sensor.another'),undefined);
+            assert.equal(seen.get('light.a'),value);
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:['sensor.missing','sensor.another']},'reads after the look count');
+            for(const id of seen.states.keys())if(id==='light.b'){seen.get('light.b');seen.get('light.a')}
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'and so do reads of another entity during it');
+            for(const state of seen.states.values()){assert.equal(state,value);break}
+            seen.states.forEach((state,id)=>{if(id==='light.b')seen.states.has('light.a')});
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]});
+            const unfinished=seen.states.entries();assert.deepEqual([...unfinished.next().value],['light.a',value]);
+            for(const run of microtasks.splice(0))run();
+            seen.get('light.a');assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'a look that was given up hides nothing');
+            seen.subscribe((now,change)=>{for(const id of change.changed.keys())now.get(id);now.get('light.a')});
+            hub.change('light.b',{state:'on'});
+            assert.deepEqual(reads(),{accessed:{'light.a':1},missing:[]},'a listener is recorded for what it asks for by name');
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun oneCallbackForBothContextsGetsEachValueInItsOwnShape() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
+        val (code, output) = Node.run(stdin = """
+            $statesHub
+            vm.runInContext(${JSONObject.quote(script)},context);
+            const got=[],both=value=>got.push(value);
+            request('states',both)(states);request('entityStatesHub',both)(hub);
+            assert.equal(got[0]['light.a'],value);assert.equal(got[1].get('light.a'),value);assert.equal(got[1].states.size,2);
+        """.trimIndent())
+        assertEquals(output, 0, code)
+    }
+
+    @Test fun aHassKeptFromTheLoadBeforeIsNotReadIntoTheNewOne() {
+        Node.assumeAvailable()
+        val script = EntityLearningProtocol.documentStartScript("https://ha.example", observerPortName = "observerPort",
+            accessOnly = true)
+        val (code, output) = Node.run(stdin = """
+            $setup
+            const a=Object.freeze({load:'a'}),b=Object.freeze({load:'b'}),reads=[];let owner=a,arm;
+            host.observerPort={bind(fn){arm=fn},owner(){return owner},owned(){return true},
+              read(captured,id,present){reads.push([captured,id,present])},flush(){},drop(){},stop(){}};
+            vm.runInContext(${JSONObject.quote(script)},context);
+            arm(root,root.hass);const kept=root.hass;
+            owner=b;arm(root,root.hass);
+            assert.equal(kept.states['light.a'],value);root.hass.states['light.b'];
+            assert.deepEqual(reads,[[b,'light.b',true]]);
         """.trimIndent())
         assertEquals(output, 0, code)
     }

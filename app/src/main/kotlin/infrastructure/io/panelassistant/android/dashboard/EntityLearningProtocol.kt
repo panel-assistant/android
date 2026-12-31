@@ -568,27 +568,27 @@ object EntityLearningProtocol {
           // delivery before the capture hands over the raw map, so no context read can sit unowned beside the
           // load's own reads, and a proxy kept from an earlier load cannot join a later one.
           let contextProxies=new WeakMap(),contextGeneration=0;
-          const contextCallbacks=new WeakMap(),contextKinds=new Map([['states',statesProxy],['entityStatesHub',hubProxy]]);
+          const contextKinds=new Map([['states',{make:statesProxy,callbacks:new WeakMap()}],
+            ['entityStatesHub',{make:hubProxy,callbacks:new WeakMap()}]]);
           function contextStates(value,make=statesProxy){
             try{
               if(!value||typeof value!=='object'||wrapped.has(value)$contextStopped)return value;
               let proxy=contextProxies.get(value);if(proxy)return proxy;
               $contextOwner
-              const generation=contextGeneration;
-              proxy=make(value$accessOwner,()=>generation===contextGeneration);
+              proxy=make(value$accessOwner);
               ${contextTarget}wrapped.add(proxy);contextProxies.set(value,proxy);
               return proxy;
             }catch(e){return value}
           }
           if(typeof window.addEventListener==='function')window.addEventListener('context-request',event=>{
             try{
-              const make=event&&contextKinds.get(event.context);
-              if(!make||typeof event.callback!=='function')return;
+              const kind=event&&contextKinds.get(event.context);
+              if(!kind||typeof event.callback!=='function')return;
               const callback=event.callback;
-              let wrapper=contextCallbacks.get(callback);
+              let wrapper=kind.callbacks.get(callback);
               if(!wrapper){
-                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,make),unsubscribe)};
-                contextCallbacks.set(callback,wrapper);
+                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,kind.make),unsubscribe)};
+                kind.callbacks.set(callback,wrapper);
               }
               event.callback=wrapper;
             }catch(e){}
@@ -598,9 +598,10 @@ object EntityLearningProtocol {
           function wrapStates(root,h,force=false){
             if(force){contextProxies=new WeakMap();contextGeneration++}
             const source=statesGetter(h);
-            let s=source?source():h&&h.states;
+            if(observerStopped||!root||!h||(!force&&isWrappedGetter(h)))return;
+            let s=source?source():h.states;
             if(force&&observerTargets.has(s))s=observerTargets.get(s);
-            if(observerStopped||!root||!h||!s||(!force&&(source?isWrappedGetter(h):wrapped.has(s))))return;
+            if(!s||(!force&&!source&&wrapped.has(s)))return;
             const owner=callObserverPort('owner',[root,h]);
             if(observerStopped)return;
             if(source){setLiveStates(root,h,source$accessOwner);return root.hass.states}
@@ -702,16 +703,20 @@ object EntityLearningProtocol {
           }
           ${if (observerPortName != null) "if(!observerStopped)accessTimer=" else ""}setInterval(flush,2000);
           $metricsAndSocketScript
-          function statesProxy(s$accessOwner,live){
+          // A proxy records only for the load it was made in. A hass that a card kept from an earlier load still
+          // reads the right states, but no longer counts.
+          function whileThisLoadLasts(){const generation=contextGeneration;return ()=>generation===contextGeneration}
+          function statesProxy(s$accessOwner){
+              const live=whileThisLoadLasts();
               const proxy=new Proxy(s,{
                 ownKeys(t){enumerating=true;queueMicrotask(()=>enumerating=false);return Reflect.ownKeys(t)},
                 get(t,p,r){
-                  if(validId(p)&&!enumerating&&(!live||live())){$witnessRead$ordinaryRead
+                  if(validId(p)&&!enumerating&&live()){$witnessRead$ordinaryRead
                   }
                   return Reflect.get(t,p,r)
                 },
                 has(t,p){
-                  if(validId(p)&&!enumerating&&(!live||live())){
+                  if(validId(p)&&!enumerating&&live()){
                     recordAccess(p,Reflect.has(t,p)$accessOwner$witnessHas);
                   }
                   return Reflect.has(t,p)
@@ -719,32 +724,44 @@ object EntityLearningProtocol {
                 // hasOwnProperty, as Home Assistant's kit for custom cards asks for an entity.
                 getOwnPropertyDescriptor(t,p){
                   const own=Reflect.getOwnPropertyDescriptor(t,p);
-                  if(!own&&validId(p)&&!enumerating&&(!live||live()))recordAccess(p,false$accessOwner$witnessHas);
+                  if(validId(p)&&!enumerating&&live())recordAccess(p,!!own$accessOwner$witnessHas);
                   return own
                 }
               });
               return proxy;
           }
           // The states hub as its reader sees it. A read before the states have loaded says nothing about the
-          // entity, and a reader that goes through every entity, or hears of every change, uses none in particular.
-          function hubProxy(hub$accessOwner,live){
-            const all=(fn,self,args)=>{const before=enumerating;enumerating=true;try{return fn.apply(self,args)}finally{enumerating=before}};
-            const read=(states,id)=>{
-              if(validId(id)&&!enumerating&&hub.ready&&live())recordAccess(id,states.has(id)$accessOwner$hubRead);
+          // entity. A reader that goes through every entity, or every changed one, uses none in particular: while
+          // it stands at an entity, reads of that entity are not recorded. All other reads are.
+          function hubProxy(hub$accessOwner){
+            const live=whileThisLoadLasts(),scans=new Set(),maps=new WeakMap();
+            const read=id=>{
+              if(!validId(id)||!hub.ready)return;
+              for(const scan of scans)if(scan.id===id)return;
+              if(live())recordAccess(id,hub.states.has(id)$accessOwner$hubRead);
             };
-            const maps=new WeakMap();
+            function* walk(states,part){
+              const scan={};scans.add(scan);queueMicrotask(()=>scans.delete(scan));
+              try{for(const [id,state] of states){scan.id=id;yield part==='keys'?id:part==='values'?state:[id,state]}}
+              finally{scans.delete(scan)}
+            }
             const map=states=>{
               let view=maps.get(states);if(view)return view;
-              const get=id=>{read(states,id);return states.get(id)},has=id=>{read(states,id);return states.has(id)};
+              const own={
+                get:id=>{read(id);return states.get(id)},has:id=>{read(id);return states.has(id)},
+                keys:()=>walk(states,'keys'),values:()=>walk(states,'values'),
+                entries:()=>walk(states),[Symbol.iterator]:()=>walk(states),
+                forEach:(fn,self)=>{for(const [id,state] of walk(states))fn.call(self,state,id,view)}
+              };
               view=new Proxy(states,{get(t,p){
-                if(p==='get')return get;if(p==='has')return has;
-                const v=Reflect.get(t,p,t);if(typeof v!=='function')return v;
-                return (...args)=>{if(p!=='forEach'){enumerating=true;queueMicrotask(()=>enumerating=false)}return all(v,t,args)};
+                if(Object.prototype.hasOwnProperty.call(own,p))return own[p];
+                const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
               }});
               maps.set(states,view);return view;
             };
-            const get=id=>{read(hub.states,id);return hub.get(id)};
-            const subscribe=listener=>hub.subscribe((...args)=>all(listener,undefined,args));
+            const get=id=>{read(id);return hub.get(id)};
+            const subscribe=listener=>hub.subscribe((states,change)=>
+              listener(map(states),change&&change.changed?{...change,changed:map(change.changed)}:change));
             return new Proxy(hub,{get(t,p){
               if(p==='get')return get;if(p==='states')return map(t.states);if(p==='subscribe')return subscribe;
               const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
@@ -757,9 +774,9 @@ object EntityLearningProtocol {
           const isWrappedGetter=h=>stateSources.has(statesGetterOf(h));
           function statesGetter(h){const get=statesGetterOf(h);return get&&(stateSources.get(get)||get.bind(h))}
           function setLiveStates(root,h,source$accessOwner){
-            const proxies=new WeakMap();
+            const proxies=new WeakMap(),live=whileThisLoadLasts();
             function get(){
-              const s=source();if(!s||typeof s!=='object'$liveStopped)return s;
+              const s=source();if(!s||typeof s!=='object'||!live()$liveStopped)return s;
               let proxy=proxies.get(s);
               if(!proxy){proxy=statesProxy(s$accessOwner);${liveTarget}wrapped.add(proxy);proxies.set(s,proxy)}
               return proxy;
