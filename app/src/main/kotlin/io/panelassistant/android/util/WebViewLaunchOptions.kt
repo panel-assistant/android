@@ -81,9 +81,9 @@ internal object WebViewLaunchOptions {
     private const val MANAGED_PREFIX = "managed="
     private const val PENDING_PREFIX = "pending="
     private const val MAX_OWNED_FILE_BYTES = 1024L
-    private val SAFE_LINE = Regex("""^_( --[a-z0-9-]+(?:=[0-9]+)?)+$""")
+    private val SAFE_LINE = Regex("""^_( --[a-z0-9-]+(?:=[1-9][0-9]*)?)+$""")
     private val CANONICAL_APP_LINE = Regex(
-        """^_(?: --force-gpu-mem-available-mb=([0-9]+))?(?: --gpu-program-cache-size-kb=([0-9]+))?(?: --disable-gpu-rasterization)?(?: --num-raster-threads=2)?$""",
+        """^_(?: --force-gpu-mem-available-mb=([1-9][0-9]*))?(?: --gpu-program-cache-size-kb=([1-9][0-9]*))?( --disable-gpu-rasterization)?( --num-raster-threads=2)?$""",
     )
     private val SAFE_PATH = Regex("""^/[A-Za-z0-9_./-]+$""")
 
@@ -378,20 +378,18 @@ internal object WebViewLaunchOptions {
 
     private fun isCanonicalAppLine(content: String): Boolean {
         if (!content.endsWith("\n")) return false
-        val line = content.dropLast(1)
-        if (line.length <= 1) return false
-        val match = CANONICAL_APP_LINE.matchEntire(line) ?: return false
-        val gpuMemText = match.groupValues[1]
-        if (gpuMemText.isNotEmpty()) {
-            val gpuMem = gpuMemText.toIntOrNull()
-            if (gpuMem == null || gpuMem !in 64..256) return false
-        }
-        val cacheKbText = match.groupValues[2]
-        if (cacheKbText.isNotEmpty()) {
-            val cacheKb = cacheKbText.toIntOrNull()
-            if (cacheKb == null || cacheKb !in 4096..32768) return false
-        }
-        return true
+        val match = CANONICAL_APP_LINE.matchEntire(content.dropLast(1)) ?: return false
+        val gpuMem = match.groupValues[1].takeIf { it.isNotEmpty() }
+            ?.let { it.toIntOrNull()?.takeIf { v -> v in 64..256 } ?: return false }
+        val cacheKb = match.groupValues[2].takeIf { it.isNotEmpty() }
+            ?.let { it.toIntOrNull()?.takeIf { v -> v in 4096..32768 } ?: return false }
+        val options = ProfileWebViewLaunchOptions(
+            gpuMemoryMb = gpuMem,
+            gpuProgramCacheKb = cacheKb,
+            rasterMode = if (match.groupValues[3].isNotEmpty()) "cpu" else null,
+            rasterThreads = if (match.groupValues[4].isNotEmpty()) 2 else null,
+        )
+        return toCommandLineContent(options) == content
     }
 
     private fun readMarker(markerFile: File): OwnershipMarker {

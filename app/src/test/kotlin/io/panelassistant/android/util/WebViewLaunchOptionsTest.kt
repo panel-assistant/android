@@ -803,5 +803,47 @@ class WebViewLaunchOptionsTest {
         assertEquals(WebViewLaunchOptionsCleanup.NOT_MANAGED, legacyOwnerClear)
         assertEquals(ownerFlags, legacyOwnerFile.readText())
         assertFalse(legacyOwnerMarker.exists())
+
+        // Canonical unpadded app lines under a legacy `managed=1` marker still clear cleanly.
+        val legacyCanonicalMarker = File(temporary.root, "legacy-canonical-clear").apply { writeText("managed=1\n") }
+        val legacyCanonicalFile = File(temporary.root, "webview-command-line-legacy-canonical").apply { writeText(tpa10Content) }
+        val legacyCanonicalClears = mutableListOf<String>()
+        val legacyCanonicalClear = WebViewLaunchOptions.clearIfManaged(
+            markerFile = legacyCanonicalMarker,
+            commandLinePath = legacyCanonicalFile.toPath(),
+            helperMinor = { 25 },
+            sendHelper = { legacyCanonicalClears += it; legacyCanonicalFile.delete(); WebViewFlagsReply.OK },
+            suUsable = { false },
+            runSu = { false },
+        )
+        assertEquals(WebViewLaunchOptionsCleanup.CLEARED, legacyCanonicalClear)
+        assertEquals(listOf("WEBVIEWFLAGS CLEAR"), legacyCanonicalClears)
+        assertFalse(legacyCanonicalFile.exists())
+        assertFalse(legacyCanonicalMarker.exists())
+
+        // Zero-padded numeric switches are distinguishable owner edits and must never be treated as
+        // canonical app lines under a legacy `managed=1` marker (neither overwritten nor cleared).
+        for (padded in listOf("_ --force-gpu-mem-available-mb=0128\n", "_ --gpu-program-cache-size-kb=016384\n")) {
+            val paddedMarker = File(temporary.root, "legacy-padded-clear-${padded.hashCode()}").apply { writeText("managed=1\n") }
+            val paddedFile = File(temporary.root, "webview-command-line-padded-clear-${padded.hashCode()}").apply { writeText(padded) }
+            val paddedClear = WebViewLaunchOptions.clearIfManaged(
+                markerFile = paddedMarker,
+                commandLinePath = paddedFile.toPath(),
+                helperMinor = { 25 },
+                sendHelper = { error("must not clear zero-padded owner edit under legacy marker: $padded") },
+                suUsable = { false },
+                runSu = { false },
+            )
+            assertEquals(WebViewLaunchOptionsCleanup.NOT_MANAGED, paddedClear)
+            assertEquals(padded, paddedFile.readText())
+            assertFalse(paddedMarker.exists())
+
+            val paddedReconcileMarker = File(temporary.root, "legacy-padded-reconcile-${padded.hashCode()}").apply { writeText("managed=1\n") }
+            val paddedReconcileFile = File(temporary.root, "webview-command-line-padded-reconcile-${padded.hashCode()}").apply { writeText(padded) }
+            val paddedReconcile = reconcile(tpa10Options, paddedReconcileMarker, paddedReconcileFile)
+            assertEquals(WebViewLaunchOptionsReconcile(WebViewLaunchOptionsState.PRESERVED_UNMANAGED, changed = false), paddedReconcile)
+            assertEquals(padded, paddedReconcileFile.readText())
+            assertFalse(paddedReconcileMarker.exists())
+        }
     }
 }
