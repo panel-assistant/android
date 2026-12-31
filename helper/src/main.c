@@ -533,10 +533,14 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         (void)sysexec_reap_pending();
         long long now = monotonic_millis();
         if (now < 0) return 1;
-        if (supervised && executor <= 1 && pending_work == GUARD_WORK_NONE && now >= retirement_after_ms &&
-            helper_app_data_absent()) {
-            if (zigbee_supervisor_drain() || sysexec_reap_pending() ||
-                (recovery && adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL))) {
+        if ((supervised || secondary) && executor <= 1 && pending_work == GUARD_WORK_NONE &&
+            now >= retirement_after_ms && helper_app_data_absent()) {
+            if (zigbee_supervisor_drain() || sysexec_reap_pending()) {
+                lifecycle_idle(recovery);
+                continue;
+            }
+            if (recovery && adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL)) {
+                retirement_after_ms = now + 1000;
                 lifecycle_idle(recovery);
                 continue;
             }
@@ -550,7 +554,15 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 zigbee_supervisor_worker_lost();
                 if (recovery) worker_reset = WORKER_LOST;
             }
-            if (guard_maintenance_retire_uninstalled() == 0) return 0;
+            if (supervised) {
+                if (guard_maintenance_retire_uninstalled() == 0) {
+                    (void)adb_recovery_owner_retire_files();
+                    return 0;
+                }
+            } else if (adb_recovery_owner_retire_files() == 0) {
+                return 0;
+            }
+            if (recovery) adb_recovery_owner_cancel_drain();
             // A reinstall, active Guard plan, lease or Companion restore retains the supervisor.
             // Give its socket worker time to serve recovery/status between refused cleanup attempts.
             retirement_after_ms = now + 1000;

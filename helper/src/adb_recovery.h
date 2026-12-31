@@ -17,6 +17,8 @@ enum adb_recovery_drain {
     ADB_RECOVERY_DRAIN_PRESERVING_REPLACEMENT,
 };
 int adb_recovery_owner_drain(enum adb_recovery_drain mode);
+void adb_recovery_owner_cancel_drain(void);
+int adb_recovery_owner_retire_files(void);
 int adb_recovery_network_listener_open(void);
 int adb_recovery_bootstrap(void);
 int adb_recovery_legacy_main(const char *name);

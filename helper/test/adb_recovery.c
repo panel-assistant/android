@@ -203,6 +203,7 @@ int fixture_props_get(const char *name, char *out, size_t capacity) {
 int fixture_props_set(const char *name, const char *value) {
     FILE *log = fopen(fixture_path("props.writes"), "a");
     if (!log || fprintf(log, "%s=%s\n", name, value) < 0 || fclose(log)) abort();
+    if (access(fixture_path("fail-setprop"), F_OK) == 0) return -1;
     if (!strcmp(name, "ctl.stop")) {
         fixture_put("init.svc.adbd", "stopped"); fixture_put("tcp", "");
         DIR *members = opendir(getenv("HAPANELD_ADB_FIXTURE")); struct dirent *entry;
@@ -1948,6 +1949,49 @@ static void retiring_receipt_prior_boot_and_self_test(void) {
     reap_all_children();
     prepare();
 }
+static void secondary_uninstall_retirement_and_backoff_test(void) {
+    prepare();
+    unlink(fixture_path("props.writes"));
+    unlink(fixture_path("fail-setprop"));
+    pid_t secondary = fork();
+    if (!secondary) {
+        char *arguments[] = { "hapaneld-helper", "--adb-recovery", NULL };
+        _exit(lifecycle_fixture_main(2, arguments));
+    }
+    CHECK(main_answers("STATUS\n", "READY 1 ", 3000),
+          "secondary --adb-recovery lifecycle serves READY");
+    CHECK(access(fixture_path("helper/.lease-owner.lock"), F_OK) == 0,
+          "secondary --adb-recovery holds .lease-owner.lock");
+
+    put("init.svc.adbd", "stopped");
+    put("tcp", "");
+    put("fail-setprop", "yes");
+    unlink(fixture_path("props.writes"));
+    CHECK(!rmdir(APP_DATA) && !rmdir(APP_USER_DATA), "remove app data for secondary uninstall test");
+    usleep(1200000);
+    int writes = line_count("props.writes");
+    CHECK(writes >= 1 && writes <= 3,
+          "failed uninstall drain backs off 1 s instead of retrying every 50 ms");
+
+    unlink(fixture_path("fail-setprop"));
+    int status = 0;
+    pid_t done = 0;
+    long long until = now_ms() + 4000;
+    while (now_ms() < until) {
+        done = waitpid(secondary, &status, WNOHANG);
+        if (done == secondary) break;
+        usleep(20000);
+    }
+    if (done != secondary) kill_lifecycle(&secondary);
+    CHECK(done == secondary && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "secondary --adb-recovery retires cleanly with exit 0 when app data disappears");
+    CHECK(access(fixture_path("helper"), F_OK) != 0,
+          "uninstall retirement removes helper binary, .lease-owner.lock, and recovery directory");
+    reap_all_children();
+    if (mkdir(APP_DATA, 0700) && errno != EEXIST) abort();
+    if (mkdir(APP_USER_DATA, 0700) && errno != EEXIST) abort();
+    prepare();
+}
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
 static int legacy_err_stale_launch(const char *main_name) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -2108,6 +2152,7 @@ int main(int argc,char **argv) {
     shell_client_io_no_recovery_test();
     guardian_death_mid_recovery_clears_recovering_test();
     retiring_receipt_prior_boot_and_self_test();
+    secondary_uninstall_retirement_and_backoff_test();
     start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);

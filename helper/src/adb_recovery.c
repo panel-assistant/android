@@ -495,6 +495,7 @@ static int same_executable(int executable, int directory, const char *name, off_
     }
     close(file); return same;
 }
+static int acquire_custody_lock(int directory, long long limit);
 static int retire_files(void) {
     int directory = open(ADB_RECOVERY_DIRECTORY, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (directory < 0) return errno == ENOENT ? 0 : -1;
@@ -503,32 +504,55 @@ static int retire_files(void) {
     char holder[64], custody[80];
     snprintf(holder, sizeof holder, ".retiring-%ld-%lld", (long)getpid(), now_ms());
     snprintf(custody, sizeof custody, "%s/helper", holder);
-    int result = -1, captured = 0, removed = 0;
+    int result = -1, captured = 0, removed = 0, foreign = 0, lock_unlinked = 0;
     struct stat self, installed;
     if (!helper_app_data_absent() || mkdirat(directory, holder, 0700)) goto done;
     /* The newly created root-only directory gives renameat an unoccupied target
      * on Android kernels predating renameat2. Capture precedes the inode check. */
     if (renameat(directory, "helper", directory, custody)) {
-        if (errno == ENOENT && helper_app_data_absent()) result = 0;
-        goto done;
-    }
-    captured = 1;
-    if (fstat(executable, &self) || fstatat(directory, custody, &installed, AT_SYMLINK_NOFOLLOW) ||
-        !helper_app_data_absent()) goto done;
-    if (!S_ISREG(installed.st_mode) ||
-        ((installed.st_dev != self.st_dev || installed.st_ino != self.st_ino) &&
-         !same_executable(executable, directory, custody, self.st_size))) {
-        /* A newer/foreign executable belongs to its bootstrap, not this obsolete owner. */
-        if (!restore_custody(directory, custody) || errno == EEXIST) {
-            captured = 0;
-            if (helper_app_data_absent()) result = 0;
+        if (errno != ENOENT || !helper_app_data_absent()) goto done;
+    } else {
+        captured = 1;
+        if (fstat(executable, &self) || fstatat(directory, custody, &installed, AT_SYMLINK_NOFOLLOW) ||
+            !helper_app_data_absent()) goto done;
+        if (!S_ISREG(installed.st_mode) ||
+            ((installed.st_dev != self.st_dev || installed.st_ino != self.st_ino) &&
+             !same_executable(executable, directory, custody, self.st_size))) {
+            /* A newer/foreign executable belongs to its bootstrap, not this obsolete owner. */
+            foreign = 1;
+            if (!restore_custody(directory, custody) || errno == EEXIST) {
+                captured = 0;
+                if (helper_app_data_absent()) result = 0;
+            }
+            goto done;
         }
-        goto done;
+        if (unlinkat(directory, custody, 0)) goto done;
+        removed = 1;
     }
-    if (unlinkat(directory, custody, 0)) goto done;
-    removed = 1;
     if (unlinkat(directory, holder, AT_REMOVEDIR)) goto done;
     if (!helper_app_data_absent()) goto done;
+    if (custody_lock >= 0) {
+        struct stat held_st, named_st;
+        if (!fstat(custody_lock, &held_st) &&
+            !fstatat(directory, ".lease-owner.lock", &named_st, AT_SYMLINK_NOFOLLOW) &&
+            held_st.st_dev == named_st.st_dev && held_st.st_ino == named_st.st_ino) {
+            if (unlinkat(directory, ".lease-owner.lock", 0) == 0) {
+                lock_unlinked = 1;
+                (void)fsync(directory);
+            }
+        }
+    } else {
+        int lfd = openat(directory, ".lease-owner.lock", O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+        if (lfd >= 0) {
+            struct stat lst;
+            if (!fstat(lfd, &lst) && S_ISREG(lst.st_mode) && lst.st_uid == 0 &&
+                lst.st_nlink == 1 && flock(lfd, LOCK_EX | LOCK_NB) == 0) {
+                (void)unlinkat(directory, ".lease-owner.lock", 0);
+                (void)fsync(directory);
+            }
+            close(lfd);
+        }
+    }
     if (rmdir(ADB_RECOVERY_DIRECTORY) && errno != ENOENT && errno != ENOTEMPTY) goto done;
     if (helper_app_data_absent()) result = 0;
     else {
@@ -542,9 +566,18 @@ static int retire_files(void) {
         if (removed) (void)restore_executable(directory, executable, custody);
         else (void)restore_custody(directory, custody);
     }
+    if (result == 0 && !foreign && custody_lock >= 0) {
+        close(custody_lock);
+        custody_lock = -1;
+    } else if (result != 0 && lock_unlinked && custody_lock >= 0) {
+        close(custody_lock);
+        custody_lock = -1;
+        (void)acquire_custody_lock(directory, 0);
+    }
     (void)unlinkat(directory, holder, AT_REMOVEDIR);
     close(executable); close(directory); return result;
 }
+int adb_recovery_owner_retire_files(void) { return retire_files(); }
 static int owner_actuator(void) {
     int expected = 0;
     return atomic_compare_exchange_strong(&lease->actuator, &expected, 1);
@@ -1800,7 +1833,11 @@ int adb_recovery_owner_drain(enum adb_recovery_drain mode) {
         else guardian = -1;
     }
     atomic_store(&lease->actuator, 0);
-    if (failed) { owner_draining = 0; return -1; }
+    if (failed) {
+        if (mode == ADB_RECOVERY_DRAIN_UNINSTALL) retirement_after_ms = now_ms() + 1000;
+        owner_draining = 0;
+        return -1;
+    }
     for (int i = 0; i < MAX_EXECUTORS; i++) {
         int group = atomic_exchange(&lease->groups[i], 0);
         if (group > 1) (void)kill(-group, SIGKILL);
@@ -1814,6 +1851,7 @@ int adb_recovery_owner_drain(enum adb_recovery_drain mode) {
     for (int i = 0; i < REAP_LIMIT; i++) if (pending_reaps[i]) { owner_draining = 0; return -1; }
     return 0;
 }
+void adb_recovery_owner_cancel_drain(void) { owner_draining = 0; }
 void adb_recovery_owner_poll(int timeout_ms) {
     owner_tick();
     struct pollfd descriptors[] = {{ .fd = owner_channel, .events = POLLIN }, { .fd = server, .events = POLLIN }};
