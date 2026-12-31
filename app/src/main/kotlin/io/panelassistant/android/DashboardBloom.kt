@@ -18,8 +18,8 @@ import kotlin.math.roundToInt
 /**
  * The Home Assistant mark in its flower. While a dashboard loads, four rings of petals turn, the innermost
  * fastest, so their bright patches start as one sector and wind into a spiral.
- * Each step only turns cached layers, four times a second: ten steps a second showed the dashboard about a second
- * later on a slow panel. The inner three rings move one petal at a time, so there only the bright patches seem to travel.
+ * Each step only turns cached layers, about six times a second: more steps show the dashboard later on a slow panel,
+ * and with fewer the innermost ring would step more than half a petal and seem to turn backwards.
  */
 internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(context) {
     private val colours = if (dark) PanelTokens.Bloom.DARK else PanelTokens.Bloom.LIGHT
@@ -30,10 +30,10 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     // From the outermost in. Fixed steps, so a busy panel slows the rings and never makes them jump.
     private val rings = with(colours) {
         listOf(
-            Ring(5f, mintTip, Petals(98f, 28, 0f, 10f, violetRoot, violetTip)),
-            Ring(15f, mintTip, Petals(88f, 24, 7.5f, 11f, blueRoot, blueTip)),
-            Ring(18f, mintTip, Petals(78f, 20, 1f, 11f, cyanRoot, cyanTip)),
-            Ring(22.5f, Color.WHITE, Petals(68f, 16, 10f, 10f, mintRoot, mintTip)),
+            Ring(3.2f, mintTip, Petals(98f, 28, 0f, 10f, violetRoot, violetTip)),
+            Ring(4.8f, mintTip, Petals(88f, 24, 7.5f, 11f, blueRoot, blueTip)),
+            Ring(7.2f, mintTip, Petals(78f, 20, 1f, 11f, cyanRoot, cyanTip)),
+            Ring(9.6f, Color.WHITE, Petals(68f, 16, 10f, 10f, mintRoot, mintTip)),
         )
     }
     private val step = object : Runnable {
@@ -139,6 +139,6 @@ internal class DashboardBloom(context: Context, dark: Boolean) : FrameLayout(con
     }
 
     private companion object {
-        const val STEP_MS = 250L
+        const val STEP_MS = 160L
     }
 }
