@@ -157,6 +157,7 @@ internal object UiViews {
     @JvmStatic fun setVisibility(view: View, visibility: Int) { visibilities[view] = visibility }
     @JvmStatic fun getVisibility(view: View): Int = visibilities[view] ?: View.VISIBLE
     @JvmStatic fun setEnabled(view: View, enabled: Boolean) { enabledFlags[view] = enabled }
+    @JvmStatic fun setEnabled(view: android.widget.TextView, enabled: Boolean) { enabledFlags[view] = enabled }
     @JvmStatic fun isEnabled(view: View): Boolean = enabledFlags[view] ?: true
 
     @JvmStatic fun setOnClickListener(view: View, listener: View.OnClickListener?) {
@@ -291,6 +292,10 @@ internal object UiViews {
         allocateInstance(Typeface::class.java)
     @JvmStatic fun parseColor(unused: Color?, colorString: String): Int = 0
     @JvmStatic fun setContentView(activity: Activity, view: View) { contentViews[activity] = view }
+    @JvmStatic fun setContentView(activity: androidx.appcompat.app.AppCompatActivity, view: View) {
+        contentViews[activity] = view
+    }
+    @JvmStatic fun getResources(context: android.view.ContextThemeWrapper): Resources = defaultContext.resources
     @JvmStatic fun registerActivityLifecycleCallbacks(
         app: Application,
         callback: Application.ActivityLifecycleCallbacks,
@@ -328,7 +333,11 @@ private class UiViewsLoader(parent: ClassLoader) : ClassLoader(parent) {
             return findLoadedClass(name) ?: run {
                 val bytes = parent.getResourceAsStream(name.replace('.', '/') + ".class")?.use { it.readBytes() }
                     ?: throw ClassNotFoundException(name)
-                val code = if (name.startsWith("android.")) withUiViews(bytes) else bytes
+                val code = if (name.startsWith("android.") || name == "androidx.appcompat.app.AppCompatActivity") {
+                    withUiViews(bytes)
+                } else {
+                    bytes
+                }
                 defineClass(name, code, 0, code.size)
             }
         }
