@@ -57,6 +57,7 @@ class AnnouncementLanePlaybackTest {
     private class StreamedLane(
         scope: TestScope,
         private val release: CompletableDeferred<Unit> = CompletableDeferred(Unit),
+        speakerReady: Boolean = false,
         private val playUrl: suspend (String) -> Unit = { error("a streamed reply fetches no URL") },
     ) {
         val player = mutableSetOf<String>()
@@ -77,7 +78,7 @@ class AnnouncementLanePlaybackTest {
                 override fun unmute() = Unit
                 override fun close() = Unit
             },
-        ).also { it.open("session", io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant("S".repeat(43), ByteArray(32))) }
+        ).also { it.open("session", io.panelassistant.android.panelassistant.PanelAssistantVoiceStreamGrant("S".repeat(43), ByteArray(32), speakerReady = speakerReady)) }
         val coordinator = AudioPlaybackCoordinator(
             object : AudioPlaybackRunFactory {
                 override fun create(url: String): AudioPlaybackRun = object : AudioPlaybackRun {
@@ -93,15 +94,10 @@ class AnnouncementLanePlaybackTest {
             onBusyChanged = { busy += it },
         )
 
-        fun end(streamId: String, listenAfter: Boolean) {
-            stream.onFrame(
-                JSONObject().put("id", 1).put("type", "event").put(
-                    "event",
-                    JSONObject().put("kind", "voice_stream_end").put("stream_id", streamId).put("outcome", "played").put("listen_after", listenAfter),
-                ),
-                1L,
-            )
-        }
+        fun end(streamId: String, listenAfter: Boolean) =
+            told(JSONObject().put("kind", "voice_stream_end").put("stream_id", streamId).put("outcome", "played").put("listen_after", listenAfter))
+
+        fun told(event: JSONObject) = stream.onFrame(JSONObject().put("id", 1).put("type", "event").put("event", event), 1L)
 
         fun sent(): List<JSONObject> = generateSequence(2L) { it + 1 }.map { stream.next(it) }.takeWhile { it != null }.map { JSONObject(it!!) }.toList()
     }
@@ -128,6 +124,27 @@ class AnnouncementLanePlaybackTest {
         runCurrent()
         advanceTimeBy(10L)
         assertFalse(quiet.await())
+        assertTrue(lane.coordinator.close(1_000L))
+    }
+
+    /** While a reply's agent uses a tool, Panel Assistant sends no sound for up to 15 s, but says every 5 s that the reply goes on. */
+    @Test fun aReplyIsKeptThroughASilenceInWhichPanelAssistantSaysThatItGoesOn() = runTest {
+        val lane = StreamedLane(this, speakerReady = true)
+        assertTrue(lane.stream.accept("s1"))
+        val reply = async { AnnouncementLanePlayback(lane.coordinator).playStream("s1") }
+        runCurrent()
+        assertEquals("panel_assistant/voice_stream_ready", lane.sent().single().getString("type"))
+        for (wait in listOf(5_000L, 5_000L, 4_000L)) {
+            lane.told(JSONObject().put("kind", "voice_stream_progress").put("stream_id", "s1"))
+            advanceTimeBy(wait)
+            runCurrent()
+        }
+        assertFalse(reply.isCompleted)
+        assertTrue("it is not given up", lane.sent().isEmpty())
+        lane.end("s1", listenAfter = true)
+        runCurrent()
+        advanceTimeBy(10L)
+        assertTrue("its question is listened to", reply.await())
         assertTrue(lane.coordinator.close(1_000L))
     }
 
