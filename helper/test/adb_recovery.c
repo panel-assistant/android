@@ -1992,6 +1992,66 @@ static void secondary_uninstall_retirement_and_backoff_test(void) {
     if (mkdir(APP_USER_DATA, 0700) && errno != EEXIST) abort();
     prepare();
 }
+static void worker_loss_does_not_starve_supervisor_loop_test(void) {
+    prepare();
+    char guard_parent[640], guard_dir[700];
+    snprintf(guard_parent, sizeof guard_parent, "%s/guard-parent-exit", getenv("HAPANELD_ADB_FIXTURE"));
+    snprintf(guard_dir, sizeof guard_dir, "%s/%s", guard_parent, GUARD_DIR_NAME);
+    if (mkdir(guard_parent, 0700) && errno != EEXIST) abort();
+    if (setenv("HAPANELD_GUARD_TEST_PARENT", guard_parent, 1)) abort();
+
+    fixture_custody = 1; fixture_migrated = FIXTURE_ALL; fixture_magic = 0;
+    fixture_lease_ms = 60000;
+    pid_t sup = fork();
+    if (!sup) {
+        char *arguments[] = { "hapaneld-helper", "--supervise", NULL };
+        _exit(lifecycle_fixture_main(2, arguments));
+    }
+    CHECK(main_answers("STATUS\n", "READY 1 ", 3000) && main_answers("PING\n", "OK", 2000),
+          "supervised fixture starts with recovery custody");
+
+    char children_path[128];
+    snprintf(children_path, sizeof children_path, "/proc/%ld/task/%ld/children", (long)sup, (long)sup);
+    pid_t sup_worker = -1;
+    long long until = now_ms() + 2000;
+    while (sup_worker <= 1 && now_ms() < until) {
+        FILE *f = fopen(children_path, "r");
+        long a = -1, b = -1;
+        if (f) {
+            if (fscanf(f, "%ld %ld", &a, &b) == 2) sup_worker = (pid_t)b;
+            fclose(f);
+        }
+        usleep(10000);
+    }
+    CHECK(sup_worker > 1, "located supervised socket worker");
+
+    recovery_lease *shared = fixture_lease_region;
+    atomic_store(&shared->actuator, 2);
+    if (sup_worker > 1) (void)kill(sup_worker, SIGKILL);
+    usleep(150000);
+    CHECK(chmod(guard_dir, 0755) == 0, "loosen guard_dir mode while worker_reset is blocked");
+    int restored_mode = 0;
+    until = now_ms() + 1000;
+    while (now_ms() < until) {
+        struct stat st;
+        if (stat(guard_dir, &st) == 0 && (st.st_mode & 07777) == 0700) { restored_mode = 1; break; }
+        usleep(20000);
+    }
+    CHECK(restored_mode,
+          "worker_reset failure does not starve guard_maintenance_supervisor_tick()");
+    atomic_store(&shared->actuator, 0);
+    CHECK(main_answers("PING\n", "OK", 3000),
+          "socket worker respawns once recovery reset succeeds");
+
+    kill_lifecycle(&sup);
+    unsetenv("HAPANELD_GUARD_TEST_PARENT");
+    char rm_cmd[768];
+    snprintf(rm_cmd, sizeof rm_cmd, "rm -rf -- '%s'", guard_parent);
+    if (system(rm_cmd) != 0) failures++;
+    fixture_custody = fixture_migrated = 0; fixture_magic = 0x63677270;
+    fixture_lease_ms = 600;
+    prepare();
+}
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
 static int legacy_err_stale_launch(const char *main_name) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -2153,6 +2213,7 @@ int main(int argc,char **argv) {
     guardian_death_mid_recovery_clears_recovering_test();
     retiring_receipt_prior_boot_and_self_test();
     secondary_uninstall_retirement_and_backoff_test();
+    worker_loss_does_not_starve_supervisor_loop_test();
     start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);

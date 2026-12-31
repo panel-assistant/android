@@ -617,15 +617,12 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             continue;
         }
         zigbee_supervisor_resume();
-        if (worker_reset != WORKER_READY) {
-            if (adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST,
+        if (worker_reset != WORKER_READY &&
+            !adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST,
                 worker_reset == WORKER_RETIRED_PRESERVING_ADB)) {
-                adb_recovery_owner_poll(50);
-                continue;
-            }
             worker_reset = WORKER_READY;
         }
-        if (worker <= 1 && now >= worker_after_ms) {
+        if (worker_reset == WORKER_READY && worker <= 1 && now >= worker_after_ms) {
             if (retirement) atomic_store(retirement, 0);
             worker = spawn_socket_worker(argc, argv, supervised, replacement_nonce, listener, retirement);
             if (worker < 0) worker_after_ms = now + 1000;
