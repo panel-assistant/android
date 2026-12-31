@@ -16,6 +16,7 @@ import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.ScreenPower
 import io.panelassistant.android.platform.SystemEnv
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Minimal [DeviceProfile] for controller tests — only the fields a controller reads need setting. */
 fun fakeProfile(
@@ -82,12 +83,13 @@ class FakeRootShell(
      *  false with this left alone. */
     private val suLaunchable: Boolean = true,
 ) : RootShell {
-    val ran = mutableListOf<String>()
+    // Tests copy these while a command thread still adds to them.
+    val ran: MutableList<String> = CopyOnWriteArrayList()
     /** The subset of [ran] sent through [runSingleAttempt], the path that never replays a command. */
-    val singleAttempts = mutableListOf<String>()
-    val outputRan = mutableListOf<String>()
-    val isolatedOutputRan = mutableListOf<String>()
-    val bytesRan = mutableListOf<String>()
+    val singleAttempts: MutableList<String> = CopyOnWriteArrayList()
+    val outputRan: MutableList<String> = CopyOnWriteArrayList()
+    val isolatedOutputRan: MutableList<String> = CopyOnWriteArrayList()
+    val bytesRan: MutableList<String> = CopyOnWriteArrayList()
     var availabilityChecks = 0
         private set
     override fun available(): Boolean { availabilityChecks++; return available }

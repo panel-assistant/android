@@ -208,12 +208,16 @@ for (const engine of engines) {
   });
 
   engineTest(`${engine.name}: two quick taps reach the panel in order, one at a time`, async (t) => {
-    const h = await open(engine, t, { onPost: async (form, { apply }) => { await new Promise((resolve) => setTimeout(resolve, 600)); return apply(form); } });
+    let answer;
+    const answered = new Promise((resolve) => { answer = resolve; });
+    const h = await open(engine, t, { onPost: async (form, { apply }) => { await answered; return apply(form); } });
     const fullscreen = toggle(h.p, 'dashboard_fullscreen');
     await fullscreen.click();
     await fullscreen.click();
+    await until('the first tap sent', () => h.posts.length > 0);
     await h.p.waitForTimeout(300);
     assert.deepEqual(h.posts, [{ dashboard_fullscreen: 'true' }], 'the second tap waits for the first answer');
+    answer();
     await until('the latest tap sent after the first answer', () => h.posts.length === 2, 3000);
     assert.deepEqual(h.posts[1], { dashboard_fullscreen: 'false' });
     await until('the panel and the row on the last tap', async () => h.state.settings.dashboard_fullscreen === false &&
