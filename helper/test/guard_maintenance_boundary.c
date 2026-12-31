@@ -2780,6 +2780,62 @@ static void test_interrupted_replacement_recovery(void) {
         "parent_grant post-rename dir-sync failure cleans GRANTED fence cleanly\n");
 }
 
+static void test_replacement_parent_abort_requested(void) {
+    // 1. Clean REQUESTED abort removes replacement.v1 without closing an unrelated fd 3.
+    guard_test_reset();
+    int marker[2];
+    CHECK(pipe(marker) == 0, "abort-requested foreign-fd3 pipe opens\n");
+    int foreign_fd3 = marker[0] == GUARD_REPLACEMENT_LEASE_FD
+        ? marker[0] : dup2(marker[0], GUARD_REPLACEMENT_LEASE_FD);
+    if (marker[0] != GUARD_REPLACEMENT_LEASE_FD) close(marker[0]);
+    CHECK(foreign_fd3 == GUARD_REPLACEMENT_LEASE_FD, "abort-requested places foreign pipe on fd 3\n");
+    setup();
+    begin_requested_replacement();
+    CHECK(guard_maintenance_replacement_parent_abort_requested() == 0,
+        "parent_abort_requested aborts REQUESTED journal cleanly\n");
+    CHECK(access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+          access(CUSTODY "/.replacement.v1.tmp", F_OK) != 0,
+        "parent_abort_requested removes replacement.v1 and temp\n");
+    char byte = 0;
+    CHECK(write(marker[1], "k", 1) == 1 && read(GUARD_REPLACEMENT_LEASE_FD, &byte, 1) == 1 && byte == 'k',
+        "parent_abort_requested preserves unrelated fd 3\n");
+    close(GUARD_REPLACEMENT_LEASE_FD);
+    close(marker[1]);
+
+    // 2. Empty custody returns 0 idempotently.
+    CHECK(guard_maintenance_replacement_parent_abort_requested() == 0,
+        "parent_abort_requested succeeds when no replacement record exists\n");
+
+    // 3. Valid synced .replacement.v1.tmp (REQUESTED) is reconciled and aborted cleanly.
+    setup();
+    begin_requested_replacement();
+    CHECK(rename(CUSTODY "/replacement.v1", CUSTODY "/.replacement.v1.tmp") == 0,
+        "move REQUESTED record into synced temp fixture\n");
+    CHECK(guard_maintenance_replacement_parent_abort_requested() == 0 &&
+          access(CUSTODY "/replacement.v1", F_OK) != 0 &&
+          access(CUSTODY "/.replacement.v1.tmp", F_OK) != 0,
+        "parent_abort_requested reconciles and clears REQUESTED temp record\n");
+
+    // 4. GRANTED phase fails closed and keeps its record.
+    setup();
+    char granted_nonce[65];
+    begin_granted_replacement(granted_nonce);
+    CHECK(guard_maintenance_replacement_parent_abort_requested() != 0 &&
+          access(CUSTODY "/replacement.v1", F_OK) == 0,
+        "parent_abort_requested refuses GRANTED phase and preserves record\n");
+    CHECK(guard_maintenance_replacement_parent_abort(granted_nonce) == 0,
+        "granted cleanup restores empty custody\n");
+
+    // 5. Boot mismatch fails closed and keeps its record.
+    setup();
+    begin_requested_replacement();
+    static const char other_boot[] = "123e4567-e89b-12d3-a456-426614174099";
+    write_file_mode(BOOT_FILE, other_boot, sizeof other_boot - 1, 0600);
+    CHECK(guard_maintenance_replacement_parent_abort_requested() != 0 &&
+          access(CUSTODY "/replacement.v1", F_OK) == 0,
+        "parent_abort_requested refuses prior-boot REQUESTED record\n");
+}
+
 int main(void) {
     exec_from_canonical_helper();
     signal(SIGPIPE, SIG_IGN);
@@ -2852,6 +2908,7 @@ int main(void) {
     test_root_resolves_the_present_package();
     test_root_drives_a_bound_plan();
     test_interrupted_replacement_recovery();
+    test_replacement_parent_abort_requested();
     guard_test_reset();
     (void)unlink(BOOT_FILE);
     if (failures) {

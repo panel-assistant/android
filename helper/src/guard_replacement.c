@@ -104,6 +104,27 @@ int guard_maintenance_replacement_parent_abort(const char nonce[65]) {
     return removed && revoked ? 0 : -1;
 }
 
+int guard_maintenance_replacement_parent_abort_requested(void) {
+    if (!guard_maintenance_supervisor_authoritative()) return -1;
+    pthread_mutex_lock(&guard_lock);
+    int dir = open_guard_dir();
+    guard_replacement replacement;
+    int loaded = dir >= 0 ? load_replacement_reconciled(dir, &replacement) : -1;
+    int ok = 0;
+    if (loaded == 0) {
+        ok = 1;
+    } else if (loaded == 1 && replacement.phase == GUARD_REPLACEMENT_REQUESTED &&
+               replacement_boot_current(&replacement) &&
+               replacement_old_caller_exact(&replacement) == 0) {
+        guard_empty_sync_mark_pending();
+        ok = unlinkat(dir, GUARD_REPLACEMENT, 0) == 0 && fsync(dir) == 0;
+        if (ok) guard_empty_sync_clear_durable();
+    }
+    if (dir >= 0) close(dir);
+    pthread_mutex_unlock(&guard_lock);
+    return ok ? 0 : -1;
+}
+
 static int adopt_replacement_lease(const char nonce[65], guard_replacement *replacement,
                                    int *guard_dir) {
 #ifndef HAPANELD_TEST_SKIP_SELF_BINDING

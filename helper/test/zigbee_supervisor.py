@@ -3,6 +3,7 @@
 
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -19,6 +20,9 @@ ROLES = ("guard", "broker", "gateway")
 POLL_SECONDS = 0.02
 LEASE_SECONDS = 1.8
 STALL_SECONDS = 5.0
+OLD_BUILD_ID = "e" * 64
+NEW_BUILD_ID = "d" * 64
+BOOT_ID_VALUE = "00000000-0000-0000-0000-000000000001\n"
 
 # Every start is recorded, including a duplicate that exits between /proc samples.
 ROLE_PROGRAM = r"""
@@ -70,9 +74,9 @@ def wait_for(predicate, message, seconds=7):
 
 
 @contextmanager
-def connection(address):
+def connection(address, timeout=2):
     with socket.socket(socket.AF_UNIX) as wire:
-        wire.settimeout(2)
+        wire.settimeout(timeout)
         wire.connect("\0" + address)
         yield wire
 
@@ -83,8 +87,8 @@ def send(wire, command):
         return stream.readline(128).decode().rstrip("\n")
 
 
-def request(address, command):
-    with connection(address) as wire:
+def request(address, command, timeout=2):
+    with connection(address, timeout=timeout) as wire:
         return send(wire, command)
 
 
@@ -179,6 +183,11 @@ class Fixture:
                 shutil.copyfile(self.program, path)
                 path.chmod(0o755)
             self.role_keys = {role: executable_key(path) for role, path in self.roles.items()}
+            self.boot_id = self.binary.parent / ".hapaneld-guard-db-test.boot-id"
+            self.boot_id.write_text(BOOT_ID_VALUE)
+            self.boot_id.chmod(0o600)
+            self.staged_binary = self.binary.parent / (self.binary.name + ".new")
+            self.staged_key = None
             with self.source.open("rb") as original, self.binary.open("xb") as copied:
                 self.binary_created = True
                 shutil.copyfileobj(original, copied)
@@ -212,6 +221,10 @@ class Fixture:
         keys = set(getattr(self, "role_keys", {}).values())
         if hasattr(self, "helper_key"):
             keys.add(self.helper_key)
+        if getattr(self, "staged_key", None) is not None:
+            keys.add(self.staged_key)
+        if hasattr(self, "binary") and self.binary.exists():
+            keys.add(executable_key(self.binary))
         if keys:
             def fixture_stopped():
                 remaining = running_images(keys)
@@ -226,6 +239,20 @@ class Fixture:
             process.communicate(timeout=3)
         if getattr(self, "binary_created", False):
             self.binary.unlink(missing_ok=True)
+        if hasattr(self, "staged_binary"):
+            self.staged_binary.unlink(missing_ok=True)
+        if hasattr(self, "binary"):
+            for suffix in (".previous", ".previous.tmp"):
+                (self.binary.parent / (self.binary.name + suffix)).unlink(missing_ok=True)
+            guard_dir = self.guard_dir()
+            if guard_dir.exists():
+                shutil.rmtree(guard_dir)
+            tx_lock = self.binary.parent / ".hapaneld-helper-transaction-lock-test"
+            if tx_lock.exists():
+                shutil.rmtree(tx_lock)
+            (self.binary.parent / ".hapaneld-helper-transaction-lock-test.reclaim").unlink(missing_ok=True)
+        if hasattr(self, "boot_id"):
+            self.boot_id.unlink(missing_ok=True)
         if hasattr(self, "log"):
             if exception_type is not None:
                 self.log.seek(0)
@@ -253,9 +280,9 @@ class Fixture:
     def root_request(self, action):
         return request(self.address, zigbee(action))
 
-    def socket_ready(self):
+    def socket_ready(self, timeout=2):
         try:
-            return request(self.address, "PING") == "OK"
+            return request(self.address, "PING", timeout=timeout) == "OK"
         except OSError:
             return False
 
@@ -305,14 +332,38 @@ class Fixture:
         wait_for(restored, "handback did not launch one new guard", seconds)
         return restored
 
+    def guard_dir(self):
+        return self.binary.parent / ".hapaneld-guard-db-test"
+
+    def replacement_record(self):
+        return self.guard_dir() / "replacement.v1"
+
+    def replacement_tmp(self):
+        return self.guard_dir() / ".replacement.v1.tmp"
+
+    def stage_replacement(self):
+        raw = self.source.read_bytes()
+        old_marker = b"BUILDID " + OLD_BUILD_ID.encode()
+        new_marker = b"BUILDID " + NEW_BUILD_ID.encode()
+        assert raw.count(old_marker) == 1, "fixture binary did not carry unique OLD_BUILD_ID"
+        staged = raw.replace(old_marker, new_marker, 1)
+        self.staged_binary.write_bytes(staged)
+        self.staged_binary.chmod(0o700)
+        self.staged_key = executable_key(self.staged_binary)
+        return hashlib.sha256(staged).hexdigest()
+
     def helper_process(self, name):
-        for identity in running_images([self.helper_key])[self.helper_key]:
-            try:
-                comm = Path(f"/proc/{identity[0]}/comm").read_text().strip()
-                if comm == name:
-                    return identity
-            except (FileNotFoundError, ProcessLookupError):
-                continue
+        keys = [self.helper_key]
+        if self.staged_key is not None and self.staged_key not in keys:
+            keys.append(self.staged_key)
+        for processes in running_images(keys).values():
+            for identity in processes:
+                try:
+                    comm = Path(f"/proc/{identity[0]}/comm").read_text().strip()
+                    if comm == name:
+                        return identity
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
         return None
 
     def custodian(self):
@@ -799,6 +850,308 @@ def status_during_pending_release(fixture):
     assert restored(), "RELEASE did not restore the stock guard"
 
 
+def stop_custodian(fixture):
+    custodian = wait_for(fixture.custodian, "could not identify the independent custodian")
+    signal_process(custodian, signal.SIGSTOP)
+    wait_for(lambda: process_state(custodian) == "T", "custodian did not stop")
+    return custodian
+
+
+def request_replacement(fixture, staged_sha):
+    nonce = "c" * 64
+    reply = request(fixture.address, f"GUARDRETIRE APP {nonce} {staged_sha} {NEW_BUILD_ID}")
+    assert reply == "OK GUARDRETIRE 1 REQUESTED", f"unexpected GUARDRETIRE reply: {reply}"
+
+
+def request_replacement_and_wait_worker_exit(fixture, staged_sha):
+    with connection(fixture.address) as wire:
+        assert send(wire, "PING") == "OK"
+        old_worker = wait_for(fixture.socket_worker, "could not identify the worker before replacement")
+    request_replacement(fixture, staged_sha)
+    wait_for(lambda: process_state(old_worker) is None, "old socket worker did not exit after GUARDRETIRE")
+    return old_worker
+
+
+def replacement_during_custody(fixture):
+    assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "replacement requires the exact installed helper path"
+    fixture.takeover()
+    staged_sha = fixture.stage_replacement()
+    directory = os.open(fixture.root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        request_replacement_and_wait_worker_exit(fixture, staged_sha)
+        time.sleep(0.3)
+        assert not fixture.roles_running()["guard"], "blocked handback launched the guard"
+        assert fixture.owner.poll() is None, "helper exited before vendor handback"
+    finally:
+        os.close(directory)
+    restored = fixture.assert_handback(seconds=3)
+    wait_for(lambda: fixture.socket_ready() and request(fixture.address, "BUILDID") == f"BUILDID {NEW_BUILD_ID}",
+             "replacement helper did not take over after Zigbee handback")
+    assert restored(), "replacement did not leave the restored stock guard running"
+    assert request(fixture.address, "GUARDSTATUS").startswith("OK GUARDSTATUS 0 EMPTY "), (
+        "replacement left Guard status non-EMPTY"
+    )
+    assert not fixture.replacement_record().exists() and not fixture.replacement_tmp().exists(), (
+        "replacement left a journal file on disk"
+    )
+    assert fixture.custodian() is None, "replacement left zigbee-custody running"
+
+
+def replacement_handback_timeout(fixture):
+    assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "replacement requires the exact installed helper path"
+    fixture.takeover()
+    staged_sha = fixture.stage_replacement()
+    custodian = stop_custodian(fixture)
+    moved = fixture.root / "guard.moved"
+    fixture.roles["guard"].rename(moved)
+    try:
+        started = time.monotonic()
+        request_replacement_and_wait_worker_exit(fixture, staged_sha)
+        signal_process(custodian, signal.SIGCONT)
+        wait_for(fixture.socket_ready, "helper did not recover after Zigbee handback timeout", seconds=6.5)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 1.8, f"replacement aborted too early ({elapsed:.2f}s), skipping handback wait"
+        assert elapsed < 3.5, f"replacement waited past handback deadline into kill grace ({elapsed:.2f}s)"
+        assert fixture.owner.poll() is None, "supervisor exited instead of keeping its helper"
+        assert request(fixture.address, "BUILDID") == f"BUILDID {OLD_BUILD_ID}", (
+            "helper was replaced despite failed Zigbee handback"
+        )
+        assert request(fixture.address, "GUARDSTATUS").startswith("OK GUARDSTATUS 0 EMPTY "), (
+            "aborted replacement did not restore EMPTY Guard status"
+        )
+        assert not fixture.replacement_record().exists() and not fixture.replacement_tmp().exists(), (
+            "aborted replacement left replacement.v1 on disk"
+        )
+        assert fixture.custodian() is None, "timed-out handback left zigbee-custody running"
+        assert fixture.root_request("STATUS") == zigbee("UNSUPPORTED"), (
+            "broken vendor layout did not report UNSUPPORTED after handback timeout"
+        )
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+        if moved.exists():
+            moved.rename(fixture.roles["guard"])
+
+
+def replacement_wedged_custodian_timeout(fixture):
+    assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "replacement requires the exact installed helper path"
+    fixture.takeover()
+    staged_sha = fixture.stage_replacement()
+    started = time.monotonic()
+    custodian = stop_custodian(fixture)
+    try:
+        request_replacement_and_wait_worker_exit(fixture, staged_sha)
+        wait_for(lambda: fixture.socket_ready(timeout=0.2),
+                 "helper did not recover after wedged custodian handback timeout", seconds=6.5)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 3.5, f"wedged custodian was killed before kill grace ({elapsed:.2f}s)"
+        assert elapsed < STALL_SECONDS - 0.25, (
+            f"wedged custodian relied on stall timeout instead of handback kill grace ({elapsed:.2f}s)"
+        )
+        assert fixture.owner.poll() is None, "supervisor exited after wedged custodian timeout"
+        assert request(fixture.address, "BUILDID") == f"BUILDID {OLD_BUILD_ID}", (
+            "helper was replaced after wedged custodian timeout"
+        )
+        assert request(fixture.address, "GUARDSTATUS").startswith("OK GUARDSTATUS 0 EMPTY "), (
+            "aborted replacement after wedged custodian did not restore EMPTY Guard status"
+        )
+        assert not fixture.replacement_record().exists() and not fixture.replacement_tmp().exists(), (
+            "aborted replacement after wedged custodian left replacement.v1 on disk"
+        )
+        assert fixture.custodian() is None, "wedged custodian survived handback kill grace"
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+
+
+def app_uninstall_handback_timeout(fixture):
+    assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "uninstall requires the exact installed helper path"
+    fixture.takeover()
+    custodian = stop_custodian(fixture)
+    os.chmod(fixture.root, 0o777)
+    try:
+        started = time.monotonic()
+        fixture.app.rmdir()
+        signal_process(custodian, signal.SIGCONT)
+        time.sleep(0.4)
+        assert fixture.owner.poll() is None, "helper retired without waiting for Zigbee handback"
+        wait_for(lambda: fixture.owner.poll() is not None,
+                 "uninstall did not finish after Zigbee handback timeout", seconds=6.5)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 1.8, f"uninstall gave up too early ({elapsed:.2f}s)"
+        assert fixture.owner.returncode == 0 and not fixture.binary.exists(), (
+            "uninstall did not retire the installed helper cleanly"
+        )
+        assert fixture.custodian() is None, "uninstall timeout left zigbee-custody running"
+        assert fixture.helper_process("zigbee-wake") is None, "uninstall timeout left zigbee-wake running"
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+        os.chmod(fixture.root, 0o700)
+
+
+def router_off_handback_timeout(fixture):
+    fixture.takeover()
+    custodian = stop_custodian(fixture)
+    extra_a = fixture.spawn([fixture.roles["guard"]], cwd=fixture.root)
+    extra_b = fixture.spawn([fixture.roles["guard"]], cwd=fixture.root)
+    try:
+        wait_for(lambda: len(fixture.roles_running()["guard"]) == 2,
+                 "fixture did not start duplicate guards")
+        assert fixture.app_request("OFF") == zigbee("ACTIVE"), (
+            "OFF settled immediately instead of entering handback on duplicate guards"
+        )
+        assert fixture.root_request("STATUS") == zigbee("ERROR"), (
+            "STATUS did not report ERROR while OFF handback was pending"
+        )
+        started = time.monotonic()
+        signal_process(custodian, signal.SIGCONT)
+        wait_for(lambda: fixture.app_request("OFF") == zigbee("IDLE"),
+                 "ZIGBEESUPERVISE OFF did not settle to IDLE on duplicate guards", seconds=6.5)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 1.8, f"OFF gave up too early ({elapsed:.2f}s)"
+        assert elapsed < 3.5, f"OFF waited past handback deadline into kill grace ({elapsed:.2f}s)"
+        assert fixture.custodian() is None, "OFF timeout left zigbee-custody running"
+        assert fixture.root_request("STATUS") == zigbee("UNSUPPORTED"), (
+            "duplicate guards did not report UNSUPPORTED after OFF settled"
+        )
+        assert fixture.app_request("RENEW") == zigbee("UNSUPPORTED"), (
+            "RENEW succeeded while duplicate guards were still present"
+        )
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+        for proc in (extra_a, extra_b):
+            proc.kill()
+            proc.wait(timeout=3)
+
+
+def pause_replacement_during_custody(fixture):
+    assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "replacement requires the exact installed helper path"
+    fixture.pause_takeover()
+    staged_sha = fixture.stage_replacement()
+    directory = os.open(fixture.root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        request_replacement_and_wait_worker_exit(fixture, staged_sha)
+        wait_for(fixture.guard_resumed, "replacement did not resume paused guard before handback", seconds=1.5)
+        assert fixture.owner.poll() is None, "helper exited before pause handback settled"
+    finally:
+        os.close(directory)
+    wait_for(lambda: fixture.socket_ready() and request(fixture.address, "BUILDID") == f"BUILDID {NEW_BUILD_ID}",
+             "replacement helper did not take over after pause handback")
+    assert fixture.guard_resumed(), "replacement did not leave the original guard running"
+    assert request(fixture.address, "GUARDSTATUS").startswith("OK GUARDSTATUS 0 EMPTY "), (
+        "replacement left Guard status non-EMPTY"
+    )
+    assert not fixture.replacement_record().exists() and not fixture.replacement_tmp().exists(), (
+        "replacement left a journal file on disk"
+    )
+    assert fixture.custodian() is None and fixture.helper_process("zigbee-wake") is None, (
+        "replacement left Zigbee helper children running"
+    )
+
+
+def pause_replacement_handback_timeout(fixture):
+    assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "replacement requires the exact installed helper path"
+    fixture.pause_takeover()
+    staged_sha = fixture.stage_replacement()
+    custodian = stop_custodian(fixture)
+    os.chmod(fixture.root, 0o777)
+    try:
+        started = time.monotonic()
+        request_replacement_and_wait_worker_exit(fixture, staged_sha)
+        assert fixture.original_guard_state() == "T", "paused guard resumed before replacement drain ran"
+        signal_process(custodian, signal.SIGCONT)
+        wait_for(fixture.guard_resumed, "aborted replacement did not resume paused guard", seconds=1.5)
+        wait_for(fixture.socket_ready, "helper did not recover after pause handback timeout", seconds=6.5)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 1.8, f"pause replacement aborted too early ({elapsed:.2f}s)"
+        assert fixture.owner.poll() is None, "supervisor exited instead of keeping its helper"
+        assert request(fixture.address, "BUILDID") == f"BUILDID {OLD_BUILD_ID}", (
+            "helper was replaced despite failed pause handback"
+        )
+        assert request(fixture.address, "GUARDSTATUS").startswith("OK GUARDSTATUS 0 EMPTY "), (
+            "aborted pause replacement did not restore EMPTY Guard status"
+        )
+        assert not fixture.replacement_record().exists() and not fixture.replacement_tmp().exists(), (
+            "aborted pause replacement left replacement.v1 on disk"
+        )
+        assert fixture.custodian() is None and fixture.helper_process("zigbee-wake") is None, (
+            "aborted pause replacement left Zigbee helper children running"
+        )
+        assert fixture.guard_resumed(), "paused guard was not left running"
+        assert fixture.root_request("STATUS") == zigbee("UNSUPPORTED"), (
+            "broken layout did not report UNSUPPORTED after pause replacement abort"
+        )
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+        os.chmod(fixture.root, 0o700)
+    assert fixture.root_request("STATUS") == zigbee("READY"), (
+        "restored layout did not report READY after pause replacement abort"
+    )
+
+
+def pause_app_uninstall_handback_timeout(fixture):
+    assert "ZIGBEE_TEST_LIVE_HELPER" in os.environ, "uninstall requires the exact installed helper path"
+    fixture.pause_takeover()
+    custodian = stop_custodian(fixture)
+    os.chmod(fixture.root, 0o777)
+    try:
+        started = time.monotonic()
+        fixture.app.rmdir()
+        assert fixture.original_guard_state() == "T", "paused guard resumed before uninstall drain ran"
+        signal_process(custodian, signal.SIGCONT)
+        wait_for(fixture.guard_resumed, "uninstall did not resume paused guard", seconds=1.5)
+        time.sleep(0.3)
+        assert fixture.owner.poll() is None, "helper retired without waiting for pause handback"
+        wait_for(lambda: fixture.owner.poll() is not None,
+                 "pause uninstall did not finish after Zigbee handback timeout", seconds=6.5)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 1.8, f"pause uninstall gave up too early ({elapsed:.2f}s)"
+        assert fixture.owner.returncode == 0 and not fixture.binary.exists(), (
+            "pause uninstall did not retire the installed helper cleanly"
+        )
+        assert fixture.custodian() is None and fixture.helper_process("zigbee-wake") is None, (
+            "pause uninstall left Zigbee helper children running"
+        )
+        assert fixture.guard_resumed(), "pause uninstall did not leave the original guard running"
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+        os.chmod(fixture.root, 0o700)
+
+
+def pause_router_off_handback_timeout(fixture):
+    fixture.pause_takeover()
+    custodian = stop_custodian(fixture)
+    os.chmod(fixture.root, 0o777)
+    try:
+        assert fixture.app_request("OFF") == zigbee("ACTIVE"), (
+            "pause OFF settled immediately instead of entering handback on broken layout"
+        )
+        assert fixture.root_request("STATUS") == zigbee("ERROR"), (
+            "STATUS did not report ERROR while pause OFF handback was pending"
+        )
+        started = time.monotonic()
+        signal_process(custodian, signal.SIGCONT)
+        wait_for(lambda: fixture.app_request("OFF") == zigbee("IDLE"),
+                 "pause ZIGBEESUPERVISE OFF did not settle to IDLE on broken layout", seconds=6.5)
+        elapsed = time.monotonic() - started
+        assert elapsed >= 1.8, f"pause OFF gave up too early ({elapsed:.2f}s)"
+        assert fixture.custodian() is None and fixture.helper_process("zigbee-wake") is None, (
+            "pause OFF timeout left Zigbee helper children running"
+        )
+        assert fixture.root_request("STATUS") == zigbee("UNSUPPORTED"), (
+            "broken layout did not report UNSUPPORTED after pause OFF settled"
+        )
+        assert fixture.app_request("RENEW") == zigbee("UNSUPPORTED"), (
+            "RENEW succeeded on broken layout after pause OFF settled"
+        )
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+        os.chmod(fixture.root, 0o700)
+    assert fixture.root_request("STATUS") == zigbee("READY"), (
+        "restored layout did not report READY after pause OFF settled"
+    )
+
+
 def main():
     if sys.argv[1] == "--peer":
         peer(sys.argv[2])
@@ -814,10 +1167,14 @@ def main():
     cases = (unknown_layout, socket_authentication, release, router_off, off_during_handback, lease_expiry,
              app_renewal, service_recovery, app_exit, worker_exit, lifecycle_exit,
              custodian_exit, custodian_stall, app_uninstall, status_during_pending_transition,
-             status_during_pending_release, *delayed_guard_cases)
+             status_during_pending_release, replacement_during_custody, replacement_handback_timeout,
+             replacement_wedged_custodian_timeout, app_uninstall_handback_timeout,
+             router_off_handback_timeout, *delayed_guard_cases)
     if selected:
         pause_cases = (pause_release, pause_lease_expiry, pause_holder_exit, pause_custody_exit,
-                       pause_router_off, pause_broker_recovery, pause_app_uninstall, pause_gateway_fallback)
+                       pause_router_off, pause_broker_recovery, pause_app_uninstall, pause_gateway_fallback,
+                       pause_replacement_during_custody, pause_replacement_handback_timeout,
+                       pause_app_uninstall_handback_timeout, pause_router_off_handback_timeout)
         available = {case.__name__: case for case in (*cases, *pause_cases)}
         cases = tuple(available[name] for name in selected)
     # The private fixture directory is pinned into the test helper at compile time.

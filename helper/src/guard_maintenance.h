@@ -106,6 +106,7 @@ int guard_maintenance_replacement_parent_requested(void);
 int guard_maintenance_replacement_parent_grant(char nonce[65]);
 int guard_maintenance_replacement_export_lease(void);
 int guard_maintenance_replacement_parent_abort(const char nonce[65]);
+int guard_maintenance_replacement_parent_abort_requested(void);
 int guard_maintenance_replacement_stage_app(const char nonce[65]);
 int guard_maintenance_replacement_supervisor_adopt_app(const char nonce[65]);
 int guard_maintenance_replacement_worker_commit_app(const char nonce[65]);
