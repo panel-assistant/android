@@ -92,6 +92,9 @@ class CentralOnlyEntityRuntimeTest {
                 assertFalse(manager.syncNow())
                 assertFalse(manager.probeDashboardChange("user-request"))
                 assertFalse(manager.setEnabled(true))
+                assertTrue(runCatching { manager.setOverride("sensor.extra", "pinned", false) }
+                    .exceptionOrNull() is IllegalStateException)
+                assertTrue(config.dashboardEntityOverrides.isEmpty())
                 assertTrue(runCatching { manager.activate(true) }.isFailure)
                 manager.onTargetConfigurationChanged()
                 assertEquals("", config.dashboardEntityInstanceKey)

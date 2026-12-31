@@ -1221,7 +1221,12 @@ class EntityLearningManager(
             commitOverridePreferences = { config.setDashboardEntityOverrides(encoded) },
             applyStoreOverride = { store.setOverrides(targetInstance, targetPath, ids, override) },
             commitActiveFilter = {
-                active = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
+                val desired = desiredIds(System.currentTimeMillis(), targetInstance, targetPath)
+                active = if (applied && store.snapshot(targetInstance, targetPath).blockingIssueCount > 0) {
+                    // A blocked scan may inform the edited rows only. Keep every unrelated subscription.
+                    val edited = ids.toSet()
+                    (previousFilter.filterNot(edited::contains) + desired.filter(edited::contains)).sorted()
+                } else desired
                 !applied || config.commitDashboardEntitySubscription(true, active, applied = true)
             },
             restoreStoreOverride = {

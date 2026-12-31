@@ -35,6 +35,7 @@ class EntityBlockedScanTest {
     @Test fun completeCountAppliesImmediately() = runIsolated("count-complete")
     @Test fun firstEnableWithoutCountWaitsForTheCompleteScan() = runIsolated("fresh-complete")
     @Test fun firstEnableWithoutCountHonorsNonIgnorableBlocks() = runIsolated("fresh-blocked")
+    @Test fun pinDuringBlockPreservesPreviouslyProtectedIds() = runIsolated("pin")
 
     class Scenario(private val dir: File, private val scenario: String) : Runnable {
         @Volatile private var cards = """{"type":"entity","entity":"light.old"}"""
@@ -96,6 +97,31 @@ class EntityBlockedScanTest {
             assertEquals("settled subscription", expected, config.dashboardEntityFilterIds)
         }
 
+        private fun pin() {
+            assertTrue(manager.setEnabled(true))
+            settle()
+            val original = listOf("light.old")
+            assertEquals(original, config.dashboardEntityFilterIds)
+            cards = mixed
+            assertTrue(manager.syncNow())
+            assertTrue(settle().getBoolean("automatic_activation_blocked"))
+            assertEquals(original, config.dashboardEntityFilterIds)
+            assertTrue(runCatching { manager.activate(true) }.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(JSONObject(manager.setOverride("sensor.extra", "pinned", false)).getBoolean("ok"))
+            assertTrue(config.dashboardEntityFilterEnabled)
+            assertEquals(listOf("light.old", "sensor.extra"), config.dashboardEntityFilterIds)
+            assertTrue(JSONObject(manager.statusJson()).getBoolean("automatic_activation_blocked"))
+            assertTrue(JSONObject(manager.setOverride("sensor.extra", "forced_exclude", true)).getBoolean("ok"))
+            assertEquals(original, config.dashboardEntityFilterIds)
+            manager.setOverrides(listOf("sensor.extra"), false, "pinned", false)
+            assertEquals(listOf("light.old", "sensor.extra"), config.dashboardEntityFilterIds)
+            cards = """{"type":"entity","entity":"light.new"}"""
+            assertTrue(manager.syncNow())
+            assertFalse(settle().getBoolean("automatic_activation_blocked"))
+            assertTrue(JSONObject(manager.activate(true)).getBoolean("ok"))
+            assertEquals(listOf("light.new", "sensor.extra"), config.dashboardEntityFilterIds)
+        }
+
         override fun run() {
             val server = embeddedServer(CIO, host = "127.0.0.1", port = 0) {
                 install(WebSockets)
@@ -145,6 +171,7 @@ class EntityBlockedScanTest {
                     "count-complete" -> enable(count = true, blocked = false)
                     "fresh-complete" -> enable(count = false, blocked = false)
                     "fresh-blocked" -> enable(count = false, blocked = true)
+                    "pin" -> pin()
                     else -> error(scenario)
                 }
             } finally {
