@@ -711,6 +711,7 @@ val unitTestRuntimeReadDirectories = listOf(
     "../docs/profiles/unofficial", // BundledProfileFixtures
     "../helper/src", // HelperSocketCompositionTest reads screen.c and runs a server built from this tree
     "src/test/js", // Node scripts the entity UI contract tests execute; not on the test classpath
+    "src/test/shell", // a sync that saves nothing, for the shell scripts under test
 )
 val unitTestRuntimeReadFiles = listOf(
     "build.gradle.kts",
@@ -814,6 +815,7 @@ tasks.withType<Test>().configureEach {
     maxParallelForks = unitTestForks.get()
     // Private CI keeps the log and no test reports: a failure that does not come back needs its message and stack there.
     testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    environment("PATH", file("src/test/shell").path + File.pathSeparator + System.getenv("PATH"))
     // PicklesPageFixtureTest and NoticeFixtureTest write the pages and rows the browser tests render. Declaring
     // the directory as an output makes a build-cache hit restore them instead of leaving them absent.
     outputs.dir(layout.buildDirectory.dir("test-fixtures")).withPropertyName("testFixtures")
