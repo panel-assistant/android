@@ -554,7 +554,7 @@ internal class ServiceHaLinks(
             operationRunning = { server().operationRunning() },
             checkPreferred = {
                 val route = HaConnectionRoutes.preferredCandidate(config)
-                if (route == null) false else {
+                if (route == null) null else {
                     val session = DashboardHaApiSessionProvider(config).resolve(false)
                     val token = session.accessToken
                     val authenticated = if (token != null && session.route == route) {
@@ -564,7 +564,7 @@ internal class ServiceHaLinks(
                             true
                         } catch (_: Exception) { false }
                     } else false
-                    HaConnectionRoutes.preferredResult(config, route, authenticated)
+                    ({ HaConnectionRoutes.preferredResult(config, route, authenticated) })
                 }
             },
         )

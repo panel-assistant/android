@@ -246,8 +246,8 @@ internal class PanelAssistantTransportOwner(
         { _, _, _ -> true },
     /** An update, backup or restore is part way: moving to another address would break it off. */
     private val operationRunning: () -> Boolean = { false },
-    /** Whether the preferred address is back; a yes has already recorded the move to it. */
-    private val checkPreferred: suspend () -> Boolean = { false },
+    /** The move to the preferred address once it is back, else null; it answers whether it was recorded. */
+    private val checkPreferred: suspend () -> (() -> Boolean)? = { null },
     private val onTransportFailure: (HaConnectionRoute) -> Unit = {},
     private val isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
     private val readdSetupProof: (HaConnectionRoute) -> String? = { null },
@@ -1109,7 +1109,9 @@ internal class PanelAssistantTransportOwner(
                     throw PanelAssistantProtocolException("Home Assistant stopped answering pings")
                 }
                 if (awaiting == null && now >= nextPingAt) {
-                    if (!operationRunning() && checkPreferred()) return "preferred_route"
+                    val move = if (operationRunning()) null else checkPreferred()
+                    // Asked again: a request received just before can start while the address is checked.
+                    if (move != null && !operationRunning() && move()) return "preferred_route"
                     send(PanelAssistantTransportProtocol.ping(nextMessageId++))
                     pongDeadline = monotonicMillis() + pongTimeoutMs
                     nextPingAt = monotonicMillis() + pingIntervalMs

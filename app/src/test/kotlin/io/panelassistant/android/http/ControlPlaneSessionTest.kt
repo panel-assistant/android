@@ -726,8 +726,9 @@ class ControlPlaneSessionTest {
         private val transferring = java.util.concurrent.Semaphore(0)
         private val transferAllowed = java.util.concurrent.Semaphore(0)
         val socket = ReclaimSocket()
-        var checks = 0
-            private set
+        private var checks = 0
+        private var moves = 0
+        var addressAnswers: suspend () -> Unit = {}
         private val owner = PanelAssistantTransportOwner(
             scope = scope,
             auth = { authenticatedHa().copy(owner = demand.credential) },
@@ -742,7 +743,7 @@ class ControlPlaneSessionTest {
             log = {},
             observeForHello = { true },
             operationRunning = { ControlPlaneSessionOps.operationRunning(pending) },
-            checkPreferred = { checks++; true },
+            checkPreferred = { checks++; addressAnswers(); { moves++; true } },
         )
 
         init {
@@ -771,25 +772,29 @@ class ControlPlaneSessionTest {
         suspend fun reply(): PanelAssistantManageReply = withTimeout(5_000) { replies.receive() }
 
         /** The panel's next look at the preferred address, with its ping. */
-        fun nextCheck() {
-            scheduler.advanceTimeBy(30_000)
+        fun nextCheck() = pass(30_000)
+
+        fun pass(ms: Long) {
+            scheduler.advanceTimeBy(ms)
             scheduler.runCurrent()
         }
 
         /** Several checks pass, and the session answers pings on its present address. */
         fun assertStays(during: String) {
+            val checked = checks
             repeat(3) {
                 val pings = socket.pings
                 nextCheck()
                 assertFalse("$during: the session stays", socket.closed)
                 assertEquals("$during: the session is still used", pings + 1, socket.pings)
             }
-            assertEquals("$during: checking commits the move, so it waits too", 0, checks)
+            assertEquals("$during: the preferred address is not asked", checked, checks)
+            assertEquals("$during: no move is recorded", 0, moves)
         }
 
         fun assertMoves(after: String) {
             nextCheck()
-            assertEquals(after, 1, checks)
+            assertEquals(after, 1, moves)
             assertTrue("$after: the panel moves back", socket.closed)
         }
 
@@ -847,6 +852,24 @@ class ControlPlaneSessionTest {
             panel.assertStays("upload staged")
             uploadClock = 10 * 60_000L
             panel.assertMoves("after the staged upload expired")
+        }
+    }
+
+    @Test fun anUploadThatStartsWhileThePreferredAddressIsAskedKeepsTheSession() = runBlocking {
+        ReturnToPreferred(this).use { panel ->
+            val answer = CompletableDeferred<Unit>()
+            panel.addressAnswers = { answer.await() }
+            panel.pass(29_999)
+            // Received, not started: its worker has not run yet when the check begins.
+            panel.manage("install.apk", offer("1.0.1".toByteArray()))
+            panel.pass(1)
+            panel.awaitTransfer()
+            answer.complete(Unit)
+            panel.pass(0)
+            panel.assertStays("upload begun during the check")
+            assertEquals("applied", panel.finishTransfer().outcome)
+            uploadClock = 10 * 60_000L
+            panel.assertMoves("after the upload")
         }
     }
 

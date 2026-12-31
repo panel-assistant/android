@@ -149,7 +149,7 @@ abstract class PanelAssistantTransportOwnerFixtures {
         addresses: () -> List<String> = { emptyList() },
         screenAccess: (Boolean) -> JSONObject? = { null },
         onConnection: (HaApiSession, PanelAssistantSession) -> Boolean = { _, _ -> true },
-        checkPreferred: suspend () -> Boolean = { false },
+        checkPreferred: suspend () -> (() -> Boolean)? = { null },
         onTransportFailure: (HaConnectionRoute) -> Unit = {},
         isManagedRoute: (HaConnectionRoute) -> Boolean = { false },
         logs: PanelAssistantLogs? = null,

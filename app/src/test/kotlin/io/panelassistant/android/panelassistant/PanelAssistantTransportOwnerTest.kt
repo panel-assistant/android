@@ -870,7 +870,7 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
         val connection = FakeConnection(Ha.accepting())
         var preferredReady = false
         var checks = 0
-        val harness = harness(connection, checkPreferred = { checks++; preferredReady })
+        val harness = harness(connection, checkPreferred = { checks++; if (preferredReady) ({ true }) else null })
         try {
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
