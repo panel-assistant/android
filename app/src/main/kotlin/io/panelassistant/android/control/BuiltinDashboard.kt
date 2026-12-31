@@ -76,6 +76,7 @@ object BuiltinDashboard {
         snapshotCapture = null
         pageRunner = null
         filterGrantListener = null
+        reconciler = null
         shownRoute = null
         return owner
     }
@@ -89,6 +90,19 @@ object BuiltinDashboard {
     internal fun onEntityFilterGrantChanged() {
         val listener = synchronized(this) { filterGrantListener }
         listener?.invoke()
+    }
+
+    private var reconciler: (() -> Unit)? = null
+
+    @Synchronized internal fun setReconciler(owner: Long, reconcile: () -> Unit) {
+        if (ownsActivity(owner)) reconciler = reconcile
+    }
+
+    /** Have the running dashboard compare its page with the configuration now. Unlike a launch it does not pause the
+     *  activity, which ends a call. Does nothing while the renderer is crash-latched, as a launch would be refused. */
+    internal fun reconcile(now: Long) {
+        if (rendererLatched(now)) return
+        synchronized(this) { reconciler }?.invoke()
     }
 
     @Synchronized fun ownsActivity(owner: Long): Boolean = owner != 0L && activityOwner == owner
@@ -150,6 +164,7 @@ object BuiltinDashboard {
         snapshotCapture = null
         pageRunner = null
         filterGrantListener = null
+        reconciler = null
         shownRoute = null
     }
 

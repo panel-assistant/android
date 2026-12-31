@@ -55,8 +55,7 @@ internal fun adaptiveHaSource(enabled: Boolean, configuredEntity: String): Strin
  * checked again when it returns to the front, and its next launch compares the same signature.
  *
  * [alreadyRequested] is the resolution a rebuild was last requested for. One request per resolution:
- * a relaunch that could not rebuild (an on-panel sign-in, say) pauses and resumes the dashboard, and
- * asking again on that resume would relaunch it forever.
+ * a page that could not take it (an on-panel sign-in, say) is not asked again for the same one.
  */
 internal fun ambientThemeNeedsRebuild(
     effectivePolicy: String,
@@ -582,7 +581,7 @@ internal class ServiceDisplay(
 
     /**
      * Take an Ambient panel's dashboard to the theme its room now resolves to: the renderer compares
-     * signatures on the relaunch, then flips the page in place or, where it cannot, rebuilds it.
+     * signatures, then flips the page in place or, where it cannot, rebuilds it.
      */
     private fun reconcileAmbientTheme(): Unit = synchronized(ambientRebuildLock) {
         if (teardownBoundary.isStopping) return
@@ -601,8 +600,7 @@ internal class ServiceDisplay(
         ) return
         ambientRebuildRequestedFor = effective
         Log.i(TAG, "Ambient theme now resolves to $effective — updating the dashboard")
-        runCatching { system.launchHome(SystemController.BUILTIN_DASHBOARD) }
-            .onFailure { Log.w(TAG, "Ambient theme rebuild failed", it) }
+        BuiltinDashboard.reconcile(android.os.SystemClock.elapsedRealtime())
     }
 
     /** Explicit power-safety repair. This is referenced by the HTTP server during startup but can execute

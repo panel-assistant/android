@@ -45,7 +45,7 @@ import org.junit.Test
 
 /**
  * Ambient reaches every themed surface through the effective policy, and a new verdict reaches the
- * dashboard through the same rebuild a Dashboard theme change uses.
+ * dashboard through the same reconcile a Dashboard theme change uses.
  */
 class AmbientThemeWiringContractTest {
 
@@ -66,7 +66,7 @@ class AmbientThemeWiringContractTest {
         assertFalse(ambientThemeNeedsRebuild(DashboardTheme.DARK, null, builtinRenderer = true, foreground = true))
     }
 
-    @Test fun `one rebuild is requested per resolution so a relaunch that cannot rebuild does not loop`() {
+    @Test fun `one rebuild is requested per resolution so a page that cannot take it is not asked forever`() {
         assertFalse(
             ambientThemeNeedsRebuild(
                 DashboardTheme.DARK, DashboardTheme.LIGHT, builtinRenderer = true, foreground = true,
@@ -86,14 +86,14 @@ class AmbientThemeWiringContractTest {
         AmbientDisplayRig().use { rig ->
             rig.config.setDashboardAmbientDark(true)
             rig.returnToFront()
-            assertEquals("its return applies the verdict", listOf(rig.launch), rig.daemon.sent)
+            assertEquals("its return applies the verdict", 1, rig.reconciles)
 
             BuiltinDashboard.setAppliedThemeSignature(rig.owner, DashboardTheme.DARK)
             rig.returnToFront()
             BuiltinDashboard.setAppliedThemeSignature(rig.owner, DashboardTheme.LIGHT)
             rig.display.closeAdaptive({ _, close -> close() }, MonotonicDeadline(0))
             rig.returnToFront()
-            assertEquals("a stopped service answers no return", listOf(rig.launch), rig.daemon.sent)
+            assertEquals("a stopped service answers no return", 1, rig.reconciles)
         }
     }
 
@@ -204,8 +204,8 @@ class AmbientThemeWiringContractTest {
 
     /** The service's display owner with its adaptive brightness started, over a page carrying the light scheme. */
     private class AmbientDisplayRig : AutoCloseable {
-        val launch = "START io.panelassistant.android/.DashboardActivity"
-        val daemon = FakeDaemon(replies = mapOf(launch to "OK"))
+        var reconciles = 0
+            private set
         val owner = BuiltinDashboard.acquireActivityOwner()
         private val room = AmbientControllerRig(DashboardRendererRig.SIGNED_IN + ("dashboard_theme" to DashboardTheme.AMBIENT))
         val config get() = room.config
@@ -213,11 +213,12 @@ class AmbientThemeWiringContractTest {
         val display: ServiceDisplay
 
         init {
+            BuiltinDashboard.setReconciler(owner) { reconciles++ }
             BuiltinDashboard.setAppliedThemeSignature(owner, DashboardTheme.LIGHT)
             val sensors = DashboardRendererRig.allocate(SensorReporter::class.java)
             set(sensors, "lightSensor", DashboardRendererRig.allocate(Sensor::class.java))
             display = ambientServiceDisplay(
-                config, SystemController(FakeSystemEnv(ownPackage = "io.panelassistant.android"), FakeRootShell(), daemon, sdkInt = 29),
+                config, SystemController(FakeSystemEnv(ownPackage = "io.panelassistant.android"), FakeRootShell(), FakeDaemon(), sdkInt = 29),
                 sensors = { sensors }, scope = CoroutineScope(Dispatchers.Unconfined + running),
             )
             set(display, "autoBright", room.controller)

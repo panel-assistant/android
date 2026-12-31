@@ -525,6 +525,7 @@ class DashboardActivity private constructor(
             return
         }
         page.owner = BuiltinDashboard.acquireActivityOwner()
+        BuiltinDashboard.setReconciler(page.owner) { runOnUiThread { reconcileConfiguration() } }
         BuiltinDashboard.setBackHandler(page.owner) { onMain(::goBackInHistory) == true }
         BuiltinDashboard.setSnapshotCapture(page.owner) { timeoutMs -> captureWindowSnapshotPng(timeoutMs) }
         BuiltinDashboard.setPageRunner(page.owner) { script -> onMain { page.surface?.evaluate(script, null) != null } == true }

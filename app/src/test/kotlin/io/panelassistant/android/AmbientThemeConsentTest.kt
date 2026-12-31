@@ -54,10 +54,12 @@ class AmbientThemeConsentTest {
             val daemon = FakeDaemon(replies = mapOf(start to "OK"))
             val system = SystemController(FakeSystemEnv(ownPackage = "io.panelassistant.android"), FakeRootShell(), daemon, sdkInt = 29)
             val display = ambientServiceDisplay(rig.config, system)
+            var reconciles = 0
+            BuiltinDashboard.setReconciler(rig.owner) { reconciles++ }
             val reconcile = ServiceDisplay::class.java.getDeclaredMethod("reconcileAmbientTheme").apply { isAccessible = true }
             rig.config.setDashboardAmbientDark(true)
             repeat(2) { reconcile.invoke(display) }
-            assertEquals("one launch per resolution", listOf(start), daemon.sent)
+            assertEquals("one request per resolution", 1, reconciles)
             assertFalse("room light is not retry consent", BuiltinDashboard.consumeReloadRequest())
             assertEquals("", BuiltinDashboard.consumeReloadReason())
             assertTrue(BuiltinDashboard.authLatched)
@@ -68,11 +70,20 @@ class AmbientThemeConsentTest {
             // from it (a relaunch baked another scheme) is rebuilt again.
             BuiltinDashboard.setAppliedThemeSignature(rig.owner, rig.config.dashboardThemeEffective)
             reconcile.invoke(display)
-            assertEquals("a page that carries the verdict is left alone", listOf(start), daemon.sent)
+            assertEquals("a page that carries the verdict is left alone", 1, reconciles)
             BuiltinDashboard.setAppliedThemeSignature(rig.owner, DashboardTheme.LIGHT)
             reconcile.invoke(display)
-            assertEquals("a page that drifted from the verdict is rebuilt again", listOf(start, start), daemon.sent)
+            assertEquals("a page that drifted from the verdict is asked again", 2, reconciles)
+            assertEquals("a launch pauses the dashboard, which ends a call", emptyList<String>(), daemon.sent)
+
+            BuiltinDashboard.setAppliedThemeSignature(rig.owner, rig.config.dashboardThemeEffective)
+            reconcile.invoke(display)
+            BuiltinDashboard.setAppliedThemeSignature(rig.owner, DashboardTheme.LIGHT)
+            while (BuiltinDashboard.consumeRebuildBudget(1_000L)) Unit
+            reconcile.invoke(display)
+            assertEquals("a renderer that keeps crashing is left alone", 2, reconciles)
         } finally {
+            BuiltinDashboard.clearRendererLatch()
             BuiltinDashboard.consumeSupersededReload()
             HaCredentialManager.forgetRefusal()
             rig.close()
