@@ -538,23 +538,37 @@ object EntityLearningProtocol {
             })
           }
           // The states hub as its reader sees it. A read before the states have loaded says nothing about the
-          // entity, and a reader that goes through every entity, or hears of every change, uses none in particular.
+          // entity. A reader that goes through every entity, or every changed one, uses none in particular: while
+          // it stands at an entity, reads of that entity are not recorded. All other reads are.
           function hubProxy(hub){
-            const all=(fn,self,args)=>{const before=enumerating;enumerating=true;try{return fn.apply(self,args)}finally{enumerating=before}};
-            const read=(states,id)=>{if(validId(id)&&!enumerating&&hub.ready)recordAccess(id,states.has(id))};
-            const maps=new WeakMap();
+            const scans=new Set(),maps=new WeakMap();
+            const read=id=>{
+              if(!validId(id)||!hub.ready)return;
+              for(const scan of scans)if(scan.id===id)return;
+              recordAccess(id,hub.states.has(id));
+            };
+            function* walk(states,part){
+              const scan={};scans.add(scan);queueMicrotask(()=>scans.delete(scan));
+              try{for(const [id,state] of states){scan.id=id;yield part==='keys'?id:part==='values'?state:[id,state]}}
+              finally{scans.delete(scan)}
+            }
             const map=states=>{
               let view=maps.get(states);if(view)return view;
-              const get=id=>{read(states,id);return states.get(id)},has=id=>{read(states,id);return states.has(id)};
+              const own={
+                get:id=>{read(id);return states.get(id)},has:id=>{read(id);return states.has(id)},
+                keys:()=>walk(states,'keys'),values:()=>walk(states,'values'),
+                entries:()=>walk(states),[Symbol.iterator]:()=>walk(states),
+                forEach:(fn,self)=>{for(const [id,state] of walk(states))fn.call(self,state,id,view)}
+              };
               view=new Proxy(states,{get(t,p){
-                if(p==='get')return get;if(p==='has')return has;
-                const v=Reflect.get(t,p,t);if(typeof v!=='function')return v;
-                return (...args)=>{if(p!=='forEach'){enumerating=true;queueMicrotask(()=>enumerating=false)}return all(v,t,args)};
+                if(Object.prototype.hasOwnProperty.call(own,p))return own[p];
+                const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
               }});
               maps.set(states,view);return view;
             };
-            const get=id=>{read(hub.states,id);return hub.get(id)};
-            const subscribe=listener=>hub.subscribe((...args)=>all(listener,undefined,args));
+            const get=id=>{read(id);return hub.get(id)};
+            const subscribe=listener=>hub.subscribe((states,change)=>
+              listener(map(states),change&&change.changed?{...change,changed:map(change.changed)}:change));
             return new Proxy(hub,{get(t,p){
               if(p==='get')return get;if(p==='states')return map(t.states);if(p==='subscribe')return subscribe;
               const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
@@ -563,8 +577,8 @@ object EntityLearningProtocol {
           // Built-in cards on newer Home Assistant versions never read root.hass.states. They take entity states from
           // the "states" context or, from 2027.1, one at a time from the hub in the "entityStatesHub" context, and
           // both are fed raw states. Wrapping the contexts' deliveries records those reads.
-          const contextProxies=new WeakMap(),contextCallbacks=new WeakMap(),
-            contextKinds=new Map([['states',statesProxy],['entityStatesHub',hubProxy]]);
+          const contextProxies=new WeakMap(),contextKinds=new Map([['states',{make:statesProxy,callbacks:new WeakMap()}],
+            ['entityStatesHub',{make:hubProxy,callbacks:new WeakMap()}]]);
           function contextStates(value,make){
             try{
               if(!value||typeof value!=='object'||wrapped.has(value))return value;
@@ -575,13 +589,13 @@ object EntityLearningProtocol {
           }
           if(typeof window.addEventListener==='function')window.addEventListener('context-request',event=>{
             try{
-              const make=event&&contextKinds.get(event.context);
-              if(!make||typeof event.callback!=='function')return;
+              const kind=event&&contextKinds.get(event.context);
+              if(!kind||typeof event.callback!=='function')return;
               const callback=event.callback;
-              let wrapper=contextCallbacks.get(callback);
+              let wrapper=kind.callbacks.get(callback);
               if(!wrapper){
-                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,make),unsubscribe)};
-                contextCallbacks.set(callback,wrapper);
+                wrapper=function(value,unsubscribe){return callback.call(this,contextStates(value,kind.make),unsubscribe)};
+                kind.callbacks.set(callback,wrapper);
               }
               event.callback=wrapper;
             }catch(e){}
