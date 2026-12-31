@@ -1784,6 +1784,14 @@ static void bootstrap_upgrades_canonical_helper_test(void) {
         unlink(fixture_path("retire-sent"));
         unlink(fixture_path("reconciled-ticket"));
         unlink(fixture_path("close-adb-when-staged"));
+        static const char orphan_stage[] =
+            GUARD_APP_HELPER_PARENT "/.hapaneld-helper.app-stage-"
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+        unlink(orphan_stage);
+        if (!strcmp(cases[i].mode, "released-open")) {
+            int ofd = open(orphan_stage, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0700);
+            if (ofd < 0 || close(ofd) != 0) abort();
+        }
         if (!strcmp(cases[i].mode, "released-closed-mid-stage"))
             put("close-adb-when-staged", GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_STAGE);
         if (cases[i].foreign_journal) {
@@ -1814,7 +1822,12 @@ static void bootstrap_upgrades_canonical_helper_test(void) {
         if (cases[i].expect_rc == 0) {
             CHECK(main_answers("BUILDID\n", "BUILDID aaaa", 1000),
                   "upgraded canonical helper serves the new build id");
+            if (!strcmp(cases[i].mode, "released-open")) {
+                CHECK(access(orphan_stage, F_OK) != 0,
+                      "bootstrap_stage_self sweeps abandoned app-stage uploads from other builds");
+            }
         }
+        unlink(orphan_stage);
         kill_lifecycle(&incumbent);
     }
     clean_canonical_helper_fixture();

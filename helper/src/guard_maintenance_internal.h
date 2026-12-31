@@ -297,6 +297,7 @@ void guard_empty_sync_clear_durable(void);
 int open_app_helper_parent(void);
 int open_guard_dir(void);
 int open_guard_dir_try(void);
+void sweep_app_helper_stage_uploads(int parent);
 int previous_helper_bytes_exact(int parent, const guard_replacement *replacement);
 int remove_fixed_nondir(int dir, const char *name);
 int replacement_boot_current(const guard_replacement *replacement);

@@ -13,6 +13,7 @@
 #include "../src/main.c"
 #undef main
 #define LIVE HAPANELD_TEST_TMP "/.hapaneld-helper-live-test"
+#define ORPHAN_APP_STAGE HAPANELD_TEST_TMP "/.hapaneld-helper.app-stage-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 #define STAGE HAPANELD_TEST_TMP "/.hapaneld-companion-stage-test"
 #define LEASE HAPANELD_TEST_TMP "/.hapaneld-helper-transaction-lock-test"
 #define BOOT HAPANELD_TEST_TMP "/.hapaneld-guard-db-test.boot-id"
@@ -101,7 +102,7 @@ static void cleanup(void) {
         nftw(COMPANION_DATA, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
         companion_owned = 0;
     }
-    unlink(LIVE); unlink(LIVE ".new"); unlink(LIVE ".old");
+    unlink(LIVE); unlink(LIVE ".new"); unlink(LIVE ".old"); unlink(ORPHAN_APP_STAGE);
     nftw(STAGE, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
     nftw(LEASE, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
     nftw(APP_DATA, remove_entry, 16, FTW_DEPTH | FTW_PHYS);
@@ -364,6 +365,7 @@ static void test_retirement(void) {
     CHECK(worker > 1, "supervisor owns a live worker before removal");
     mkdir(STAGE, 0700); write_file(STAGE "/companion-db.payload", "private backup");
     write_file(LIVE ".new", "orphan stage");
+    write_file(ORPHAN_APP_STAGE, "other build upload");
     rmdir(APP_DATA); usleep(200000);
     CHECK(ping() && exists(LIVE), "either app data address keeps the supervisor serving");
     rmdir(APP_USER_DATA);
@@ -371,8 +373,9 @@ static void test_retirement(void) {
     CHECK(worker > 1 && kill((pid_t)worker, 0) == -1 && errno == ESRCH,
         "uninstall stops and reaps the socket worker");
     char state[320]; snprintf(state, sizeof state, "%s/.hapaneld-guard-db-test", fixture);
-    CHECK(!exists(LIVE) && !exists(LIVE ".new") && !exists(state) && !exists(STAGE) && !exists(LEASE),
-        "uninstall deletes its binary, staging and both owned state compartments");
+    CHECK(!exists(LIVE) && !exists(LIVE ".new") && !exists(ORPHAN_APP_STAGE) &&
+        !exists(state) && !exists(STAGE) && !exists(LEASE),
+        "uninstall deletes its binary, staging, abandoned app-stages and both owned state compartments");
 }
 static void test_holds(void) {
     for (size_t i = 0; i < 7; i++) {

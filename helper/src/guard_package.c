@@ -1514,6 +1514,7 @@ int guard_maintenance_retire_uninstalled(void) {
         } else if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 ||
                    unlinkat(parent, remnants[i], 0) != 0) exact = 0;
     }
+    if (exact) sweep_app_helper_stage_uploads(parent);
     const char *guard_parent = GUARD_PARENT;
 #ifdef HAPANELD_TEST
     const char *test_parent = getenv("HAPANELD_GUARD_TEST_PARENT");
