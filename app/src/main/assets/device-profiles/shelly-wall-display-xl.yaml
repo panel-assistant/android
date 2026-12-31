@@ -59,8 +59,9 @@ platform:
     # The Launcher button skips it and opens the admin launcher, which lists it as an app.
     vendor_home_packages:
       - cloud.shelly.stargate
-    # Projected from the X2i: the same Stargate serves Home Assistant's Shelly RPC on TCP 8021 only
-    # once its MainActivity exists. The app checks the port first, so a model that already listens is left alone.
+    # Projected from the X2i: on firmware 2.8.5 and earlier, Stargate serves Home Assistant's Shelly
+    # RPC on TCP 8021 only once its MainActivity exists (the app checks the port first). On firmware
+    # 2.8.6+, Stargate keeps Home and ha-paneld never launches its MainActivity.
     vendor_service:
       activity: cloud.shelly.stargate/.activities.MainActivity
       port: 8021
@@ -71,8 +72,8 @@ hardware:
   led:
     mechanism: none
     transfer: identity
-  # Projected from the X2i: Stargate's Ui.Screen.Set, confirmed on the backlight node. Falls back to
-  # the screen timeout, then to dimming when Android does not sleep or the secure-settings grant is missing.
+  # Projected from the X2i: on firmware 2.8.5 and earlier, Stargate's Ui.Screen.Set confirmed on the
+  # backlight node (falling back to screen timeout, then dimming); on 2.8.6+, accessibility-lock.
   screen_off: vendor-rpc
   min_brightness: 1
   has_button_backlight: false

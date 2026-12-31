@@ -32,11 +32,11 @@ metadata:
     - Relay terminals are inert while the panel is powered over USB instead of mains.
     - Evidence comes from one unit, exercised on factory firmware 2.5.4, again after updating it to 2.7.4, and for selected operations on 2.8.2, 2.8.3 and 2.8.5. The measured 2.7.4 update installed a Shelly device-owner policy and left the launcher, sensors and adb posture unchanged; the vendor launcher was a protected package that could not be disabled on tested firmware.
     - Shelly WallDisplayV2 firmware 2.8.6 and later (X2i, X1i, U1, D1, XL) removed the Uninstall all updates menu and unconditionally pin Stargate as Device Owner persistent HOME whenever MainActivity starts; ha-paneld skips auto-launching Stargate MainActivity on firmware 2.8.6+. Gen 1 (WallDisplay) compiles a no-op DeviceAdminBridge stub and omits ShellyDeviceAdminReceiver and PreferredActivityReceiver.
-    - Screen-off asks Shelly's launcher to switch the backlight off over its local RPC on port 8021, with no root; Android stays awake, and the first touch on the dark screen wakes it without reaching the dashboard, which needs the draw-over-apps grant. When the launcher does not answer, Android's own screen timeout turns the display off, which needs Panel Assistant to grant WRITE_SECURE_SETTINGS because the firmware keeps the screen on while plugged in; without either, screen-off dims.
+    - On firmware 2.8.5 and earlier, screen-off asks Shelly's launcher to switch the backlight off over port 8021 with no root (Android stays awake; first touch wakes without reaching the dashboard, needing draw-over-apps), falling back to screen timeout or dimming. On 2.8.6 and later (or unreadable version), screen-off routes directly to AccessibilityService GLOBAL_ACTION_LOCK_SCREEN.
     - Firmware 2.8.5 exposes WebView provider switching through android.settings.WEBVIEW_SETTINGS and supports modern Chromium WebView releases above 127.
-    - While Shelly's launcher runs, the app switches its automatic brightness off through the same local RPC, so the brightness Home Assistant sets is the one shown; it does so again whenever it finds the launcher running.
+    - While Shelly's launcher runs, the app switches its automatic brightness and auto-dim off via local RPC (and on firmware 2.8.6 and later also switches off screensaver and auto-off when present and on, restoring saved values on removal), so Home Assistant's brightness stays in effect.
     - The recommended density of 216 renders the dashboard as the factory density of 240 does at a 90 % renderer zoom, the setting chosen on this unit because text was too large at 240.
-    - Home Assistant's Shelly integration reaches Shelly's own launcher on port 8021, which listens only after its main screen has been created once. While Panel Assistant is Home, the app creates it once after each boot beneath a full-screen cover and returns to the dashboard; this needs the draw-over-apps grant, and without it the Shelly integration stays unavailable until Shelly's launcher is opened.
+    - Home Assistant's Shelly integration uses port 8021 on Shelly's launcher. On firmware 2.8.5 and earlier, while Panel Assistant is Home, the app starts Stargate once after boot beneath a full-screen cover (needs draw-over-apps). On 2.8.6 and later, Stargate keeps Home and opens port 8021 itself; ha-paneld never launches Stargate MainActivity and instead waits up to 60 s for port 8021 and opens the dashboard once at service start.
     - The panel declares camera features that no camera backs; ha-paneld offers the camera only when Android enumerates one, so no suppression is declared here.
 requires:
   # input.relay_inputs requires the 1.1.0-rc2+ parser.
@@ -90,9 +90,10 @@ platform:
     # The Launcher button skips it and opens the admin launcher, which lists it as an app.
     vendor_home_packages:
       - cloud.shelly.stargate
-    # Stargate's MainActivity owns the local RPC Home Assistant's Shelly integration uses on TCP
-    # 8021, which starts only once that activity has been created. While Panel Assistant is Home
-    # nothing creates that activity after a boot, so the app starts it once, under a cover.
+    # On firmware 2.8.5 and earlier, Stargate's MainActivity owns the local RPC Home Assistant's
+    # Shelly integration uses on TCP 8021 and starts only once that activity has been created, so
+    # while Panel Assistant is Home the app starts it once under a cover. On firmware 2.8.6 and
+    # later Stargate keeps Home and opens port 8021 itself, and ha-paneld never launches it.
     vendor_service:
       activity: cloud.shelly.stargate/.activities.MainActivity
       port: 8021
@@ -107,8 +108,9 @@ hardware:
   led:
     mechanism: none
     transfer: identity
-  # The backlight sysfs node refuses an unprivileged write; Stargate, a system app, writes it
-  # for the app through Ui.Screen.Set on the vendor_service port. Falls back to the screen timeout.
+  # On firmware 2.8.5 and earlier, the backlight sysfs node refuses an unprivileged write; Stargate,
+  # a system app, writes it for the app through Ui.Screen.Set on the vendor_service port (falling back
+  # to the screen timeout). On firmware 2.8.6+, screen-off routes to AccessibilityService lock-screen.
   screen_off: vendor-rpc
   min_brightness: 3
   # From full screen-off, Android wakes on any touch (WAKE_REASON_WAKE_MOTION); a wave wakes it

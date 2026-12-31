@@ -193,16 +193,21 @@ internal fun handBackHomeDependencies(
                         .restoreBrightness()
                 } ?: config.vendorBrightnessCustody().let { custody ->
                     val state = custody.read()
-                    val autoDimState = custody.readAutoDim()
-                    val autoDimHasActive = autoDimState != null &&
-                        autoDimState !in listOf("pending", "untouched", "restored:untouched")
-                    if (autoDimHasActive) {
+                    val optionalStates = listOf(custody.readAutoDim(), custody.readScreenSaver(), custody.readAutoOff())
+                    val optionalHasActive = optionalStates.any { saved ->
+                        saved != null && saved !in listOf("pending", "untouched", "restored:untouched")
+                    }
+                    fun fenceOptional(): Boolean =
+                        custody.writeAutoDim("restored:untouched") &&
+                            custody.writeScreenSaver("restored:untouched") &&
+                            custody.writeAutoOff("restored:untouched")
+                    if (optionalHasActive) {
                         "unrestored"
                     } else when (state) {
                         null, "pending", "restored:untouched" ->
-                            if (custody.write("restored:untouched") && custody.writeAutoDim("restored:untouched")) "untouched" else "unrestored"
+                            if (custody.write("restored:untouched") && fenceOptional()) "untouched" else "unrestored"
                         "unknown", "restoring:unknown" ->
-                            if (custody.write("restoring:unknown") && custody.writeAutoDim("restored:untouched")) "unknown" else "unrestored"
+                            if (custody.write("restoring:unknown") && fenceOptional()) "unknown" else "unrestored"
                         else -> "unrestored"
                     }
                 }

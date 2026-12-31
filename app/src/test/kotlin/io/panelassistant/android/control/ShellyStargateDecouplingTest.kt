@@ -710,4 +710,12 @@ class ShellyStargateDecouplingTest {
         ).request(atServiceStart = true)
         assertEquals("dashboard must still open when onUp throws", 1, dashboardOpenedAfterOnUpError)
     }
+
+    @Test fun shellyProfileNotesRecordFirmwareLimitsFor286Lockdown() {
+        for (id in listOf("shelly-wall-display-x2i", "shelly-wall-display-v2")) {
+            val limitations = BundledProfileFixtures.bundledById.getValue(id).document.metadata.limitations.joinToString("\n")
+            assertTrue("$id limitations must document the 2.8.6 firmware limit", "2.8.6" in limitations)
+            assertTrue("$id limitations must document 2.8.5 and earlier boundary", "2.8.5" in limitations)
+        }
+    }
 }

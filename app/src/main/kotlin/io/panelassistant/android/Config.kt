@@ -166,6 +166,14 @@ class Config private constructor(
             override fun writeAutoDim(value: String): Boolean = durableCommit {
                 putString("device_local_vendor_auto_dim_custody", value)
             }
+            override fun readScreenSaver(): String? = prefs.getString("device_local_vendor_screen_saver_custody", null)
+            override fun writeScreenSaver(value: String): Boolean = durableCommit {
+                putString("device_local_vendor_screen_saver_custody", value)
+            }
+            override fun readAutoOff(): String? = prefs.getString("device_local_vendor_auto_off_custody", null)
+            override fun writeAutoOff(value: String): Boolean = durableCommit {
+                putString("device_local_vendor_auto_off_custody", value)
+            }
         }
 
     private val wakeOnWaveEpoch = AtomicLong()

@@ -74,9 +74,14 @@ internal fun Config.preservePreviousHome(
                 } else if (brightness == "restoring:unknown") {
                     putString("device_local_vendor_brightness_custody", "unknown")
                 }
-                val autoDim = prefs.getString("device_local_vendor_auto_dim_custody", null)
-                if (autoDim?.startsWith("restored:") == true) {
-                    putString("device_local_vendor_auto_dim_custody", "pending")
+                for (key in listOf(
+                    "device_local_vendor_auto_dim_custody",
+                    "device_local_vendor_screen_saver_custody",
+                    "device_local_vendor_auto_off_custody",
+                )) {
+                    if (prefs.getString(key, null)?.startsWith("restored:") == true) {
+                        putString(key, "pending")
+                    }
                 }
             }
         }

@@ -122,11 +122,16 @@ interface VendorBrightnessCustody {
     val freshInstall: Boolean
     fun readAutoDim(): String? = null
     fun writeAutoDim(value: String): Boolean = true
+    fun readScreenSaver(): String? = null
+    fun writeScreenSaver(value: String): Boolean = true
+    fun readAutoOff(): String? = null
+    fun writeAutoOff(value: String): Boolean = true
 }
 
 class LocalRpcVendorScreen(
     private val port: Int,
     private val custody: VendorBrightnessCustody,
+    private val isLockedFirmware: () -> Boolean = { false },
 ) : VendorScreen {
     override fun set(on: Boolean): Boolean = setOutcome(on) == VendorSetOutcome.ACCEPTED
 
@@ -140,10 +145,16 @@ class LocalRpcVendorScreen(
             if (!custody.write(state)) return@synchronized false
         }
         val autoDimStateBefore = custody.readAutoDim()
-        if (isFenced(state) || isFenced(autoDimStateBefore)) {
+        val screenSaverStateBefore = custody.readScreenSaver()
+        val autoOffStateBefore = custody.readAutoOff()
+        if (isFenced(state) || isFenced(autoDimStateBefore) || isFenced(screenSaverStateBefore) || isFenced(autoOffStateBefore)) {
             return@synchronized false
         }
-        val uiConfig = if (state == "pending" || autoDimStateBefore == null || autoDimStateBefore == "pending") {
+        val locked = isLockedFirmware()
+        val needUiConfig = state == "pending" ||
+            autoDimStateBefore == null || autoDimStateBefore == "pending" ||
+            locked
+        val uiConfig = if (needUiConfig) {
             readUiConfig() ?: return@synchronized false
         } else null
         if (state == "pending") {
@@ -160,7 +171,29 @@ class LocalRpcVendorScreen(
             if (!custody.writeAutoDim("active:$origAutoDim")) return@synchronized false
             manageAutoDim = true
         }
-        setVendorDimmersOff(includeAutoDim = manageAutoDim)
+        var includeScreenSaver = false
+        if (locked && parseScreenSaver(uiConfig!!) == true) {
+            if (screenSaverStateBefore == null || screenSaverStateBefore == "pending") {
+                if (!custody.writeScreenSaver("active:true")) return@synchronized false
+            } else if (screenSaverStateBefore !in listOf("active:true", "active:false")) {
+                return@synchronized false
+            }
+            includeScreenSaver = true
+        }
+        var includeAutoOff = false
+        if (locked && parseAutoOff(uiConfig!!) == true) {
+            if (autoOffStateBefore == null || autoOffStateBefore == "pending") {
+                if (!custody.writeAutoOff("active:true")) return@synchronized false
+            } else if (autoOffStateBefore !in listOf("active:true", "active:false")) {
+                return@synchronized false
+            }
+            includeAutoOff = true
+        }
+        setVendorDimmersOff(
+            includeAutoDim = manageAutoDim,
+            includeAutoOff = includeAutoOff,
+            includeScreenSaver = includeScreenSaver,
+        )
     }
 
     // The app's write runs inside the same custody, so the removal route's restore lands after it, or the
@@ -194,36 +227,52 @@ class LocalRpcVendorScreen(
             }
             else -> return@synchronized "unrestored"
         }
-        val autoDimState = custody.readAutoDim()
-        val autoDimResult = when (autoDimState) {
-            null, "pending", "untouched", "restored:untouched" -> {
-                if (!custody.writeAutoDim("restored:untouched")) return@synchronized "unrestored"
-                "untouched"
-            }
-            "active:true", "restoring:true", "restored:true",
-            "active:false", "restoring:false", "restored:false" -> {
-                val original = autoDimState.endsWith(":true")
-                if (!custody.writeAutoDim("restoring:$original")) return@synchronized "unrestored"
-                if (setAutoDim(original) && autoDim() == original && custody.writeAutoDim("restored:$original")) {
-                    "restored"
-                } else return@synchronized "unrestored"
-            }
-            else -> return@synchronized "unrestored"
+        val autoDimResult = restoreOptionalCustody(custody::readAutoDim, custody::writeAutoDim, ::setAutoDim, ::autoDim)
+        if (autoDimResult == "unrestored") return@synchronized "unrestored"
+        val screenSaverResult = restoreOptionalCustody(custody::readScreenSaver, custody::writeScreenSaver, ::setScreenSaver) {
+            readUiConfig()?.let(::parseScreenSaver)
         }
-        if (autoDimResult == "restored" && brightnessResult == "untouched") "restored" else brightnessResult
+        if (screenSaverResult == "unrestored") return@synchronized "unrestored"
+        val autoOffResult = restoreOptionalCustody(custody::readAutoOff, custody::writeAutoOff, ::setAutoOff) {
+            readUiConfig()?.let(::parseAutoOff)
+        }
+        if (autoOffResult == "unrestored") return@synchronized "unrestored"
+        val anyOptionalRestored = autoDimResult == "restored" || screenSaverResult == "restored" || autoOffResult == "restored"
+        if (anyOptionalRestored && brightnessResult == "untouched") "restored" else brightnessResult
+    }
+
+    private fun restoreOptionalCustody(
+        readCustody: () -> String?,
+        writeCustody: (String) -> Boolean,
+        setRemote: (Boolean) -> Boolean,
+        readRemote: () -> Boolean?,
+    ): String = when (val saved = readCustody()) {
+        null, "pending", "untouched", "restored:untouched" ->
+            if (writeCustody("restored:untouched")) "untouched" else "unrestored"
+        "active:true", "restoring:true", "restored:true",
+        "active:false", "restoring:false", "restored:false" -> {
+            val original = saved.endsWith(":true")
+            if (writeCustody("restoring:$original") && setRemote(original) && readRemote() == original && writeCustody("restored:$original")) {
+                "restored"
+            } else "unrestored"
+        }
+        else -> "unrestored"
     }
 
     override fun autoBrightness(): Boolean? = readUiConfig()?.let(::parseAutoBrightness)
 
     override fun autoDim(): Boolean? = readUiConfig()?.let(::parseAutoDim)
 
-    /** Single `Ui.GetConfig` read for periodic verification of both auto-brightness and auto-dim. */
+    /** Single `Ui.GetConfig` read for periodic verification of automatic brightness, auto-dim, and (on locked firmware) screensaver/auto-off. */
     override fun vendorDimmerActive(): Boolean? {
         val config = readUiConfig() ?: return null
         val auto = parseAutoBrightness(config)
         val dim = parseAutoDim(config)
-        if (auto == null && dim == null) return null
-        return auto == true || dim == true
+        val locked = isLockedFirmware()
+        val screenSaver = if (locked) parseScreenSaver(config) else null
+        val autoOff = if (locked) parseAutoOff(config) else null
+        if (auto == null && dim == null && screenSaver == null && autoOff == null) return null
+        return auto == true || dim == true || screenSaver == true || autoOff == true
     }
 
     /**
@@ -257,15 +306,41 @@ class LocalRpcVendorScreen(
         config.optJSONObject("brightness")?.optJSONObject("auto_dim")?.let { if (it.has("enable")) it.get("enable") as? Boolean else null }
     }.getOrNull()
 
+    private fun parseAutoOff(config: JSONObject): Boolean? = runCatching {
+        config.optJSONObject("brightness")?.optJSONObject("auto_off")?.let { if (it.has("enable")) it.get("enable") as? Boolean else null }
+    }.getOrNull()
+
+    private fun parseScreenSaver(config: JSONObject): Boolean? = runCatching {
+        config.optJSONObject("screen_saver")?.let { if (it.has("enable")) it.get("enable") as? Boolean else null }
+    }.getOrNull()
+
     private fun setAutoBrightness(auto: Boolean): Boolean =
         call("Ui.SetConfig?config=" + URLEncoder.encode("""{"brightness":{"auto":$auto}}""", "UTF-8"))
 
     private fun setAutoDim(enable: Boolean): Boolean =
         call("Ui.SetConfig?config=" + URLEncoder.encode("""{"brightness":{"auto_dim":{"enable":$enable}}}""", "UTF-8"))
 
-    private fun setVendorDimmersOff(includeAutoDim: Boolean): Boolean {
-        val payload = if (includeAutoDim) """{"brightness":{"auto":false,"auto_dim":{"enable":false}}}"""
-        else """{"brightness":{"auto":false}}"""
+    private fun setAutoOff(enable: Boolean): Boolean =
+        call("Ui.SetConfig?config=" + URLEncoder.encode("""{"brightness":{"auto_off":{"enable":$enable}}}""", "UTF-8"))
+
+    private fun setScreenSaver(enable: Boolean): Boolean =
+        call("Ui.SetConfig?config=" + URLEncoder.encode("""{"screen_saver":{"enable":$enable}}""", "UTF-8"))
+
+    private fun setVendorDimmersOff(
+        includeAutoDim: Boolean,
+        includeAutoOff: Boolean = false,
+        includeScreenSaver: Boolean = false,
+    ): Boolean {
+        val brightnessFields = buildString {
+            append(""""auto":false""")
+            if (includeAutoDim) append(""","auto_dim":{"enable":false}""")
+            if (includeAutoOff) append(""","auto_off":{"enable":false}""")
+        }
+        val payload = if (includeScreenSaver) {
+            """{"brightness":{$brightnessFields},"screen_saver":{"enable":false}}"""
+        } else {
+            """{"brightness":{$brightnessFields}}"""
+        }
         return call("Ui.SetConfig?config=" + URLEncoder.encode(payload, "UTF-8"))
     }
 
