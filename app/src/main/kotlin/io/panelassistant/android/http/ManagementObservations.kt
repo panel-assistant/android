@@ -19,7 +19,10 @@ import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.bundledHelperIsCanonical
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The service's existing management caches; refresh jobs remain children of its HTTP scope. */
 internal class ManagementObservations(
@@ -29,11 +32,13 @@ internal class ManagementObservations(
     private val diagnosticReport: (ManagementSnapshot, () -> TermuxBridgeProbe.State) -> String,
     private val scope: CoroutineScope,
     private val isStopping: () -> Boolean,
-    /** The snapshot and density caches' clock; a test freezes it so a seeded snapshot outlives a slow run. */
+    /** The snapshot, density and diagnostics caches' clock; a test freezes it so a seeded snapshot outlives a slow run. */
     nowMs: () -> Long = Cached.MONOTONIC_MS,
     /** su as these status reads see it: only what root actions already observed, never a fresh probe. */
     private val root: RootShell = Su,
     private val helperRootProbe: () -> Boolean = HelperClient::available,
+    /** How long a request waits for a new diagnostics report before it gets the last one. */
+    private val diagWaitMs: Long = DIAG_WAIT_MS,
 ) {
     // The density trio is shared with the Configure tab's Display card (the bulk of ITS slow render).
     val densityCache = Cached(DENSITY_TTL_MS, nowMs) { density.observeSizing() }
@@ -107,7 +112,7 @@ internal class ManagementObservations(
             networkAdb = management.networkAdb,
         )
     }
-    val diagCache = Cached(DIAG_TTL_MS) {
+    val diagCache = Cached(DIAG_TTL_MS, nowMs) {
         diagnosticReport(checkNotNull(snapCache.peek()) {
             "diagnostics require the management snapshot to be built first"
         }, { termuxBridgeCache.get() }) +
@@ -178,8 +183,12 @@ internal class ManagementObservations(
     fun companionServersForRender(dashboardPackage: String): CompanionDb.ServerObservation? =
         companionServerCache.peek()?.let { companionServersStaleOk(dashboardPackage) }
 
-    /** Complete last-known support report. Its own expensive probes run only in the single-flight
-     * refresh, never in a warm HTTP response and never by forcing a simultaneous facts refresh. */
+    private val diagAdmission = Any()
+    private var diagRefresh: Job? = null
+
+    /** Complete support report. Its own expensive probes run only in the single-flight refresh. A recent
+     * report is answered at once; for an old or invalidated one the request waits for that refresh, up to
+     * [diagWaitMs], then gets the last report, whose `[captured]` line says how old it is. */
     fun diagStaleOk(): String {
         // The documented cold path may block, but builds the facts snapshot first so the first complete
         // report is coherent. Once a report exists, both refreshes happen sequentially in the background.
@@ -187,15 +196,22 @@ internal class ManagementObservations(
             snapCache.get()
             return diagCache.get()
         }
-        return diagCache.staleWhileRevalidate { refresh, releaseAdmission ->
-            if (isStopping()) return@staleWhileRevalidate false
-            val job = scope.launch(Dispatchers.IO) {
-                runCatching { snapCache.get() }
-                runCatching { refresh() }
-            }
-            job.invokeOnCompletion { releaseAdmission() }
-            !job.isCancelled
+        val tooOld = diagCache.ageMs() > DIAG_MAX_AGE_MS
+        val (last, refreshing) = synchronized(diagAdmission) {
+            diagCache.staleWhileRevalidate { refresh, releaseAdmission ->
+                if (isStopping()) return@staleWhileRevalidate false
+                val job = scope.launch(Dispatchers.IO) {
+                    runCatching { snapCache.get() }
+                    runCatching { refresh() }
+                }
+                diagRefresh = job
+                job.invokeOnCompletion { releaseAdmission() }
+                !job.isCancelled
+            } to diagRefresh
         }
+        if (!tooOld || refreshing == null) return last
+        runBlocking { withTimeoutOrNull(diagWaitMs) { refreshing.join() } }
+        return diagCache.peek() ?: last
     }
 
     fun prewarm(onCompanionUrl: (String) -> Unit) {
@@ -229,6 +245,10 @@ internal class ManagementObservations(
         // and how often the su round-trips can run. Density/su flap even less than the rest.
         const val SNAP_TTL_MS = 15_000L
         private const val DIAG_TTL_MS = 15_000L
+        /** A report older than this is not given out while a new one can be built. */
+        private const val DIAG_MAX_AGE_MS = 60_000L
+        /** Below the five seconds after which Panel Assistant gives up reading the report. */
+        private const val DIAG_WAIT_MS = 3_000L
         private const val DENSITY_TTL_MS = 30_000L
         private const val SU_TTL_MS = 60_000L
         private const val COMPANION_URL_TTL_MS = 60_000L
