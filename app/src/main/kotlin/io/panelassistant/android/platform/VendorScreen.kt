@@ -18,14 +18,27 @@ private val STARGATE_SEMVER = Regex("""^(\d+)\.(\d+)\.(\d+)""")
  * does not use `vendor-rpc`). Fails closed: a null, blank, or unparseable version is treated as
  * locked down so a version-read failure can never permit launching Stargate `MainActivity`.
  */
-internal fun stargateHasHomeLockdown(versionName: String?): Boolean {
-    val raw = versionName?.trim()?.substringAfterLast('/') ?: return true
-    val match = STARGATE_SEMVER.find(raw) ?: return true
-    val major = match.groupValues[1].toIntOrNull() ?: return true
-    val minor = match.groupValues[2].toIntOrNull() ?: return true
-    val patch = match.groupValues[3].toIntOrNull() ?: return true
-    return major > 2 || (major == 2 && (minor > 8 || (minor == 8 && patch >= 6)))
+internal fun stargateHasHomeLockdown(versionName: String?): Boolean =
+    stargateVersionTriple(versionName)?.let(::isLockedStargateVersion) ?: true
+
+/**
+ * Positive confirmation that installed Stargate firmware is 2.8.6+. Unlike [stargateHasHomeLockdown],
+ * an unreadable version returns false so coexistence startup never opens the dashboard blindly.
+ */
+internal fun stargateConfirmedHomeLockdown(versionName: String?): Boolean =
+    stargateVersionTriple(versionName)?.let(::isLockedStargateVersion) ?: false
+
+private fun stargateVersionTriple(versionName: String?): Triple<Int, Int, Int>? {
+    val raw = versionName?.trim()?.substringAfterLast('/') ?: return null
+    val match = STARGATE_SEMVER.find(raw) ?: return null
+    val major = match.groupValues[1].toIntOrNull() ?: return null
+    val minor = match.groupValues[2].toIntOrNull() ?: return null
+    val patch = match.groupValues[3].toIntOrNull() ?: return null
+    return Triple(major, minor, patch)
 }
+
+private fun isLockedStargateVersion(version: Triple<Int, Int, Int>): Boolean =
+    version.first > 2 || (version.first == 2 && (version.second > 8 || (version.second == 8 && version.third >= 6)))
 
 internal fun installedPackageVersionName(context: android.content.Context, packageName: String): String? =
     runCatching { context.packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
