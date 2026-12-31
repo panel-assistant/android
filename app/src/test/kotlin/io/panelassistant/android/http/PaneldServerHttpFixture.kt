@@ -135,6 +135,8 @@ internal class PaneldServerHttpFixture(
         field("goneCounts", GoneCounts())
         field("stubBlobs", stubBlobs)
         field("config", config)
+        field("configLiveValues", { emptyMap<String, String>() })
+        field("pendingLiveSettings", { emptyMap<String, String>() })
         field("scope", scope)
         field("storageUsage", PanelStorageUsage(scope, { true }, { error("Storage observation was not enabled") }))
         field("webViewUpdate\$delegate", lazy {

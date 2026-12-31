@@ -386,6 +386,106 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
         }
     }
 
+    @Test fun rootlessImportAndRevisionRestoreOmitUnavailableDefaultsWithoutPartial() = withRealConfigFixture { config, fixture ->
+        config.attachProfile(object : io.panelassistant.android.device.DeviceProfile by io.panelassistant.android.control.fakeProfile() {
+            override val settingDefaults = mapOf("silence_boot_chime" to "false")
+        })
+        val observations = readField(fixture.server, "managementObservations") as ManagementObservations
+        val initial = requireNotNull(observations.snapCache.peek())
+        fun resetCapabilities(caps: Capabilities) {
+            observations.snapCache.set(initial)
+            capabilities(fixture, caps)
+        }
+        resetCapabilities(Capabilities())
+        val called = mutableListOf<String>()
+        field(fixture.server, "applySetting", { key: String, _: String ->
+            called += key
+            LiveSettingRequestOutcome.REJECTED
+        })
+        val defaults = mapOf(
+            "friendly_name" to "Rootless import",
+            "network_adb" to "false",
+            "adb_keep_off" to "false",
+            "silence_boot_chime" to "false",
+        )
+        val bundle = ConfigBundle.fromValues(defaults).serialize()
+        val revisions = readField(fixture.server, "revisions") as RevisionStore
+        val revId = revisions.snapshot(ConfigBundle.fromValues(defaults + ("friendly_name" to "Rootless revision"), kind = ConfigBundle.KIND_REVISION))
+        testApplication {
+            application { fixture.mount(this) }
+            val imported = client.post("/api/v1/config/import") { setBody(bundle) }
+            assertEquals(HttpStatusCode.OK, imported.status)
+            val importReceipt = JSONObject(imported.bodyAsText())
+            assertEquals("applied", importReceipt.getString("status"))
+            assertEquals(emptyList<String>(), strings(importReceipt, "skipped"))
+            assertEquals(emptyList<String>(), strings(importReceipt, "warnings"))
+            assertEquals(listOf("friendly_name"), strings(importReceipt, "applied"))
+            assertEquals("Rootless import", config.friendlyName)
+
+            resetCapabilities(Capabilities())
+            val restored = client.post("/api/v1/config/revisions/$revId/restore")
+            assertEquals(HttpStatusCode.OK, restored.status)
+            val revReceipt = JSONObject(restored.bodyAsText())
+            assertEquals("restored", revReceipt.getString("status"))
+            assertEquals(emptyList<String>(), strings(revReceipt, "skipped"))
+            assertEquals(emptyList<String>(), strings(revReceipt, "warnings"))
+            assertEquals("Rootless revision", config.friendlyName)
+            assertEquals(emptyList<String>(), called)
+
+            resetCapabilities(Capabilities())
+            val withChoice = client.post("/api/v1/config/import") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Real choice", "silence_boot_chime" to "true")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, withChoice.status)
+            val choiceReceipt = JSONObject(withChoice.bodyAsText())
+            assertEquals("partial", choiceReceipt.getString("status"))
+            assertEquals(listOf("silence_boot_chime"), strings(choiceReceipt, "skipped"))
+            assertEquals(emptyList<String>(), called)
+
+            // Enabling network_adb while rooted then losing su makes restoring network_adb=false a real skip.
+            assertTrue(config.setNetworkAdbEnabled(true))
+            resetCapabilities(Capabilities())
+            val differingDryRun = client.post("/api/v1/config/import?dry_run=1") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Differing import", "network_adb" to "false")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, differingDryRun.status)
+            assertEquals(listOf("network_adb"), strings(JSONObject(differingDryRun.bodyAsText()), "skipped"))
+
+            resetCapabilities(Capabilities())
+            val differingImport = client.post("/api/v1/config/import") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Differing import", "network_adb" to "false")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, differingImport.status)
+            val differingReceipt = JSONObject(differingImport.bodyAsText())
+            assertEquals("partial", differingReceipt.getString("status"))
+            assertEquals(listOf("network_adb"), strings(differingReceipt, "skipped"))
+
+            val differingRevId = revisions.snapshot(ConfigBundle.fromValues(
+                mapOf("friendly_name" to "Differing revision", "network_adb" to "false"),
+                kind = ConfigBundle.KIND_REVISION,
+            ))
+            resetCapabilities(Capabilities())
+            val differingRevision = client.post("/api/v1/config/revisions/$differingRevId/restore")
+            assertEquals(HttpStatusCode.OK, differingRevision.status)
+            val differingRevReceipt = JSONObject(differingRevision.bodyAsText())
+            assertEquals("partial", differingRevReceipt.getString("status"))
+            assertEquals(listOf("network_adb"), strings(differingRevReceipt, "skipped"))
+
+            // Pending network_adb=true in LiveSettingAuthority also prevents silent omission of network_adb=false.
+            assertTrue(config.setNetworkAdbEnabled(false))
+            field(fixture.server, "pendingLiveSettings", { mapOf("network_adb" to "true") })
+            resetCapabilities(Capabilities())
+            val pendingImport = client.post("/api/v1/config/import") {
+                setBody(ConfigBundle.fromValues(mapOf("friendly_name" to "Pending import", "network_adb" to "false")).serialize())
+            }
+            assertEquals(HttpStatusCode.OK, pendingImport.status)
+            val pendingReceipt = JSONObject(pendingImport.bodyAsText())
+            assertEquals("partial", pendingReceipt.getString("status"))
+            assertEquals(listOf("network_adb"), strings(pendingReceipt, "skipped"))
+            assertEquals(emptyList<String>(), called)
+        }
+    }
+
     @Test fun legacyModeDoesNotOverrideImportCapabilitySkipping() = withRealConfigFixture { config, fixture ->
         config.edit { putBoolean("device_local_hardened_security", true) }
         capabilities(fixture, Capabilities())

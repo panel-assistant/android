@@ -657,6 +657,7 @@ class ConfigPostProductionRouteTest {
             val observedHardware = requireNotNull(observations.snapCache.peek())
             config.setHaConnection("http://ha.test", "private-test-value")
             config.setHaExposed("touch_sound", true)
+            config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
             testApplication {
                 application {
                     paneldRoot({ emptySet() }, { false }, { "/setup" }) {
@@ -684,7 +685,7 @@ class ConfigPostProductionRouteTest {
                 assertEquals(1, revisions.length())
                 val restored = client.post("/api/v1/config/revisions/${revisions.getJSONObject(0).getLong("id")}/restore")
                 assertEquals(HttpStatusCode.OK, restored.status, restored.bodyAsText())
-                assertEquals("partial", JSONObject(restored.bodyAsText()).getString("status"))
+                assertEquals("restored", JSONObject(restored.bodyAsText()).getString("status"))
                 assertEquals("Contract panel", config.friendlyName)
                 assertEquals(true, config.haExposed("touch_sound"))
                 assertEquals("private-test-value", config.haToken)
@@ -886,6 +887,7 @@ class ConfigPostProductionRouteTest {
             config.setHaExposed("touch_sound", false)
             config.setPanelId("retained_panel")
             config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Original panel")
+            config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
             val panelId = config.panelId
             val builder = fixture.backupBuilder(null, config) { spec, live -> effectiveSettingValue(config, spec, live) }
             builder.build(CompanionBackupRequest.EXCLUDED, "").use { artifact ->
@@ -903,12 +905,10 @@ class ConfigPostProductionRouteTest {
                         while (InstallProgress.running) kotlinx.coroutines.delay(10)
                     }
                     val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                    assertEquals("partial", result.getString("status"), result.toString())
+                    assertEquals("succeeded", result.getString("status"), result.toString())
                     val configResult = result.getJSONObject("config")
-                    assertEquals("partial", configResult.getString("status"))
-                    val unavailable = configResult.getString("detail")
-                    assertTrue(unavailable.contains("Voice assistant: not restored"), unavailable)
-                    assertTrue(unavailable.contains("Network ADB: not restored"), unavailable)
+                    assertEquals("succeeded", configResult.getString("status"))
+                    assertEquals("", configResult.optString("detail"))
                     assertEquals(false, config.prefs.getBoolean("ha_expose_touch_sound", true))
                     assertEquals("Original panel", config.friendlyName)
                     assertEquals(panelId, config.panelId)

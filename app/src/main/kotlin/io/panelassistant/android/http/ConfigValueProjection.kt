@@ -51,6 +51,8 @@ internal class ConfigValueProjection(
 
     fun liveValues(): Map<String, String> = configLiveValues()
 
+    fun pendingValues(): Map<String, String> = pendingLiveSettings()
+
     /** A setting's effective current value: controller-sourced live state where it exists, identity
      *  fields resolved (panel_id auto-derives when unset), else the persisted value. */
     fun effectiveValue(spec: io.panelassistant.android.config.SettingSpec, live: Map<String, String>): String =

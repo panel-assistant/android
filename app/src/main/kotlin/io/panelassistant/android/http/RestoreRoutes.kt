@@ -57,6 +57,8 @@ internal class RestoreRoutes(
     private val executor: RestoreExecutor,
     private val wakeWords: io.panelassistant.android.assist.wakeword.WakeWordCatalog?,
     private val companionHelperReady: () -> Boolean = { false },
+    private val configLiveValues: () -> Map<String, String> = { emptyMap() },
+    private val pendingLiveSettings: () -> Map<String, String> = { emptyMap() },
 ) {
 
     /** Restore endpoint: decrypt + validate; ?dry_run=1 reports contents without writing. A real restore is
@@ -380,7 +382,8 @@ internal class RestoreRoutes(
             )
             val restorableIssues = io.panelassistant.android.persistence.DashboardIssueBackup.admitted(archivedIssues, entityState)
             val stateSkipped = archivedCalibrations.size - restorableCalibrations.size +
-                ownerChoices.skipped.size + archivedIssues.size - restorableIssues.size +
+                ownerChoices.skipped.count { it != "allow_apk_upload" || !config.apkUploadAllowed } +
+                archivedIssues.size - restorableIssues.size +
                 (StateBackupPolicy.restorableRows(archivedState, true).size -
                     StateBackupPolicy.restorableRows(archivedState, samePanel).size)
             val profilePayload = profilesObj?.let { reader.readProfileArchive(it, plainFile, archiveEntries) }?.let { decoded ->
@@ -470,8 +473,19 @@ internal class RestoreRoutes(
             val archivedHaUrl = plannedConfig.values["ha_url"]
             val origin = call.origin
             if (dryRun) {
+                val previewCapabilities = capabilities()
+                val live = configLiveValues()
+                val pending = pendingLiveSettings()
                 val preview = config.synchronizedTransaction {
-                    configPlan.withAvailableLiveSettings(capabilities(), config.adbKeepOff)
+                    configPlan.withAvailableLiveSettings(
+                        previewCapabilities,
+                        config.adbKeepOff,
+                        differsFromCurrent = { spec, desired ->
+                            withheldChoiceDiffersFromPanel(spec, desired, config, live, pending)
+                        },
+                    ) {
+                        config.effectiveDefault(it, previewCapabilities)
+                    }
                         .admitManagedSignIn(config)
                         .admitCertificate(origin, archivedHaUrl)
                 }

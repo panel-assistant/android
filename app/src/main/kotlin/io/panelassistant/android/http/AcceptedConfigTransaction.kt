@@ -424,6 +424,7 @@ internal class AcceptedConfigTransaction(
             appContext = appContext,
             config = config,
             currentValues = { transaction().values.currentValues() },
+            pendingValues = { transaction().values.pendingValues() },
             capabilities = capabilities,
             revisionValues = { values, state -> transaction().values.revisionValues(values, state) },
             commitConfig = RestoreConfigCommit { accepted, entityState, expectedRevision,

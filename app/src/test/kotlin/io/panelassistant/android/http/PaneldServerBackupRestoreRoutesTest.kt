@@ -16,6 +16,7 @@ import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
 import io.panelassistant.android.HaConnectionAdvertisement
 import io.panelassistant.android.HaConnectionRoutes
+import io.panelassistant.android.ManageBlobs
 import io.panelassistant.android.ManageReply
 import io.panelassistant.android.commitPanelLocalAccount
 import io.panelassistant.android.commitServedEntityFilter
@@ -28,11 +29,13 @@ import io.panelassistant.android.prepareDashboardEntityInstance
 import io.panelassistant.android.setDashboardEntityLearningEnabled
 import io.panelassistant.android.setHaConnection
 import io.panelassistant.android.backup.PanelBackup
+import io.panelassistant.android.config.Capabilities
 import io.panelassistant.android.config.SettingsRegistry
 import io.panelassistant.android.security.HaServerTrust
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.client.request.get
 import io.ktor.client.request.put
 import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -174,6 +177,376 @@ class PaneldServerBackupRestoreRoutesTest {
                     assertEquals(archivedIds, config.dashboardEntityFilterIds)
                 }
             }
+        }
+    }
+
+    @Test fun `restoring a rootless panel's own complete backup leaves its REST API off`() = restoreOwnBackup(rooted = false)
+
+    /** The control: the same panel, backup and assertions, with the root that offers every setting in the archive. */
+    @Test fun `restoring a rooted panel's own complete backup leaves its REST API off`() = restoreOwnBackup(rooted = true)
+
+    @Test fun restoringOwnBackupOnBareRootlessPanelLeavesRestApiOff() = restoreOwnBackup(
+        capabilities = Capabilities(),
+        configureBeforeBackup = { config ->
+            config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
+            // Household shared wave gesture on a panel without proximity must not make its own backup partial.
+            config.edit { putString("device_local_shared_settings_gestures", """{"wave":"wake"}""") }
+        },
+        exportedState = listOf(
+            // An existing allow_apk_upload=true row (the default, persisted on upgrades from 1.0.3) loses nothing.
+            io.panelassistant.android.persistence.ConfigVault.StateRow("config", "allow_apk_upload", "boolean", "1", 1L),
+        ),
+    )
+
+    @Test fun restoringOwnBackupWithCustomProfileBootChimeDefaultLeavesRestApiOff() = restoreOwnBackup(
+        rooted = false,
+        configureBeforeBackup = { config ->
+            config.attachProfile(object : io.panelassistant.android.device.DeviceProfile by io.panelassistant.android.control.fakeProfile() {
+                override val settingDefaults = mapOf("silence_boot_chime" to "false")
+            })
+        },
+        checkDryRun = true,
+    )
+
+    @Test fun restoringBackupWithApkUploadEnabledWhenHardenedOffStaysPartial() = withFullReadServer { config, fixture ->
+        val capabilities = Capabilities()
+        fixture.setProximitySensor(false)
+        fixture.enableRestoreCapabilityRefresh(capabilities)
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        activateManagedRestPolicy(config)
+        config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
+        val archive = fixture.backupBuilder(null, config = config, exportState = {
+            listOf(io.panelassistant.android.persistence.ConfigVault.StateRow("config", "allow_apk_upload", "boolean", "1", 1L))
+        }) { spec, live -> effectiveSettingValue(config, spec, live) }
+            .build(CompanionBackupRequest.EXCLUDED, "").use { it.file.readBytes() }
+        config.setApkUploadAllowed(false)
+        val homeAssistantBlobs = object : ManageBlobs {
+            override suspend fun put(bytes: ByteArray, type: String) = error("A restore uploads nothing")
+            override suspend fun take(ref: JSONObject) = archive.inputStream()
+        }
+        testApplication {
+            application { fixture.server.mount(this) { "192.168.50.20" } }
+            suspend fun lanRead() = client.get("/api/v1/config/revisions") { header(HttpHeaders.Cookie, "wiz_escape=1") }.status.value
+            assertFalse(config.restApi)
+            assertEquals(403, lanRead())
+            val answer = CompletableDeferred<ManageReply>()
+            fixture.door.manage(
+                "restore-apk-upload-hardened", "restore",
+                JSONObject().put("blob", JSONObject().put("size", archive.size).put("type", "application/zip")),
+                CommandOrigin.user("owner"), homeAssistantBlobs,
+            ) { answer.complete(it) }
+            val reply = withTimeout(20_000) { answer.await() }
+            assertEquals(reply.toString(), "started", (reply.result as JSONObject).getString("status"))
+            withTimeout(20_000) { while (InstallProgress.running) delay(10) }
+
+            val status = JSONObject(InstallProgress.json())
+            assertFalse("hardened APK upload stays off", config.apkUploadAllowed)
+            assertEquals("partial", status.getJSONObject("result").getString("status"))
+            assertTrue("partial restore still opens REST API recovery", config.restApi)
+            assertEquals(200, lanRead())
+        }
+    }
+
+    @Test fun restoringOwnBackupAfterEnablingUsbAdbPersistAndLosingGrantClearsItAndKeepsRestApiOff() = withFullReadServer { config, fixture ->
+        val capabilities = Capabilities(canPersistUsbAdb = false)
+        fixture.setProximitySensor(false)
+        fixture.enableRestoreCapabilityRefresh(capabilities)
+        val registration = io.panelassistant.android.control.PortalUsbAdbRegistration { false }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        val context = object : android.content.ContextWrapper(null) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun checkSelfPermission(permission: String) = android.content.pm.PackageManager.PERMISSION_DENIED
+        }
+        val controls = io.panelassistant.android.ServiceSystemControls(
+            service = context, scope = scope, teardownBoundary = io.panelassistant.android.ServiceTeardownBoundary(),
+            config = { config },
+            profile = { io.panelassistant.android.control.fakeProfile(id = io.panelassistant.android.control.MetaPortalSupport.PROFILE_10_GEN2) },
+            runtime = { error("no network") }, runtimeInstalled = { false },
+            liveSettingAuthority = { error("unused") }, server = { error("unused") },
+            mainHandler = { error("unused") }, brightness = { error("unused") },
+            autoBright = { error("unused") }, sensors = { error("unused") },
+            announceRestart = { _, _, _ -> }, vendorUp = {}, portalUsbAdbRegistration = registration,
+        )
+        fixtureSetField(fixture.server, "applySetting") { key: String, value: String ->
+            if (key == "usb_adb_persist") {
+                if (controls.applyUsbAdbPersist(value.toBooleanStrict()).applied) {
+                    io.panelassistant.android.LiveSettingRequestOutcome.APPLIED
+                } else {
+                    io.panelassistant.android.LiveSettingRequestOutcome.REJECTED
+                }
+            } else {
+                io.panelassistant.android.LiveSettingRequestOutcome.APPLIED
+            }
+        }
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        activateManagedRestPolicy(config)
+        config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
+        assertTrue(config.setUsbAdbPersist(false))
+        val archive = fixture.backupBuilder(null, config = config, exportState = { emptyList() }) { spec, live ->
+            effectiveSettingValue(config, spec, live)
+        }.build(CompanionBackupRequest.EXCLUDED, "").use { it.file.readBytes() }
+        // Later enabled on the Portal before WRITE_SECURE_SETTINGS was lost.
+        assertTrue(config.setUsbAdbPersist(true))
+        val homeAssistantBlobs = object : ManageBlobs {
+            override suspend fun put(bytes: ByteArray, type: String) = error("A restore uploads nothing")
+            override suspend fun take(ref: JSONObject) = archive.inputStream()
+        }
+        try {
+            testApplication {
+                application { fixture.server.mount(this) { "192.168.50.20" } }
+                suspend fun lanRead() = client.get("/api/v1/config") { header(HttpHeaders.Cookie, "wiz_escape=1") }.status.value
+                assertFalse(config.restApi)
+                assertEquals(403, lanRead())
+
+                val answer = CompletableDeferred<ManageReply>()
+                fixture.door.manage(
+                    "restore-portal-usb-off", "restore",
+                    JSONObject().put("blob", JSONObject().put("size", archive.size).put("type", "application/zip")),
+                    CommandOrigin.user("owner"), homeAssistantBlobs,
+                ) { answer.complete(it) }
+                val reply = withTimeout(20_000) { answer.await() }
+                assertEquals(reply.toString(), "started", (reply.result as JSONObject).getString("status"))
+                withTimeout(20_000) { while (InstallProgress.running) delay(10) }
+
+                val status = JSONObject(InstallProgress.json())
+                assertFalse("Portal usb_adb_persist=false clears persisted true without WRITE_SECURE_SETTINGS", config.usbAdbPersist)
+                assertEquals("Restore completed", status.getString("message"))
+                assertEquals("succeeded", status.getJSONObject("result").getString("status"))
+                assertFalse("complete restore keeps REST API off", config.restApi)
+                assertEquals(403, lanRead())
+            }
+        } finally {
+            controls.closeUsbAdbPersistence()
+        }
+    }
+
+    @Test fun restoringOwnBackupAfterEnablingNetworkAdbAndLosingRootReportsPartialInsteadOfSilentSuccess() = withFullReadServer { config, fixture ->
+        val capabilities = Capabilities(networkAdb = false)
+        fixture.setProximitySensor(false)
+        fixture.enableRestoreCapabilityRefresh(capabilities)
+        fixtureSetField(fixture.server, "configLiveValues") {
+            mapOf("network_adb" to io.panelassistant.android.control.networkAdbPersisted(config, managed = false).toString())
+        }
+        val attemptedNetworkAdb = mutableListOf<String>()
+        fixtureSetField(fixture.server, "applySetting") { key: String, value: String ->
+            if (key == "network_adb") {
+                attemptedNetworkAdb += value
+                io.panelassistant.android.LiveSettingRequestOutcome.REJECTED
+            } else {
+                io.panelassistant.android.LiveSettingRequestOutcome.APPLIED
+            }
+        }
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        activateManagedRestPolicy(config)
+        config.setRaw(requireNotNull(SettingsRegistry.spec("presence_mode")), "home_assistant")
+        assertTrue(config.setNetworkAdbEnabled(false))
+        val archive = fixture.backupBuilder(null, config = config, exportState = { emptyList() }) { spec, live ->
+            effectiveSettingValue(config, spec, live)
+        }.build(CompanionBackupRequest.EXCLUDED, "").use { it.file.readBytes() }
+        // Later enabled while rooted, then su lapsed without a helper.
+        assertTrue(config.setNetworkAdbEnabled(true))
+        val homeAssistantBlobs = object : ManageBlobs {
+            override suspend fun put(bytes: ByteArray, type: String) = error("A restore uploads nothing")
+            override suspend fun take(ref: JSONObject) = archive.inputStream()
+        }
+        testApplication {
+            application { fixture.server.mount(this) { "192.168.50.20" } }
+            suspend fun lanRead() = client.get("/api/v1/config/revisions") { header(HttpHeaders.Cookie, "wiz_escape=1") }.status.value
+            assertFalse(config.restApi)
+            assertEquals(403, lanRead())
+
+            val dryAnswer = CompletableDeferred<ManageReply>()
+            fixture.door.manage(
+                "restore-network-adb-off-preview", "restore",
+                JSONObject().put("dry_run", "1").put("blob", JSONObject().put("size", archive.size).put("type", "application/zip")),
+                CommandOrigin.user("owner"), homeAssistantBlobs,
+            ) { dryAnswer.complete(it) }
+            val preview = withTimeout(20_000) { dryAnswer.await() }.result as JSONObject
+            val previewSkipped = (0 until preview.getJSONArray("config_skipped").length()).map {
+                preview.getJSONArray("config_skipped").getString(it)
+            }
+            assertTrue(preview.toString(), "network_adb" in previewSkipped)
+
+            val answer = CompletableDeferred<ManageReply>()
+            fixture.door.manage(
+                "restore-network-adb-off-live", "restore",
+                JSONObject().put("blob", JSONObject().put("size", archive.size).put("type", "application/zip")),
+                CommandOrigin.user("owner"), homeAssistantBlobs,
+            ) { answer.complete(it) }
+            val reply = withTimeout(20_000) { answer.await() }
+            assertEquals(reply.toString(), "started", (reply.result as JSONObject).getString("status"))
+            withTimeout(20_000) { while (InstallProgress.running) delay(10) }
+
+            val status = JSONObject(InstallProgress.json())
+            assertEquals(emptyList<String>(), attemptedNetworkAdb)
+            assertTrue("withheld network_adb=false was not silently dropped as success", config.networkAdbEnabled)
+            assertEquals("partial", status.getJSONObject("result").getString("status"))
+            assertTrue(status.getString("message"), "Network ADB" in status.getString("message"))
+            assertTrue("real partial restore preserves approved REST API recovery", config.restApi)
+            assertEquals(200, lanRead())
+        }
+    }
+
+    @Test fun restoringBackupWithRealUnavailableChoiceReportsPartialAndOpensRestApi() = withFullReadServer { config, fixture ->
+        val capabilities = Capabilities(
+            hasProximity = true, hasLight = true, hasWifi = true, hasWifiSsid = true, hasCamera = true,
+            microphone = io.panelassistant.android.audio.MicrophonePresence.PROVEN,
+            hasBluetoothLe = true, hasSpeaker = true, hasNativeNavbar = true, hasAndroidStatusBar = true, cpuGovernors = true,
+            appCanSu = false, networkAdb = false, canControlBootChime = false,
+        )
+        fixture.setProximitySensor(true)
+        fixture.enableRestoreCapabilityRefresh(capabilities)
+        val offNeedsNothing = setOf(
+            "usb_adb_persist",
+            "bluetooth_proxy",
+            SettingsRegistry.ZIGBEE_SUPERVISION_KEY,
+            "voice_enabled",
+            "room_noise_sensor",
+            "adaptive_volume",
+        )
+        val attemptedUnavailable = mutableListOf<String>()
+        fixtureSetField(fixture.server, "applySetting") { key: String, value: String ->
+            val spec = SettingsRegistry.spec(key)
+            if (spec != null && spec.liveApply && spec.renderer == io.panelassistant.android.config.RendererApply.NONE &&
+                !spec.canApplyValue(value, capabilities) &&
+                !(value == "false" && key in offNeedsNothing) &&
+                key != SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY
+            ) {
+                attemptedUnavailable += "$key=$value"
+                io.panelassistant.android.LiveSettingRequestOutcome.REJECTED
+            } else {
+                io.panelassistant.android.LiveSettingRequestOutcome.APPLIED
+            }
+        }
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        activateManagedRestPolicy(config)
+        val archive = backupArchive(
+            """{"kind":"ha-paneld-backup","schema":${SettingsRegistry.SCHEMA},"config":{"friendly_name":"From rooted panel","network_adb":"true","adb_keep_off":"true","silence_boot_chime":"false"}}""",
+        )
+        val homeAssistantBlobs = object : ManageBlobs {
+            override suspend fun put(bytes: ByteArray, type: String) = error("A restore uploads nothing")
+            override suspend fun take(ref: JSONObject) = archive.inputStream()
+        }
+        testApplication {
+            application { fixture.server.mount(this) { "192.168.50.20" } }
+            suspend fun lanRead() = client.get("/api/v1/config/revisions") { header(HttpHeaders.Cookie, "wiz_escape=1") }.status.value
+            assertFalse(config.restApi)
+            assertEquals(403, lanRead())
+
+            val answer = CompletableDeferred<ManageReply>()
+            fixture.door.manage(
+                "restore-real-skip", "restore",
+                JSONObject().put("blob", JSONObject().put("size", archive.size).put("type", "application/zip")),
+                CommandOrigin.user("owner"), homeAssistantBlobs,
+            ) { answer.complete(it) }
+            val reply = withTimeout(20_000) { answer.await() }
+            assertEquals(reply.toString(), "started", (reply.result as JSONObject).getString("status"))
+            withTimeout(20_000) { while (InstallProgress.running) delay(10) }
+
+            val status = JSONObject(InstallProgress.json())
+            val result = status.getJSONObject("result")
+            assertEquals(emptyList<String>(), attemptedUnavailable)
+            assertEquals("From rooted panel", config.friendlyName)
+            assertEquals("partial", result.getString("status"))
+            val message = status.getString("message")
+            assertTrue(message, message.startsWith("Restore partially completed; skipped settings:"))
+            assertTrue(message, "Network ADB" in message && "Keep ADB off" in message && "Silence boot chime" in message)
+            assertTrue("approved partial-restore recovery must open REST API", config.restApi)
+            assertEquals(200, lanRead())
+        }
+    }
+
+    /** The owner restores through the Panel Assistant sidebar; a restore from the LAN is refused while REST is off. */
+    private fun restoreOwnBackup(
+        rooted: Boolean = false,
+        capabilities: Capabilities = Capabilities(
+            hasProximity = true, hasLight = true, hasWifi = true, hasWifiSsid = true, hasCamera = true,
+            microphone = io.panelassistant.android.audio.MicrophonePresence.PROVEN,
+            hasBluetoothLe = true, hasSpeaker = true, hasNativeNavbar = true, hasAndroidStatusBar = true, cpuGovernors = true,
+            appCanSu = rooted, networkAdb = rooted, canControlBootChime = rooted,
+        ),
+        configureBeforeBackup: (Config) -> Unit = {},
+        exportedState: List<io.panelassistant.android.persistence.ConfigVault.StateRow> = emptyList(),
+        checkDryRun: Boolean = false,
+    ) = withFullReadServer { config, fixture ->
+        fixture.setProximitySensor(capabilities.hasProximity)
+        fixture.enableRestoreCapabilityRefresh(capabilities)
+        val offNeedsNothing = setOf(
+            "usb_adb_persist",
+            "bluetooth_proxy",
+            SettingsRegistry.ZIGBEE_SUPERVISION_KEY,
+            "voice_enabled",
+            "room_noise_sensor",
+            "adaptive_volume",
+        )
+        val attemptedUnavailable = mutableListOf<String>()
+        fixtureSetField(fixture.server, "applySetting") { key: String, value: String ->
+            val spec = SettingsRegistry.spec(key)
+            if (spec != null && spec.liveApply && spec.renderer == io.panelassistant.android.config.RendererApply.NONE &&
+                !spec.canApplyValue(value, capabilities) &&
+                !(value == "false" && key in offNeedsNothing) &&
+                key != SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY
+            ) {
+                attemptedUnavailable += "$key=$value"
+                io.panelassistant.android.LiveSettingRequestOutcome.REJECTED
+            } else {
+                io.panelassistant.android.LiveSettingRequestOutcome.APPLIED
+            }
+        }
+        assertTrue(config.setHaConnection("http://ha.test:8123", "access"))
+        activateManagedRestPolicy(config)
+        configureBeforeBackup(config)
+        val name = requireNotNull(SettingsRegistry.spec("friendly_name"))
+        config.setRaw(name, "Panel as backed up")
+        val archive = fixture.backupBuilder(null, config = config, exportState = { exportedState }) { spec, live ->
+            effectiveSettingValue(config, spec, live)
+        }.build(CompanionBackupRequest.EXCLUDED, "").use { it.file.readBytes() }
+        config.setRaw(name, "Renamed since")
+        val homeAssistantBlobs = object : ManageBlobs {
+            override suspend fun put(bytes: ByteArray, type: String) = error("A restore uploads nothing")
+            override suspend fun take(ref: JSONObject) = archive.inputStream()
+        }
+        testApplication {
+            application { fixture.server.mount(this) { "192.168.50.20" } }
+            suspend fun lanRead() = client.get("/api/v1/config") { header(HttpHeaders.Cookie, "wiz_escape=1") }.status.value
+            assertFalse(config.restApi)
+            assertEquals(403, lanRead())
+
+            if (checkDryRun) {
+                val dryAnswer = CompletableDeferred<ManageReply>()
+                fixture.door.manage(
+                    "restore-own-backup-preview", "restore",
+                    JSONObject().put("dry_run", "1").put("blob", JSONObject().put("size", archive.size).put("type", "application/zip")),
+                    CommandOrigin.user("owner"), homeAssistantBlobs,
+                ) { dryAnswer.complete(it) }
+                val dryReply = withTimeout(20_000) { dryAnswer.await() }
+                val preview = dryReply.result as JSONObject
+                assertTrue(preview.toString(), preview.optBoolean("dry_run"))
+                assertEquals(preview.toString(), 0, preview.getJSONArray("config_skipped").length())
+                assertEquals(preview.toString(), 0, preview.getJSONArray("config_warnings").length())
+            }
+
+            val answer = CompletableDeferred<ManageReply>()
+            fixture.door.manage(
+                "restore-own-backup", "restore",
+                JSONObject().put("blob", JSONObject().put("size", archive.size).put("type", "application/zip")),
+                CommandOrigin.user("owner"), homeAssistantBlobs,
+            ) { answer.complete(it) }
+            val reply = withTimeout(20_000) { answer.await() }
+            assertEquals(reply.toString(), "started", (reply.result as JSONObject).getString("status"))
+            withTimeout(20_000) { while (InstallProgress.running) delay(10) }
+
+            val status = JSONObject(InstallProgress.json())
+            val result = status.getJSONObject("result")
+            assertEquals(emptyList<String>(), attemptedUnavailable)
+            assertEquals("Panel as backed up", config.friendlyName)
+            assertEquals("Restore completed", status.getString("message"))
+            assertEquals("", result.getJSONObject("config").optString("detail"))
+            assertEquals(
+                result.getJSONObject("config").optString("detail"),
+                "REST API off, LAN read 403, restore succeeded",
+                "REST API ${if (config.restApi) "on" else "off"}, LAN read ${lanRead()}, restore ${result.getString("status")}",
+            )
         }
     }
 
@@ -322,11 +695,9 @@ class PaneldServerBackupRestoreRoutesTest {
                 val skipped = body.getJSONArray("config_skipped")
                 assertEquals(setOf("network_adb", "adb_keep_off"), (0 until skipped.length()).map(skipped::getString).toSet())
                 val warnings = body.getJSONArray("config_warnings")
-                for (label in listOf("Network ADB:", "Keep ADB off:")) {
-                    assertTrue(text, (0 until warnings.length()).map(warnings::getString).any {
-                        it.startsWith(label)
-                    })
-                }
+                val warningLines = (0 until warnings.length()).map(warnings::getString)
+                assertTrue(text, warningLines.any { it == "Network ADB: not restored, because Keep ADB off is on" })
+                assertTrue(text, warningLines.any { it == "Keep ADB off: stays on; the backup's value was not used" })
                 assertTrue(fixture.config.adbKeepOff)
                 assertTrue(fixture.config.haArea.isEmpty())
                 assertFalse(InstallProgress.running)

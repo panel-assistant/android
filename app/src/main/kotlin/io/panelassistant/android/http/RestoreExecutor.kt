@@ -61,6 +61,7 @@ internal class RestoreExecutor(
     private val applyState: (List<ConfigVault.StateRow>) -> Int = { AppState.applyRestoredRows(appContext, it) },
     private val journal: RestoreJournal = RestoreJournal { appContext.filesDir },
     private val nowEpochSec: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val pendingValues: () -> Map<String, String> = { emptyMap() },
 ) {
     suspend fun execute(
         configPlan: RestoreConfigPlan,
@@ -79,8 +80,8 @@ internal class RestoreExecutor(
         stateSkipped: Int = 0,
         finalizeConfig: (RestoreConfigPlan) -> RestoreConfigPlan = { it },
     ) {
-        val (before, initialRoute) = config.synchronizedTransaction {
-            currentValues() to HaConnectionRoutes.current(config)
+        val (before, pending, initialRoute) = config.synchronizedTransaction {
+            Triple(currentValues(), pendingValues(), HaConnectionRoutes.current(config))
         }
         val beforeEntityState = config.dashboardEntityBackupState()
         val beforeRevisionHash = io.panelassistant.android.config.ConfigHash.of(
@@ -89,7 +90,15 @@ internal class RestoreExecutor(
         // Recheck live capabilities and the owner's current choice at execution.
         val executionCapabilities = capabilities()
         val admittedPlan = config.synchronizedTransaction {
-            configPlan.withAvailableLiveSettings(executionCapabilities, before["adb_keep_off"] == "true")
+            configPlan.withAvailableLiveSettings(
+                executionCapabilities,
+                before["adb_keep_off"] == "true",
+                differsFromCurrent = { spec, desired ->
+                    withheldChoiceDiffersFromPanel(spec, desired, config, before, pending)
+                },
+            ) {
+                config.effectiveDefault(it, executionCapabilities)
+            }
                 .admitSignIn(config, nowEpochSec())
                 .let(finalizeConfig)
         }
@@ -103,7 +112,7 @@ internal class RestoreExecutor(
         val authKeys = HA_SIGN_IN_KEYS + "ha_url"
         val untouchedAuth = if (acceptedValues.keys.none(authKeys::contains)) authKeys else emptySet()
         // Restore never owns these choices, including when rolling back its other writes.
-        val rollbackValues = before - unavailableRestoreSettings(before, executionCapabilities).toSet() - untouchedAuth - SettingsRegistry.ownerOnlyKeys
+        val rollbackValues = before - unapplicableLiveSettings(before, executionCapabilities).toSet() - untouchedAuth - SettingsRegistry.ownerOnlyKeys
         var appliedAuthOwner: HaAuthOwner? = null
         var configCommitted = false
         var configReceipt = ApplyAcceptedResult.Applied(emptyList(), emptyList())

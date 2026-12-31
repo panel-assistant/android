@@ -73,11 +73,11 @@ internal fun withFullReadServer(block: (Config, PaneldServerHttpFixture) -> Unit
 
 
 /** A restore invalidates the management caches. Keep subsequent reads grounded in available hardware. */
-internal fun PaneldServerHttpFixture.enableRestoreCapabilityRefresh() {
+internal fun PaneldServerHttpFixture.enableRestoreCapabilityRefresh(capabilities: Capabilities = Capabilities()) {
     val observations = ManagementObservations(
         context,
         io.panelassistant.android.control.DensityController(canSu = false),
-        { ManagementProjection(emptyMap(), emptyMap(), Capabilities(), emptyList(), wifiChronic = false) },
+        { ManagementProjection(emptyMap(), emptyMap(), capabilities, emptyList(), wifiChronic = false) },
         { _, _ -> error("Unexpected diagnostics") },
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
         { true },

@@ -14,31 +14,87 @@ internal data class RestoreSettingsDecision(
 /** One line about a setting, under the name its owner sees. */
 internal fun settingLine(key: String, text: String): String = "${SettingsRegistry.spec(key)?.label ?: key}: $text"
 
-private val OFF_NEEDS_NOTHING = setOf("usb_adb_persist", "bluetooth_proxy", SettingsRegistry.ZIGBEE_SUPERVISION_KEY)
+/**
+ * Switches whose OFF handler clears persisted intent without the capability required for ON.
+ * Keeping OFF dispatched lets a restore clear a choice enabled before the capability lapsed,
+ * instead of silently leaving it on until privilege or hardware returns.
+ */
+private val OFF_NEEDS_NOTHING = setOf(
+    "usb_adb_persist",
+    "bluetooth_proxy",
+    SettingsRegistry.ZIGBEE_SUPERVISION_KEY,
+    "voice_enabled",
+    "room_noise_sensor",
+    "adaptive_volume",
+)
 
 /**
  * Live settings the panel cannot apply because it lacks the required capability. A renderer setting is
  * only stored for the renderer to read, so it travels with the archive even where this panel hides it
  * (Hide Android system bars on a panel with no bar), as it did before it became live.
  */
-internal fun unavailableRestoreSettings(values: Map<String, String>, capabilities: Capabilities): List<String> =
+internal fun unapplicableLiveSettings(values: Map<String, String>, capabilities: Capabilities): List<String> =
     values.filter { (key, value) ->
         SettingsRegistry.spec(key)?.let {
             it.liveApply && it.renderer == io.panelassistant.android.config.RendererApply.NONE &&
                 !it.canApplyValue(value, capabilities) &&
-                // Off is a safe no-op for a switch this panel lacks, and every panel's own backup carries it:
-                // only On needs Meta Portal's USB ADB permission, a Bluetooth radio, or a verified Sonoff layout.
                 !(value == "false" && key in OFF_NEEDS_NOTHING) &&
-                // Firmware without the recorder has nothing to switch, so either choice is a safe no-op there.
+                // Firmware without the recorder has nothing to switch, while a panel whose su lapsed still
+                // needs the handler to persist the owner's choice or fail visibly instead of leaving stop=true.
                 key != SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY
         } == true
     }.keys.toList()
 
+/**
+ * Whether omitting [spec] = [desired] from live apply leaves a different durable, live, or queued choice
+ * on this panel. Checks unmasked Network ADB ownership ([io.panelassistant.android.control.networkAdbOwned])
+ * and pending journal intent so neither a temporary helper lease nor a queued ON can hide a differing
+ * withheld OFF.
+ */
+internal fun withheldChoiceDiffersFromPanel(
+    spec: io.panelassistant.android.config.SettingSpec,
+    desired: String?,
+    config: io.panelassistant.android.Config,
+    live: Map<String, String> = emptyMap(),
+    pending: Map<String, String> = emptyMap(),
+): Boolean {
+    if (desired == null) return false
+    if (spec.key in pending && pending[spec.key] != desired) return true
+    if (spec.key == "network_adb" &&
+        io.panelassistant.android.control.networkAdbOwned(config).toString() != desired
+    ) return true
+    return effectiveSettingValue(config, spec, live) != desired
+}
+
+/**
+ * Subset of [unapplicableLiveSettings] where omitting the archive's value would drop a real choice:
+ * either the archive differs from this panel's effective default, or it differs from the value
+ * currently stored, live, or queued on this panel (for example `network_adb=false` after enabling it
+ * and losing root). Only these make a restore or import partial.
+ */
+internal fun unavailableRestoreSettings(
+    values: Map<String, String>,
+    capabilities: Capabilities,
+    differsFromCurrent: (io.panelassistant.android.config.SettingSpec, String?) -> Boolean = { _, _ -> false },
+    defaultFor: (io.panelassistant.android.config.SettingSpec) -> String = { it.defaultFor(capabilities) },
+): List<String> =
+    unapplicableLiveSettings(values, capabilities).filter { key ->
+        // When gesture_overrides travels in the same archive, it already carries this panel's wave choice;
+        // wake_on_wave also reflects household shared gestures even on a panel without a proximity sensor.
+        if (key == "wake_on_wave" && io.panelassistant.android.gesture.PanelGestures.OVERRIDES_KEY in values) return@filter false
+        val spec = SettingsRegistry.spec(key) ?: return@filter true
+        val desired = values[key]
+        desired != defaultFor(spec) || differsFromCurrent(spec, desired)
+    }
+
 internal fun RestoreConfigPlan.withAvailableLiveSettings(
     capabilities: Capabilities,
     keepAdbOff: Boolean = false,
+    differsFromCurrent: (io.panelassistant.android.config.SettingSpec, String?) -> Boolean = { _, _ -> false },
+    defaultFor: (io.panelassistant.android.config.SettingSpec) -> String = { it.defaultFor(capabilities) },
 ): RestoreConfigPlan {
-    val skippedReasons = unavailableRestoreSettings(values, capabilities).associateWithTo(linkedMapOf()) {
+    val unapplicable = unapplicableLiveSettings(values, capabilities)
+    val skippedReasons = unavailableRestoreSettings(values, capabilities, differsFromCurrent, defaultFor).associateWithTo(linkedMapOf()) {
         settingLine(it, "not restored, because this panel does not have it")
     }
     // Omit conflicting backup choices before they reach the live setting journal.
@@ -54,9 +110,10 @@ internal fun RestoreConfigPlan.withAvailableLiveSettings(
     if (values["usb_adb_persist"] == "true" && (keepAdbOff || restoringKeepOff)) {
         skippedReasons["usb_adb_persist"] = settingLine("usb_adb_persist", "not restored, because Keep ADB off is on")
     }
-    if (skippedReasons.isEmpty()) return this
+    val omitted = unapplicable.toSet() + skippedReasons.keys
+    if (omitted.isEmpty()) return this
     return copy(
-        values = values - skippedReasons.keys,
+        values = values - omitted,
         warnings = warnings + skippedReasons.values,
         skipped = skipped + skippedReasons.keys,
     )

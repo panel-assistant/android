@@ -187,8 +187,22 @@ internal class ConfigBundleRoutes(
             call.respondText(importJson("rejected", emptyList(), skipped, warn, errors + reason), ContentType.Application.Json, HttpStatusCode.UnprocessableEntity)
             return
         }
-        val unavailable = unavailableRestoreSettings(accepted, capabilities())
-        unavailable.forEach { accepted.remove(it) }
+        val caps = capabilities()
+        val live = values.liveValues()
+        val pending = values.pendingValues()
+        val unapplicable = unapplicableLiveSettings(accepted, caps)
+        val unavailable = config.synchronizedTransaction {
+            unavailableRestoreSettings(
+                accepted,
+                caps,
+                differsFromCurrent = { spec, desired ->
+                    withheldChoiceDiffersFromPanel(spec, desired, config, live, pending)
+                },
+            ) {
+                config.effectiveDefault(it, caps)
+            }
+        }
+        unapplicable.forEach { accepted.remove(it) }
         skipped += unavailable
         warn += unavailable.map { settingLine(it, "not imported, because this panel does not have it") }
         if (accepted.isEmpty() && errors.isNotEmpty()) {
@@ -324,8 +338,22 @@ internal class ConfigBundleRoutes(
             (SettingValue.validate(spec, raw) as? Validation.Ok)?.let { accepted[key] = it.normalized }
         }
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)
-        val skipped = unavailableRestoreSettings(accepted, capabilities())
-        skipped.forEach { accepted.remove(it) }
+        val caps = capabilities()
+        val live = values.liveValues()
+        val pending = values.pendingValues()
+        val unapplicable = unapplicableLiveSettings(accepted, caps)
+        val skipped = config.synchronizedTransaction {
+            unavailableRestoreSettings(
+                accepted,
+                caps,
+                differsFromCurrent = { spec, desired ->
+                    withheldChoiceDiffersFromPanel(spec, desired, config, live, pending)
+                },
+            ) {
+                config.effectiveDefault(it, caps)
+            }
+        }
+        unapplicable.forEach { accepted.remove(it) }
         val warnings = skipped.map { settingLine(it, "not imported, because this panel does not have it") }
         if (entityState == null && (
                 accepted["dashboard_entity_overrides"].orEmpty().isNotBlank() ||
