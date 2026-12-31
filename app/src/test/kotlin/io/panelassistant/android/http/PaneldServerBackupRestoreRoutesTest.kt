@@ -58,6 +58,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.panelassistant.android.persistence.ConfigVault
 import io.panelassistant.android.util.InstallProgress
 import io.ktor.server.testing.testApplication
 import org.json.JSONObject
@@ -1059,6 +1060,192 @@ class PaneldServerBackupRestoreRoutesTest {
                 assertEquals("restore-profile-catalog-not-restorable", body.optJSONObject("presentation")?.optString("code"))
                 assertEquals("contract-panel", fixture.config.panelId)
                 assertEquals(false, InstallProgress.running)
+            }
+        }
+    }
+
+    /** DEC-01: cross-panel replacement restore with DEVICE_LOCAL state rows must not turn REST API on. */
+    @Test fun `DEC-01 cross-panel replacement restore with device-local state keeps REST API off`() {
+        withFullReadServer { config, fixture ->
+            fixture.enableRestoreCapabilityRefresh()
+            activateManagedRestPolicy(config)
+            assertFalse("REST API starts off", config.restApi)
+            assertTrue("managed REST policy is active", config.restApiAuthorization().off)
+
+            // Valid v2 backup from another panel (!samePanel) carrying a routine DEVICE_LOCAL wifi-stability row.
+            val statePayload = ConfigVault.encode(
+                ConfigVault.Export(
+                    rows = listOf(ConfigVault.StateRow("wifi-stability", "disconnects", "string", "1", 1_700_000_000_000L)),
+                    profiles = emptyMap(),
+                ),
+            ).toByteArray()
+            val manifest = JSONObject()
+                .put("kind", "ha-paneld-backup")
+                .put("schema", SettingsRegistry.SCHEMA)
+                .put("panel_id", "other-panel")
+                .put("device_uid", "0".repeat(64))
+                .put("config", JSONObject().put("friendly_name", "Replacement panel"))
+                .put("state", JSONObject().put("entry", STATE_BACKUP_ENTRY).put("size", statePayload.size).put("rows", 1))
+                .toString()
+            val archive = backupArchive(manifest, STATE_BACKUP_ENTRY to statePayload)
+
+            var currentPeer = "192.168.50.20"
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = currentPeer
+                    }
+                    fixture.server.mount(this) { currentPeer }
+                }
+                val beforeLanRead = client.get("/api/v1/config") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                assertEquals("LAN guest blocked before restore", HttpStatusCode.Forbidden, beforeLanRead.status)
+
+                currentPeer = "127.0.0.1"
+                val restoreReply = socket {
+                    manage("dec01", "restore", JSONObject().put("blob", upload(client, archive)))
+                }
+                assertEquals(restoreReply.toString(), "applied", restoreReply.optString("outcome"))
+                withTimeout(10_000) { while (InstallProgress.running) delay(20) }
+                assertFalse("restore finished", InstallProgress.running)
+                assertEquals("Replacement panel", config.friendlyName)
+                val progress = JSONObject(InstallProgress.json())
+                assertEquals(progress.toString(), "partial", progress.getJSONObject("result").getString("status"))
+                assertEquals(
+                    "Restore partially completed; some panel state was not restored",
+                    progress.getString("message"),
+                )
+                assertTrue(
+                    progress.toString(),
+                    progress.getJSONObject("result").getJSONObject("state").getString("detail").contains("skipped=1"),
+                )
+
+                currentPeer = "192.168.50.20"
+                val afterLanRead = client.get("/api/v1/config") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                assertFalse(
+                    "DEC-01: cross-panel replacement restore permanently turned rest_api ON (LAN /api/v1/config status=${afterLanRead.status}, progress=$progress)",
+                    config.restApi || afterLanRead.status != HttpStatusCode.Forbidden,
+                )
+            }
+        }
+    }
+
+    @Test fun `restore skipping only Keep ADB off settings keeps REST API off`() {
+        withFullReadServer { config, fixture ->
+            fixture.enableRestoreCapabilityRefresh(Capabilities(appCanSu = true, networkAdb = true))
+            assertTrue(config.setAdbKeepOff(true))
+            activateManagedRestPolicy(config)
+            assertFalse("REST API starts off", config.restApi)
+            assertTrue("managed REST policy is active", config.restApiAuthorization().off)
+
+            val archive = backupArchive(NETWORK_ADB_BACKUP)
+            var currentPeer = "192.168.50.20"
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = currentPeer
+                    }
+                    fixture.server.mount(this) { currentPeer }
+                }
+                val beforeLanRead = client.get("/api/v1/config") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                assertEquals("LAN guest blocked before restore", HttpStatusCode.Forbidden, beforeLanRead.status)
+
+                currentPeer = "127.0.0.1"
+                val restoreReply = socket {
+                    manage("dec01-keep-adb-off", "restore", JSONObject().put("blob", upload(client, archive)))
+                }
+                assertEquals(restoreReply.toString(), "applied", restoreReply.optString("outcome"))
+                withTimeout(10_000) { while (InstallProgress.running) delay(20) }
+                assertFalse("restore finished", InstallProgress.running)
+                assertEquals("Restore candidate", config.friendlyName)
+                assertTrue("Keep ADB off remains enabled", config.adbKeepOff)
+                val progress = JSONObject(InstallProgress.json())
+                val result = progress.getJSONObject("result")
+                assertEquals(progress.toString(), "partial", result.getString("status"))
+                assertTrue(
+                    progress.toString(),
+                    progress.getString("message").startsWith("Restore partially completed; skipped settings:"),
+                )
+                val detail = result.getJSONObject("config").getString("detail")
+                assertTrue(detail, detail.contains("Network ADB: not restored, because Keep ADB off is on"))
+                assertTrue(detail, detail.contains("Keep ADB off: stays on; the backup's value was not used"))
+
+                currentPeer = "192.168.50.20"
+                val afterLanRead = client.get("/api/v1/config") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                assertFalse(
+                    "Keep ADB off skip turned rest_api ON (LAN /api/v1/config status=${afterLanRead.status}, progress=$progress)",
+                    config.restApi || afterLanRead.status != HttpStatusCode.Forbidden,
+                )
+            }
+        }
+    }
+
+    @Test fun `restore with a real failure still opens REST API recovery`() {
+        withFullReadServer { config, fixture ->
+            fixture.enableRestoreCapabilityRefresh()
+            activateManagedRestPolicy(config)
+            assertFalse("REST API starts off", config.restApi)
+            assertTrue("managed REST policy is active", config.restApiAuthorization().off)
+
+            val status = ProfileStatus(1, ProfileSelection.Auto, null, ProfileActivationState(ProfileActivationPhase.ACTIVE))
+            val failingAdmin = object : ProfileAdmin {
+                override fun schema() = error("unused")
+                override fun drivers() = error("unused")
+                override fun status() = status
+                override fun list() = error("unused")
+                override fun preview(rawYaml: String) = error("unused")
+                override fun importProfile(rawYaml: String, previewToken: String) = error("unused")
+                override fun exportProfile(ref: ProfileRef) = error("unused")
+                override fun select(selection: ProfileSelection, expectedCatalogRevision: Long) = error("unused")
+                override fun rollbackToLastKnownGood(expectedCatalogRevision: Long) = error("unused")
+                override fun deleteProfile(ref: ProfileRef, expectedCatalogRevision: Long) = error("unused")
+                override fun planBackupRestore(payload: ProfileBackup) = ProfileBackupRestorePlan(
+                    status, 1, true, emptyList(), emptyList(), emptyList(), false, payload.selection,
+                )
+                override fun restoreBackup(payload: ProfileBackup, expectedCatalogRevision: Long) = ProfileBackupRestoreResult(
+                    ProfileBackupRestoreOutcome.REJECTED, status, emptyList(), emptyList(), emptyList(),
+                    selectionStaged = false, restartRequired = false, message = "Profile restore rejected",
+                )
+            }
+            val profiles = ProfileBackup(revisions = emptyList(), selection = ProfileSelection.Auto, active = null, lastKnownGood = null)
+                .toJson().toString().toByteArray()
+            val archive = backupArchive(
+                JSONObject()
+                    .put("kind", "ha-paneld-backup")
+                    .put("schema", SettingsRegistry.SCHEMA)
+                    .put("config", JSONObject().put("friendly_name", "Will roll back"))
+                    .put("profiles", JSONObject().put("entry", PROFILE_BACKUP_ENTRY).put("size", profiles.size))
+                    .toString(),
+                PROFILE_BACKUP_ENTRY to profiles,
+            )
+
+            var currentPeer = "192.168.50.20"
+            testApplication {
+                application {
+                    intercept(io.ktor.server.application.ApplicationCallPipeline.Setup) {
+                        context.mutableOriginConnectionPoint.remoteAddress = currentPeer
+                    }
+                    fixture.server.mount(this) { currentPeer }
+                    PaneldServer::class.java.getDeclaredField("profileAdmin").apply { isAccessible = true }.set(fixture.server, failingAdmin)
+                }
+                val beforeLanRead = client.get("/api/v1/config/revisions") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                assertEquals("LAN guest blocked before restore", HttpStatusCode.Forbidden, beforeLanRead.status)
+
+                currentPeer = "127.0.0.1"
+                val restoreReply = socket {
+                    manage("dec01-real-failure", "restore", JSONObject().put("blob", upload(client, archive)))
+                }
+                assertEquals(restoreReply.toString(), "applied", restoreReply.optString("outcome"))
+                withTimeout(10_000) { while (InstallProgress.running) delay(20) }
+                assertFalse("restore finished", InstallProgress.running)
+                val progress = JSONObject(InstallProgress.json())
+                val result = progress.getJSONObject("result")
+                assertEquals(progress.toString(), "failed", result.getString("status"))
+                assertEquals(progress.toString(), "rolled_back", result.getJSONObject("config").getString("status"))
+
+                currentPeer = "192.168.50.20"
+                val afterLanRead = client.get("/api/v1/config/revisions") { header(HttpHeaders.Cookie, "wiz_escape=1") }
+                assertTrue("real failure opens REST API recovery", config.restApi)
+                assertEquals(HttpStatusCode.OK, afterLanRead.status)
             }
         }
     }

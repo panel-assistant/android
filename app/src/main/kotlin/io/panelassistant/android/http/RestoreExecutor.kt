@@ -78,6 +78,7 @@ internal class RestoreExecutor(
         ownerChoices: OwnerChoicesPlan = OwnerChoicesPlan(emptyMap()),
         restorableIssues: List<io.panelassistant.android.persistence.DashboardIgnoredIssue> = emptyList(),
         stateSkipped: Int = 0,
+        otherPanelStateSkipped: Int = 0,
         finalizeConfig: (RestoreConfigPlan) -> RestoreConfigPlan = { it },
     ) {
         val (before, pending, initialRoute) = config.synchronizedTransaction {
@@ -129,19 +130,20 @@ internal class RestoreExecutor(
         var issuesRestored = 0
         var stateRefreshFailed = false
         // A row the restore policy withheld was never admitted, so the restore is partial.
-        val policySkipIsPartial = stateSkipped > 0
+        val totalStateSkipped = stateSkipped + otherPanelStateSkipped
+        val policySkipIsPartial = totalStateSkipped > 0
         fun stateComponent(): InstallProgress.ComponentResult? {
             // Existing calibration keys needed no write. Every other admitted row must land.
             val admitted = admittedStateCount + restorableCalibrations.size - calibrationRestore.existing
-            if (admitted == 0 && stateSkipped == 0 && !stateUnavailable) return null
+            if (admitted == 0 && totalStateSkipped == 0 && !stateUnavailable) return null
             val restored = restoredStateRows + ownerChoicesRestored + issuesRestored + calibrationRestore.inserted
             val failed = (admitted - restored).coerceAtLeast(0)
             return InstallProgress.ComponentResult(
                 status = if (failed > 0 || stateRefreshFailed) InstallProgress.Outcome.PARTIAL
-                    else if (stateSkipped > 0 || stateUnavailable) InstallProgress.Outcome.SKIPPED
+                    else if (totalStateSkipped > 0 || stateUnavailable) InstallProgress.Outcome.SKIPPED
                     else InstallProgress.Outcome.SUCCEEDED,
                 items = restored,
-                detail = "admitted=$admitted; skipped=$stateSkipped; failed=$failed" +
+                detail = "admitted=$admitted; skipped=$totalStateSkipped; failed=$failed" +
                     if (stateRefreshFailed) "; runtime reload failed" else "",
             )
         }
@@ -329,9 +331,18 @@ internal class RestoreExecutor(
                 presentation = InstallPresentation(if (partial) "restore-partial" else "restore-failed"),
             )
         }
+        // Policy skips can leave a partial result even after all admitted work completed.
+        val completed = execution.isSuccess && configReceipt.pendingKeys.isEmpty() &&
+            operation.structured.wakeWords?.status != InstallProgress.Outcome.PARTIAL &&
+            operation.structured.state?.status != InstallProgress.Outcome.PARTIAL
+        val expectedSkipOnly = completed &&
+            admittedPlan.skipped.all { it in admittedPlan.keepAdbOffSkipped } &&
+            stateSkipped == 0
         // A partial restore can activate managed REST policy before a later step fails. Keep
         // recovery reachable, including after rollback, while this ticket still excludes owner writes.
-        val restApiRecovered = operation.structured.status == InstallProgress.Outcome.SUCCEEDED ||
+        // Expected skips (state rows belonging to another panel, or settings blocked by Keep ADB off)
+        // leave rest_api as it is.
+        val restApiRecovered = expectedSkipOnly ||
             runCatching { config.commitRaw(requireNotNull(SettingsRegistry.spec("rest_api")), "true") }
                 .onFailure { Log.w(TAG, "restore REST recovery failed", it) }.getOrDefault(false)
         val finalOperation = if (restApiRecovered) operation else operation.copy(
@@ -342,10 +353,6 @@ internal class RestoreExecutor(
             }),
         )
         Log.i(TAG, "restore: ${finalOperation.message}")
-        // Policy skips can leave a partial result even after all admitted work completed.
-        val completed = execution.isSuccess && configReceipt.pendingKeys.isEmpty() &&
-            operation.structured.wakeWords?.status != InstallProgress.Outcome.PARTIAL &&
-            operation.structured.state?.status != InstallProgress.Outcome.PARTIAL
         // Update custody while this restore still holds the lane. Failed or pending work on a
         // retry keeps the interruption reported alongside the retry's terminal result.
         val removed = restApiRecovered && (completed || !alreadyInterrupted) && journal.end()

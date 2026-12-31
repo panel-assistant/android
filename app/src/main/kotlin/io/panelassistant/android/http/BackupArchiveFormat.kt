@@ -132,6 +132,7 @@ internal data class RestoreConfigPlan(
     val errors: List<String>,
     val skipped: List<String> = emptyList(),
     val managedSignIn: ArchivedManagedSignIn? = null,
+    val keepAdbOffSkipped: Set<String> = emptySet(),
 )
 
 internal data class ArchivedManagedSignIn(
