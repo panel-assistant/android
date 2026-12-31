@@ -2839,31 +2839,42 @@ class PanelAssistantTransportOwnerTest : PanelAssistantTransportOwnerFixtures() 
     private fun acceptingState() = FakeConnection(Ha.accepting(capabilities = listOf("state")))
 
     @Test fun aPanelStaysCallableThroughAnInterruption() = runTest {
-        val described = mutableListOf<Set<String>>()
-        val first = acceptingState()
-        val harness = harness(first, IOException("unreachable"), acceptingState(), shadow = Shadow(listOf("intercom"), described::add).reporter)
-        harness.owner.replaceDemand(DEMAND)
-        runCurrent()
-        first.inbound.close()
-        advanceTimeBy(60_000)
-        runCurrent()
-        assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
-        assertEquals(listOf(setOf("intercom"), setOf("intercom")), described)
-        harness.owner.close()
-    }
-
-    @Test fun aPanelThatIsRefusedOrSignedOutIsNoLongerCallable() = runTest {
-        for (loss in listOf("entry_removed", "unknown_panel", "signed out")) {
+        for (end in listOf(null, "entry_unloaded")) {
             val described = mutableListOf<Set<String>>()
             val first = acceptingState()
-            val harness = harness(first, FakeConnection(Ha.refusing(loss)), shadow = Shadow(listOf("intercom"), described::add).reporter)
+            val harness = harness(first, IOException("unreachable"), acceptingState(), shadow = Shadow(listOf("intercom"), described::add).reporter)
+            harness.owner.replaceDemand(DEMAND)
+            runCurrent()
+            if (end == null) first.inbound.close() else first.inbound.trySend(Ha.sessionClosed(end))
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(PanelAssistantTransportPhase.CONNECTED, harness.owner.status.phase)
+            assertEquals("$end", listOf(setOf("intercom"), setOf("intercom")), described)
+            harness.owner.close()
+        }
+    }
+
+    /** Whatever ends its right to connect, and though Home Assistant is out of reach from then on. */
+    @Test fun aPanelThatIsRefusedReplacedOrSignedOutIsNoLongerCallable() = runTest {
+        val losses = mapOf<String, (Harness, FakeConnection) -> Unit>(
+            "entry_removed" to { _, session -> session.inbound.close() },
+            "unknown_panel" to { _, session -> session.inbound.close() },
+            "user_removed" to { _, session -> session.inbound.trySend(Ha.sessionClosed("user_removed")) },
+            "binding_changed" to { _, session -> session.inbound.trySend(Ha.sessionClosed("binding_changed")) },
+            "signed out" to { harness, _ -> harness.owner.replaceDemand(null) },
+        )
+        for ((loss, lose) in losses) {
+            val described = mutableListOf<Set<String>>()
+            val first = acceptingState()
+            val refusal = listOfNotNull(FakeConnection(Ha.refusing(loss)).takeIf { loss == "entry_removed" || loss == "unknown_panel" })
+            val harness = harness(first, *refusal.toTypedArray(), shadow = Shadow(listOf("intercom"), described::add).reporter)
             harness.owner.replaceDemand(DEMAND)
             runCurrent()
             assertEquals(loss, setOf("intercom"), described.last())
-            if (loss == "signed out") harness.owner.replaceDemand(null) else first.inbound.close()
+            lose(harness, first)
             advanceTimeBy(10_000)
             runCurrent()
-            assertEquals(loss, emptySet<String>(), described.last())
+            assertEquals(loss, listOf(setOf("intercom"), emptySet()), described)
             harness.owner.close()
         }
     }

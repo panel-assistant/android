@@ -688,6 +688,7 @@ internal class PanelAssistantTransportOwner(
                                     warmUntil = monotonicMillis() + warmupWindowMs
                                 }
                                 log("native transport session closed: ${reason.ifEmpty { "unspecified" }}")
+                                if (reason in PanelAssistantTransportProtocol.REASONS_UNBOUND) lifecycleCurrent(run) { reporter?.withdrawn() }
                                 // Another connection took this panel's session. Coming straight back
                                 // would take it back, and two claimants would trade it every second.
                                 if (reason == PanelAssistantTransportProtocol.REASON_SUPERSEDED) {
