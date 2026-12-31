@@ -378,7 +378,7 @@ class PageRoutesHttpTest {
                         val bridge = html.substringAfter("<script id=\"ha-i18n\" type=\"application/json\">")
                             .substringBefore("</script>")
                         val strings = org.json.JSONObject(bridge).getJSONObject("strings")
-                        assertTrue(strings.getString("configure.area.local_override_ha").contains("{area}"))
+                        assertTrue(strings.getString("configure.area.unavailable").contains("Panel Assistant"))
                     }
                     // The header carries the brand lock-up: the name drawn inline from the brand asset set, and the build.
                     val brand = html.substringAfter("<span class=\"brand\">").substringBefore("</h1>")

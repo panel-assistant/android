@@ -664,96 +664,51 @@
       return cfg.el("div", { class: "hd-picker" }, [dashboardSelect, customWrap].concat(notes));
     }
     // Home Assistant Area: a pop-up list of HA's REAL areas, never free text — nobody knows what to type,
-    // the names live in HA. The stored value is the panel's REQUEST; Home Assistant's own value is
-    // canonical, so this control shows what HA says and the note explains when an edit cannot move an
-    // already-registered device (admin-only in HA).
+    // the names live in HA. Choosing one moves this panel's device there, and the value shown is the one Home
+    // Assistant states back, so the picker works only while the panel can reach Panel Assistant.
     if (f.picker === "ha_area") {
       // Populated EAGERLY, when the field renders. It used to load on focus/pointerdown, which appended
       // options into a native dropdown the user had just opened — the picker re-laid-out on every insert
       // and visibly flickered before settling (hardware report). Nothing may mutate an open picker.
       var areaCurrent = v == null ? "" : v;
-      var areaWrap = cfg.el("div", { class: "ha-area-picker" });
       var areaSelect = cfg.el("select", { class: "pkgsel", "aria-label": f.label });
-      areaSelect.appendChild(cfg.el("option", { value: "", text: cfg.i18nText("configure.area.none", "No area") }));
-      if (areaCurrent) {
-        var cur = cfg.el("option", { value: areaCurrent, text: areaCurrent });
-        cur.selected = true;
-        areaSelect.appendChild(cur);
+      var areaNote = cfg.el("small", { class: "hd-area-note", hidden: "hidden", text:
+        cfg.i18nText("configure.area.unavailable", "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.") });
+      // ONE replacement, never one insertion per area: each would re-lay-out the control. When the catalog is
+      // already known this runs BEFORE the node is attached, and the list read next changes nothing unless an area
+      // was added or deleted since, so returning to the Config tab costs no layout change at all.
+      function offerAreas(areas) {
+        var names = [""].concat(areas.map(function (area) { return area && area.name; }).filter(Boolean));
+        if (names.indexOf(areaCurrent) < 0) names.push(areaCurrent);
+        var shown = Array.prototype.map.call(areaSelect.options, function (option) { return option.value; });
+        if (JSON.stringify(shown) === JSON.stringify(names)) return;
+        var chosen = shown.length && names.indexOf(areaSelect.value) >= 0 ? areaSelect.value : areaCurrent;
+        areaSelect.replaceChildren.apply(areaSelect, names.map(function (name) {
+          return cfg.el("option", { value: name, text: name || cfg.i18nText("configure.area.none", "No area") });
+        }));
+        areaSelect.value = chosen;
       }
-      var areaNote = cfg.el("small", { class: "hd-area-note", hidden: "hidden" });
-      var areaTouched = false;
-      var areaHa = "";
-      var areaQueried = false;
-      var areaAdmin = null;
-      // The note describes the VALUE, not permissions. Shown for every non-admin session it told a panel
-      // whose value MATCHED Home Assistant that it had been overridden locally — untrue, and alarming on a
-      // panel that had just converged correctly. It may appear only
-      // while the local request genuinely differs from what Home Assistant holds, and it must stay honest
-      // after an edit, so it is recomputed rather than decided once.
-      function syncAreaNote() {
-        var localArea = cfg.values[f.key] == null ? "" : String(cfg.values[f.key]);
-        if (areaQueried && cfg.haAreaUserOverride && localArea !== areaHa) {
-          // Name what Home Assistant actually holds so a local override remains distinguishable from
-          // an adopted value at a glance.
-          areaNote.textContent = areaHa
-            ? cfg.i18nText("configure.area.local_override_ha", "Local override only — Home Assistant has “{area}”", { area: areaHa })
-            : cfg.i18nText("configure.area.local_override", "Local override only");
-          areaNote.removeAttribute("hidden");
-        } else {
-          areaNote.setAttribute("hidden", "hidden");
-        }
-      }
-      // ONE insertion, never one per area: appending options individually re-lays-out the control on every
-      // append. And when the catalog is already known this runs BEFORE the node is attached, so returning to
-      // the Config tab costs no layout change at all — the picker is complete the moment it appears.
+      offerAreas([]);
       function fillAreaOptions(a) {
-        var have = {};
-        for (var i = 0; i < areaSelect.options.length; i++) have[areaSelect.options[i].value] = true;
-        var areaFrag = document.createDocumentFragment();
-        (a && a.areas || []).forEach(function (area) {
-          if (!area || !area.name || have[area.name]) return;
-          have[area.name] = true;
-          areaFrag.appendChild(cfg.el("option", { value: area.name, text: area.name }));
-        });
-        // Home Assistant is canonical: where it holds an area for this device, that is what this control
-        // reads, even if the local request has never been set. A panel whose HA device sits in Office must
-        // never present itself as having no area — reported on an upgraded panel whose local value was blank.
-        var haArea = a && a.device && a.device.found ? a.device.area_name : "";
-        if (haArea && !have[haArea]) {
-          have[haArea] = true;
-          areaFrag.appendChild(cfg.el("option", { value: haArea, text: haArea }));
-        }
-        areaSelect.appendChild(areaFrag); // the single layout-affecting mutation
-        if (!areaTouched && !cfg.haAreaUserOverride && haArea && areaSelect.value !== haArea) {
-          areaSelect.value = haArea;
-          // Adopting HA's value is not a pending edit — the server already treats HA as the source of
-          // truth — so this must not mark the form dirty and invite a redundant save.
-          cfg.values[f.key] = haArea;
-        }
-        areaHa = haArea;
-        areaQueried = !!(a && a.queried);
-        areaAdmin = a && typeof a.admin === "boolean" ? a.admin : null;
-        syncAreaNote();
+        offerAreas(a.areas || []);
+        areaSelect.disabled = a.editable !== true;
+        areaNote.hidden = !areaSelect.disabled;
       }
       var areaSeedGeneration = cfg.haAreaSeedGeneration;
       var areaRequest = ++cfg.haAreaCatalogRequest;
       if (cfg.haAreaSeed) fillAreaOptions(cfg.haAreaSeed);
-      // The panel endpoint owns a short, owner-keyed cache. Always ask it so failed queries and config,
-      // credential or identity changes can recover without a full browser reload.
+      // Always ask, so an Area added or deleted since, a new session or another account shows without a full
+      // browser reload.
       window.PaneldTransport.request("config.ha_area").then(function (r) { return r.result; }).then(function (a) {
         if (areaSeedGeneration !== cfg.haAreaSeedGeneration || areaRequest !== cfg.haAreaCatalogRequest) return;
-        if (a && a.queried) cfg.haAreaSeed = a;
+        if (a.queried) cfg.haAreaSeed = a;
         fillAreaOptions(a);
       }).catch(function () {});
       areaSelect.addEventListener("change", function () {
-        areaTouched = true;
         cfg.values[f.key] = areaSelect.value;
         cfg.localChange(f.key);
-        syncAreaNote();
       });
-      areaWrap.appendChild(areaSelect);
-      areaWrap.appendChild(areaNote);
-      return areaWrap;
+      return cfg.el("div", { class: "ha-area-picker" }, [areaSelect, areaNote]);
     }
     // Home Assistant illuminance source: free-form ids remain valid while HA is unavailable.
     if (f.picker === "ha_illuminance") {

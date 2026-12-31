@@ -66,6 +66,8 @@ internal data class PanelAssistantSession(
     val voiceRunPipeline: Boolean = false,
     /** True when Panel Assistant takes a broadcast spoken at this panel (`broadcast_audio`); an older one must not be sent it. */
     val broadcastAudio: Boolean = false,
+    /** True when Panel Assistant moves this panel's device between Areas for it (`area_command`); an older one cannot. */
+    val areaCommand: Boolean = false,
     /** The address the session's socket connected to (not part of the reply); null when the connector cannot tell. */
     val connectedPeer: java.net.InetAddress? = null,
     /** The paired Panel Assistant's ECDSA public verification key, in lowercase hex SPKI form. */
@@ -215,6 +217,8 @@ internal object PanelAssistantTransportProtocol {
 
     /** The panel restates its lights request on its own session (protocol section 28 for presence, lights beside it). */
     const val COMMAND_LIGHTS = "panel_assistant/lights"
+    /** Move this panel's own device to an existing Area, or to none. */
+    const val COMMAND_AREA = "panel_assistant/area"
     /** An on-demand read of Home Assistant on the panel's own session (protocol section 28.5). */
     const val COMMAND_HA_READ = "panel_assistant/ha_read"
     /** Hand a rendered support report to Panel Assistant, which uploads it and answers the reference. */
@@ -423,6 +427,7 @@ internal object PanelAssistantTransportProtocol {
         COMMAND_NOTIFICATION_CALLBACK,
         COMMAND_PRESENCE,
         COMMAND_LIGHTS,
+        COMMAND_AREA,
         COMMAND_HA_READ,
         COMMAND_REPORT_LOG,
         COMMAND_REPORT_WAKE_CLIP,
@@ -739,6 +744,7 @@ internal object PanelAssistantTransportProtocol {
                 result.has("presence"),
                 voiceRunPipeline = CAPABILITY_VOICE in capabilities && result.opt("voice_run_pipeline") == true,
                 broadcastAudio = CAPABILITY_VOICE in capabilities && result.opt("broadcast_audio") == true,
+                areaCommand = result.opt("area_command") == true,
                 restApiFallbackKey = restApiFallbackKey,
                 bluetoothConnections = PanelBleWire.connectionsGranted(result),
                 notificationAudio = notificationAudioOffered && CAPABILITY_NOTIFICATIONS in capabilities &&

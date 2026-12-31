@@ -661,6 +661,7 @@ class PaneldService internal constructor(
             camera = camera.session,
             permissionStatus = { PanelPermissionRepair.observe(this, voiceAudio.microphonePresence().offered, camera.reason()) },
             panelAssistantTransport = haLinks.panelAssistantTransport,
+            panelAssistantRequests = haLinks.panelAssistantRequests,
             // The header panel switcher's roster: the panels Panel Assistant last stated, kept while it is
             // unreachable. Read per request, so a push or a rename shows at the next page load.
             peers = { switcherPeers(config) },

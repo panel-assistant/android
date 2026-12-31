@@ -141,7 +141,7 @@ infrastructure http/GuardDbBootstrapExport.kt
 infrastructure http/GuardDbBootstrapRoutes.kt
 infrastructure http/GuardDbMaintenanceServer.kt
 foundation http/HaAreaProtocol.kt
-foundation http/HaAreaRuntime.kt
+features http/HaAreaRuntime.kt
 foundation http/HaCertificateRecoveryRoutes.kt
 foundation http/HaOAuthFlow.kt
 foundation http/HaTrustedCertificatesAdmission.kt

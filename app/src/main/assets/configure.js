@@ -61,7 +61,6 @@
   function adoptStatus(body) {
     var fields = {
       haAuth: ["ha_auth", function (v) { return v || {}; }],
-      haAreaUserOverride: ["ha_area_user_override", function (v) { return v === true; }],
       applyPending: ["apply_pending", function (v) { return v || {}; }],
       gestureActions: ["gesture_actions", function (v) { return Array.isArray(v) ? v : []; }],
       applyStalled: ["apply_stalled", stalledMap],
@@ -438,7 +437,6 @@
       cfg.panelExpose = Object.assign({}, cfg.expose);
       adoptStatus(res[1]);
       cfg.haAreaSeed = res[1].ha_area_catalog || null;
-      cfg.haAreaUserOverride = res[1].ha_area_user_override === true;
       if (cfg.values.auto_sleep === "true") cfg.configCardExpected.autoSleep = true;
       if (cfg.haAuth.configured === true) cfg.configCardExpected.ha = true;
       haConnectionChanged(undefined, {}, true);

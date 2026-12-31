@@ -990,9 +990,6 @@ internal class PanelCommandDispatcher(
         requireControlApplied(key, firmwareLogRecorder.apply(stop = on)) { "firmware log recorder could not be switched" }
     }
 
-    /** Nothing to actuate: the server owns HA registry write-back. */
-    override fun handleHaAreaPublishOnly() = Unit
-
     private fun handleDashboardZoom(percent: Int) {
         val spec = requireNotNull(SettingsRegistry.spec("dashboard_zoom"))
         val validated = SettingValue.validate(spec, percent.toString())

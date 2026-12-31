@@ -658,8 +658,8 @@
         "responses": { "200": { "description": "{queried, items: [{path, title, icon, group}], default: {explicit, path}} — queried distinguishes an authenticated zero-dashboard result from a failed lookup; built-in panel dashboards then user dashboards in Home Assistant order; default reports the first legal account or system default" } } }
     },
     "/api/v1/config/ha-area": {
-      "get": { "summary": "Home Assistant areas, this panel device's current area, and whether the signed-in account may move it", "tags": ["config"],
-        "responses": { "200": { "description": "{areas: [{area_id, name, icon}], device: {found, area_id, area_name}, admin, queried, requested, ha_username}. Reading also reconciles: Home Assistant's area is canonical and is adopted into the local ha_area setting; a pending local request is applied when the session is admin and the device has no area. ha_username is the signed-in account's login name (admin sessions only; blank otherwise)" } } }
+      "get": { "summary": "Home Assistant's areas, and the one this panel's device is in", "tags": ["config"],
+        "responses": { "200": { "description": "{areas: [{area_id, name, icon}], device: {found, area_id, area_name}, queried, editable, requested}. requested is the area this panel shows and uses: its device's in Home Assistant, or the one chosen before the panel was added. editable is false while a new area could not reach Home Assistant; saving ha_area is then refused with 409 and nothing is stored" } } }
     },
     "/api/v1/config/import": {
       "post": { "summary": "Bundle import: migrate → scope/secret filter → validate → snapshot revision → apply valid keys (or validate all with strict=1)", "tags": ["config"],

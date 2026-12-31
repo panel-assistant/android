@@ -667,7 +667,7 @@ class PaneldServerBackupRestoreRoutesTest {
                 val text = response.bodyAsText()
                 assertEquals(text, HttpStatusCode.OK, response.status)
                 val body = JSONObject(text)
-                assertEquals(2, body.getInt("config_keys"))
+                assertEquals("an Area in a backup is not restored", 1, body.getInt("config_keys"))
                 assertEquals(listOf("network_adb", "silence_boot_chime"), (0 until body.getJSONArray("config_skipped").length()).map {
                     body.getJSONArray("config_skipped").getString(it)
                 })
@@ -691,7 +691,7 @@ class PaneldServerBackupRestoreRoutesTest {
                 val text = response.bodyAsText()
                 assertEquals(text, HttpStatusCode.OK, response.status)
                 val body = JSONObject(text)
-                assertEquals(text, 2, body.getInt("config_keys"))
+                assertEquals(text, 1, body.getInt("config_keys"))
                 val skipped = body.getJSONArray("config_skipped")
                 assertEquals(setOf("network_adb", "adb_keep_off"), (0 until skipped.length()).map(skipped::getString).toSet())
                 val warnings = body.getJSONArray("config_warnings")

@@ -44,7 +44,6 @@ class LiveSettingHandlerBindingTest {
             record("handleHomeDashboard", payload, previousValue)
         override fun handleHaTimeSync(on: Boolean) = record("handleHaTimeSync", on)
         override fun handleStopFirmwareLogRecorder(on: Boolean) = record("handleStopFirmwareLogRecorder", on)
-        override fun handleHaAreaPublishOnly() = record("handleHaAreaPublishOnly")
         override fun handleDashboardTheme(option: ChannelOption) = record("handleDashboardTheme", option)
         override fun handleIdleReturn(minutes: Int) = record("handleIdleReturn", minutes)
         override fun handleDashboardFullscreen(on: Boolean) = record("handleDashboardFullscreen", on)
@@ -131,7 +130,6 @@ class LiveSettingHandlerBindingTest {
                 previous = "/lovelace/0",
                 expected = invocation("handleHomeDashboard", "/dashboard-alpha/0", "/lovelace/0"),
             ),
-            Case("ha_area", "Office", expected = invocation("handleHaAreaPublishOnly")),
             Case("ha_time_sync", "false", expected = invocation("handleHaTimeSync", false)),
             Case("stop_firmware_log_recorder", "false", expected = invocation("handleStopFirmwareLogRecorder", false)),
             Case(
@@ -234,7 +232,6 @@ class LiveSettingHandlerBindingTest {
             "auto_brightness_minimum_percent",
             "auto_brightness_response_percent",
             "auto_brightness_ha_entity",
-            "ha_area",
             "ha_time_sync",
             "stop_firmware_log_recorder",
             "zigbee_supervision",

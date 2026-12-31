@@ -649,7 +649,7 @@ internal class PanelAssistantTransportOwner(
                                     // Keyed like learned records: an access-token refresh keeps the queue, another account or
                                     // Home Assistant deletes it.
                                     wakeClips?.grant(outcome.session.wakeClips, io.panelassistant.android.HaConnectionRoutes.ownerKey(demand.credential))
-                                    requests?.open(outcome.session.token, presenceOffer, lightsOffer)
+                                    requests?.open(outcome.session.token, presenceOffer, lightsOffer, outcome.session.areaCommand)
                                     bluetooth?.open(outcome.session.bluetooth)
                                     reporting?.open(
                                         described,

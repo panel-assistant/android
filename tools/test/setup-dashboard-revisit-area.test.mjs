@@ -36,7 +36,7 @@ test('Changing only the area on a return visit preserves the saved dashboard', {
         items: [{ path: '/garden', title: 'Garden' }, { path: '/energy', title: 'Energy' }],
       }));
       else if (op === 'config.ha_area') reply({
-        queried: true, admin: true, device: { found: true, area_name: 'Hall' },
+        queried: true, editable: true, requested: 'Hall', device: { found: true, area_name: 'Hall' },
         areas: [{ name: 'Hall' }, { name: 'Kitchen' }],
       });
       else if (op === 'settings') saved.resolve(settings);

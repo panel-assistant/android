@@ -129,7 +129,7 @@ internal fun planRestoreSettings(
         val spec = SettingsRegistry.spec(key)
         when {
             // Archives cannot set owner-only choices; restore recovery controls REST separately.
-            key in SettingsRegistry.ownerOnlyKeys -> Unit
+            key in SettingsRegistry.neverRestoredKeys -> Unit
             SettingsRegistry.isPersistedExposure(key) -> {
                 val normalized = SettingValue.parseBool(value)?.toString()
                 if (normalized == null) errors += "$key: expected a boolean" else accepted[key] = normalized

@@ -1433,7 +1433,6 @@ class AutoSleepControllerTest {
             h.await { !h.screen.isIntendedOff() }
             sleepOnLiveFeed(setOf(OTHER_SOURCE))
         }
-        assertEquals("Kitchen", h.requests.last().preferredAreaName)
         h.closeWithVirtualTime(::runCurrent)
     }
 
@@ -1467,7 +1466,6 @@ class AutoSleepControllerTest {
             sources = emptySet()))
         h.settle()
         assertTrue(h.screen.isIntendedOff())
-        assertEquals(request.preferredAreaName, second.preferredAreaName)
         h.closeWithVirtualTime(::runCurrent)
     }
 

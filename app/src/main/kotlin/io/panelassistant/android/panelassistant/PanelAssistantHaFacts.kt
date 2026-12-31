@@ -18,26 +18,26 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArraySet
 
-/** This panel's Area as Panel Assistant states it: its own, the registry's areas, and whether its account may move it. */
+/** This panel's Area as Panel Assistant states it: its own, and the registry's areas. */
 internal data class PanelAssistantHaArea(
     /** The device's Area id, null when it has none. */
     val id: String?,
     val name: String?,
-    /** The session's account may move a device (`config/device_registry/update` is admin-only). */
-    val admin: Boolean,
     val areas: List<HaAreaProtocol.HaArea>,
 ) {
     /** The device row the Area rule works on; its name falls back to the id, as the registry read did. */
     fun deviceArea(deviceId: String?): HaAreaProtocol.PanelDeviceArea {
         val areaId = id.orEmpty()
-        val areaName = name?.takeIf(String::isNotBlank)
-            ?: areas.firstOrNull { it.areaId.equals(areaId, ignoreCase = true) }?.name
-            ?: areaId
+        val areaName = normalizedHaAreaName(
+            name?.takeIf(String::isNotBlank)
+                ?: areas.firstOrNull { it.areaId.equals(areaId, ignoreCase = true) }?.name
+                ?: areaId,
+        )
+        // An Area named "null" is an old writing fault, not a room: the panel has none.
         return HaAreaProtocol.PanelDeviceArea(
             found = deviceId != null,
-            deviceId = deviceId.orEmpty(),
-            areaId = areaId,
-            areaName = if (areaId.isBlank()) "" else normalizedHaAreaName(areaName),
+            areaId = if (areaName.isBlank()) "" else areaId,
+            areaName = if (areaId.isBlank()) "" else areaName,
         )
     }
 }
@@ -111,7 +111,6 @@ internal object PanelAssistantHaFactsProtocol {
                 PanelAssistantHaArea(
                     id = stored.opt("id") as? String,
                     name = stored.opt("name") as? String,
-                    admin = stored.optBoolean("admin"),
                     areas = stored.getJSONArray("areas").let { rows ->
                         (0 until rows.length()).map { index ->
                             val row = rows.getJSONObject(index)
@@ -174,7 +173,6 @@ internal object PanelAssistantHaFactsProtocol {
         if (json.isNull(key)) JSONObject.NULL else text(json.opt(key))
 
     private fun area(json: JSONObject): JSONObject? {
-        val admin = json.opt("admin") as? Boolean ?: return null
         val rows = json.optJSONArray("areas") ?: return null
         val id = optionalText(json, "id") ?: return null
         val name = optionalText(json, "name") ?: return null
@@ -185,7 +183,7 @@ internal object PanelAssistantHaFactsProtocol {
             val areaName = text(row.opt("name")) ?: continue
             areas.put(JSONObject().put("area_id", areaId).put("name", areaName).put("icon", text(row.opt("icon")).orEmpty()))
         }
-        return JSONObject().put("id", id).put("name", name).put("admin", admin).put("areas", areas)
+        return JSONObject().put("id", id).put("name", name).put("areas", areas)
     }
 
     /** Well-formed rows only: another panel needs a name; an address is an IP literal, never a host name. */
@@ -285,7 +283,7 @@ internal object PanelAssistantHaFactsStore {
 
     /**
      * A bound hello states the whole set: a section it leaves out is forgotten. Listeners hear every section it
-     * stated, changed or not, so a rule that could not act before (a write-back while offline) runs again.
+     * stated, changed or not, so a rule that could not act before (an unsent Area) runs again.
      */
     fun replace(config: Config, route: HaConnectionRoute, ha: JSONObject?, session: String): Boolean {
         val sections = PanelAssistantHaFactsProtocol.sections(ha)

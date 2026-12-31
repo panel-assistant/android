@@ -88,20 +88,15 @@
       "state": "machine-cross-checked",
       "text": "Aprueba esta solicitud en el panel y vuelve a intentarlo."
     },
-    "configure.area.local_override": {
-      "sourceHash": "9a7ffc02c628cb1131cb591e18beae7601a0eca441b7e652e351084edf9f4605",
-      "state": "machine-cross-checked",
-      "text": "Solo anulación local"
-    },
-    "configure.area.local_override_ha": {
-      "sourceHash": "3b64903d562754e0b19f624a9da8cb2209f3585b97b6f77314d162d267d53a1e",
-      "state": "machine-cross-checked",
-      "text": "Solo anulación local — Home Assistant tiene «{area}»"
-    },
     "configure.area.none": {
       "sourceHash": "3fd59f11b54e96933a2b02aa304ac4702497072e362651bddfe49cffc8ba393d",
       "state": "machine-cross-checked",
       "text": "Sin área"
+    },
+    "configure.area.unavailable": {
+      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.activity": {
       "sourceHash": "2881db2f92f7c139d4f0856ff75de63b3784b62c7b8c629a23de3943f1b77111",
@@ -4918,11 +4913,6 @@
       "state": "machine-cross-checked",
       "text": "Vista predeterminada de HA"
     },
-    "dashboard.value.local_override": {
-      "sourceHash": "efedba76fc9cf52975e7cbb18b95db20e8ff40deb2e3d61b12eace3d3edb8e79",
-      "state": "machine-cross-checked",
-      "text": "{value} (ajuste manual local)"
-    },
     "dashboard.value.none": {
       "sourceHash": "140bedbf9c3f6d56a9846d2ba7088798683f4da0c248231336e6a05679e4fdfe",
       "state": "machine-cross-checked",
@@ -8879,9 +8869,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "Ubicación de este panel, indicada por el nombre del área de Home Assistant. Solo puede cambiarse en Panel Assistant si tu usuario de HA tiene permisos de administrador; de lo contrario, cámbiala en tu dispositivo desde HA.",
-      "sourceHash": "511bca0d9133ce234fcc2592eacd03cfca60155df52a3f747e904d6ad1d95885",
-      "state": "machine-cross-checked"
+      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
+      "state": "english-fallback"
     },
     "settings.ha_area.label": {
       "sourceHash": "df4a2a5c31455ff3f9226ec4e43b6fc965fc5aa1b12539b97c2282ba3174bce1",
@@ -9487,16 +9477,6 @@
       "text": "Elige el área de Home Assistant donde está tu panel",
       "sourceHash": "ef635d42d225f07e8c46e025d1b2d6c0f51452563b5ae156732bc0d6aae20b74",
       "state": "machine-cross-checked"
-    },
-    "setup.area.locked_note": {
-      "text": "Este panel ya está registrado en Home Assistant, por lo que solo un administrador de Home Assistant puede cambiar allí su área; el panel seguirá la configuración establecida.",
-      "sourceHash": "0ca51d50aa061131b3b9333a8fb0bc98c01e466de1552278705acff628c83094",
-      "state": "machine-cross-checked"
-    },
-    "setup.area.non_admin_help": {
-      "sourceHash": "a1a82f6c7a40fc0939b547dd53868e25454b5b5ced02fc1ccfbe97283d33f168",
-      "state": "machine-cross-checked",
-      "text": "Dónde está este panel. La opción se guarda y se aplica cuando se registra el panel o la próxima vez que inicia sesión un administrador de Home Assistant."
     },
     "setup.area.none": {
       "sourceHash": "3fd59f11b54e96933a2b02aa304ac4702497072e362651bddfe49cffc8ba393d",

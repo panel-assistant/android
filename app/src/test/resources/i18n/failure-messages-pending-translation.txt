@@ -1,3 +1,5 @@
 # English source records rewritten or added since the last translation pass: key, English hash.
 # The translation pass that reviews a record removes its line.
 settings.volume.summary 20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45
+configure.area.unavailable d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109
+settings.ha_area.help 2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b

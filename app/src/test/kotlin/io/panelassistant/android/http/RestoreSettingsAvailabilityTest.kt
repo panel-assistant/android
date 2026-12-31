@@ -364,14 +364,14 @@ class RestoreSettingsAvailabilityTest {
             val ticket = requireNotNull(InstallProgress.start("restore"))
             try {
                 executor.execute(
-                    RestoreConfigPlan(mapOf("friendly_name" to "Restored panel", "ha_area" to "Kitchen", "network_adb" to "true", "silence_boot_chime" to "false"), emptyList(), emptyList()),
+                    RestoreConfigPlan(mapOf("friendly_name" to "Restored panel", "dashboard_idle_return_min" to "7", "network_adb" to "true", "silence_boot_chime" to "false"), emptyList(), emptyList()),
                     null, null, null, null, emptyList(), false,
                     emptyList(), null, ticket,
                 )
                 assertEquals("Restored panel", fixture.config.friendlyName)
-                assertEquals("Kitchen", fixture.config.haArea)
+                assertEquals("7", fixture.config.dashboardIdleReturnMin.toString())
                 assertTrue(fixture.config.silenceBootChime)
-                assertEquals(listOf("ha_area" to "Kitchen"), calls)
+                assertEquals(listOf("dashboard_idle_return_min" to "7"), calls)
                 assertTrue(authority.pendingSnapshot().isEmpty())
                 val status = JSONObject(InstallProgress.json())
                 val result = status.getJSONObject("result")
@@ -390,21 +390,21 @@ class RestoreSettingsAvailabilityTest {
     @Test fun supportedLiveFailureRollsBackPersistedValuesWithoutTryingUnavailableAdb() = runBlocking {
         PaneldServerHttpFixture().use { fixture ->
             fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
-            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("ha_area")), "Hall")
+            fixture.config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_idle_return_min")), "5")
             val calls = mutableListOf<Pair<String, String>>()
             val authority = LiveSettingAuthority(SettingsRegistry.liveApplyKeys().toSet(), bootIdentity = { "test-boot" })
-            val executor = executor(fixture, authority, calls, refusedArea = "Kitchen")
+            val executor = executor(fixture, authority, calls, refusedIdleReturn = "7")
             val ticket = requireNotNull(InstallProgress.start("restore"))
             try {
                 executor.execute(
-                    RestoreConfigPlan(mapOf("friendly_name" to "Restored panel", "ha_area" to "Kitchen", "network_adb" to "true"), emptyList(), emptyList()),
+                    RestoreConfigPlan(mapOf("friendly_name" to "Restored panel", "dashboard_idle_return_min" to "7", "network_adb" to "true"), emptyList(), emptyList()),
                     null, null, null, null, emptyList(), false,
                     emptyList(), null, ticket,
                 )
                 assertEquals("Before", fixture.config.friendlyName)
-                assertEquals("Hall", fixture.config.haArea)
-                assertTrue(calls.contains("ha_area" to "Kitchen"))
-                assertTrue(calls.contains("ha_area" to "Hall"))
+                assertEquals("5", fixture.config.dashboardIdleReturnMin.toString())
+                assertTrue(calls.contains("dashboard_idle_return_min" to "7"))
+                assertTrue(calls.contains("dashboard_idle_return_min" to "5"))
                 assertFalse(calls.any { it.first == "network_adb" })
                 assertFalse(authority.pendingSnapshot().containsKey("network_adb"))
                 val result = JSONObject(InstallProgress.json()).getJSONObject("result")
@@ -448,7 +448,7 @@ class RestoreSettingsAvailabilityTest {
         fixture: PaneldServerHttpFixture,
         authority: LiveSettingAuthority,
         calls: MutableList<Pair<String, String>>,
-        refusedArea: String? = null,
+        refusedIdleReturn: String? = null,
         capabilities: Capabilities = Capabilities(networkAdb = false),
         refuseBootChime: Boolean = false,
         firmwareLogRecorder: io.panelassistant.android.control.FirmwareLogRecorder? = null,
@@ -500,7 +500,7 @@ class RestoreSettingsAvailabilityTest {
                                 }
                                 appliedKey == "network_adb" -> LiveSettingApplyResult.UNAVAILABLE
                                 appliedKey == "silence_boot_chime" && refuseBootChime && appliedValue == "true" -> LiveSettingApplyResult.FAILED
-                                appliedKey == "ha_area" && appliedValue == refusedArea -> LiveSettingApplyResult.FAILED
+                                appliedKey == "dashboard_idle_return_min" && appliedValue == refusedIdleReturn -> LiveSettingApplyResult.FAILED
                                 else -> {
                                     SettingsRegistry.spec(appliedKey)?.let { config.setRaw(it, appliedValue) }
                                     LiveSettingApplyResult.APPLIED

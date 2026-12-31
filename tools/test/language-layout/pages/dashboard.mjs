@@ -189,7 +189,7 @@ function behaviourRows(s) {
     ['wake_on_wave', on], ['prevent_idle_dim', on], ['watchdog_enabled', on], ['kiosk_lock', off], ['touch_sound', off],
     ['silence_boot_chime', on], ['keep_awake', off], ['navbar_mode', 'hidden'],
     ['home_dashboard', s.format('dashboard.value.auto_detail', { value: s.text('dashboard.value.ha_default_view') })],
-    ['ha_area', s.format('dashboard.value.local_override', { value: 'hallway' })],
+    ['ha_area', 'hallway'],
     ['dashboard_package', s.text('dashboard.value.builtin_renderer')],
     ['launcher_package', s.format('dashboard.value.auto_detail', { value: 'Panel Assistant admin launcher' })],
   ].map(([key, shown]) => settingRow(s, key, shown)).join('\n');

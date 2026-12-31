@@ -41,7 +41,6 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
     CPU_GOVERNOR("cpu_governor"),
     NAVBAR("navbar_mode"),
     HOME_DASHBOARD("home_dashboard"),
-    HA_AREA_PUBLISH_ONLY("ha_area"),
     HA_TIME_SYNC(SettingsRegistry.HA_TIME_SYNC_KEY),
     FIRMWARE_LOG_RECORDER(SettingsRegistry.STOP_FIRMWARE_LOG_RECORDER_KEY),
     DASHBOARD_THEME("dashboard_theme"),
@@ -68,9 +67,8 @@ internal enum class LiveSettingEffectOwner(val settingKey: String) {
  * settings, keyed by command channel.
  *
  * This is deliberately narrower than [LiveSettingEffectOwner]: HTTP can apply adaptive-brightness
- * tuning/source fields, while `ha_area` is followed by server-owned HA registry work and its dispatcher
- * owner is intentionally publish-only. The wildcard subscription must not turn those HTTP-only/no-op
- * owners into undocumented remote writers.
+ * tuning/source fields. The wildcard subscription must not turn those HTTP-only owners into undocumented
+ * remote writers.
  */
 internal val externalLiveSettingOwners: Map<String, String> = linkedMapOf(
     "cpu_governor" to "cpu_governor",
@@ -157,7 +155,6 @@ internal interface LiveSettingHandlers {
     fun handleCpuGov(option: ChannelOption)
     fun handleNavbar(option: ChannelOption)
     fun handleHomeDashboard(payload: String, previousValue: String? = null)
-    fun handleHaAreaPublishOnly()
     /** The clock worker reads durable intent before each write, without a network rebuild. */
     fun handleHaTimeSync(on: Boolean) {}
     fun handleStopFirmwareLogRecorder(on: Boolean)
@@ -241,7 +238,6 @@ internal fun dispatchLiveSetting(
         LiveSettingEffectOwner.CPU_GOVERNOR -> handlers.handleCpuGov(option())
         LiveSettingEffectOwner.NAVBAR -> handlers.handleNavbar(option())
         LiveSettingEffectOwner.HOME_DASHBOARD -> handlers.handleHomeDashboard(text(), previousValue)
-        LiveSettingEffectOwner.HA_AREA_PUBLISH_ONLY -> handlers.handleHaAreaPublishOnly()
         LiveSettingEffectOwner.HA_TIME_SYNC -> handlers.handleHaTimeSync(on())
         LiveSettingEffectOwner.FIRMWARE_LOG_RECORDER -> handlers.handleStopFirmwareLogRecorder(on())
         LiveSettingEffectOwner.DASHBOARD_THEME -> handlers.handleDashboardTheme(option())

@@ -301,29 +301,28 @@ class AppStateConcurrencyTest {
         }
     }
 
-    @Test fun failedAreaLiveCommitPublishesNeitherValueNorOverrideAndRetryPublishesBoth() {
+    @Test fun failedAreaCommitPublishesNeitherValueNorUnsentMarkerAndRetryPublishesBoth() {
         val persistence = RecordingPersistence(failPersistCall = 2)
         val writer = Executors.newSingleThreadExecutor()
         try {
             val preferences = SqliteStatePreferences(persistence, writer)
             val config = Config(preferences)
-            val area = requireNotNull(SettingsRegistry.spec("ha_area"))
-            assertTrue(config.commitRaw(area, "Office"))
+            assertTrue(config.commitHaArea("Office", unsent = true))
             assertEquals("Office", config.haArea)
-            assertTrue(config.haAreaUserOverride)
+            assertTrue(config.haAreaUnsent)
             val changed = Collections.synchronizedList(mutableListOf<String>())
             preferences.registerOnSharedPreferenceChangeListener(
                 SharedPreferences.OnSharedPreferenceChangeListener { _, key -> changed += key },
             )
 
-            assertFalse(config.commitRaw(area, ""))
+            assertFalse(config.commitHaArea("", unsent = false))
             assertEquals("Office", config.haArea)
-            assertTrue(config.haAreaUserOverride)
+            assertTrue(config.haAreaUnsent)
             assertTrue(changed.isEmpty())
 
-            assertTrue(config.commitRaw(area, ""))
+            assertTrue(config.commitHaArea("", unsent = false))
             assertEquals("", config.haArea)
-            assertFalse(config.haAreaUserOverride)
+            assertFalse(config.haAreaUnsent)
             assertEquals(setOf("ha_area", "device_local_ha_area_user_override"), changed.toSet())
         } finally {
             writer.shutdownNow()

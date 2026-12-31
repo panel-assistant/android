@@ -157,6 +157,8 @@ class PaneldServer internal constructor(
     private val permissionStatus: () -> Map<PanelPermissionRepair.Grant, PanelPermissionRepair.State>,
     // The native transport, for its restart notice on the health line and its phase and refusal on status.
     private val panelAssistantTransport: io.panelassistant.android.panelassistant.PanelAssistantTransportOwner? = null,
+    /** The panel's own requests on that session, for moving its device between Areas. */
+    private val panelAssistantRequests: io.panelassistant.android.panelassistant.PanelAssistantSessionRequests? = null,
     /** Read a bundled static asset (info.js / info.css) as text. */
     // Platform asset access; JVM HTTP hosts read the same bundled files from disk.
     private val asset: (String) -> String = { name ->
@@ -343,7 +345,7 @@ class PaneldServer internal constructor(
     private val directConfigMutationLock = Any()
     @Volatile private var stopping = true
     private val haArea = HaAreaRuntime(
-        config, scope, directConfigMutationLock, onAreaAdopted = autoSleepHttpApi::noteAreaChanged,
+        config, scope, panelAssistantRequests, onAreaAdopted = autoSleepHttpApi::noteAreaChanged,
     ) { stopping }
     private val tameReconciliation = TameReconcileAuthority(config, tame) { stopping }
     private val remoteControlRoutes = RemoteControlRoutes(
@@ -1229,7 +1231,7 @@ class PaneldServer internal constructor(
         autoBrightnessHttpApi = autoBrightnessHttpApi,
         onboarding = DirectConfigOnboarding(config),
         capabilities = { liveCapabilities(managementObservations.snapStaleOk().caps) },
-        onHaAreaCommitted = { haArea.onHaAreaCommitted() },
+        chooseHaArea = { haArea.choose(it) },
         pressNetworkAdbOn = pressNetworkAdbOn ?: { applySetting("network_adb", "true") },
         clearRendererOwn = ::clearRendererOwn,
     )

@@ -114,11 +114,11 @@ internal object PanelAssistantLightsStore {
 
     /**
      * The request this panel makes now: while Auto sleep and Room lights count as presence are both on, in every
-     * Presence mode; null otherwise. The Area override and chosen lights are the inputs; exclusions stay here.
+     * Presence mode; null otherwise. The chosen lights are its input; exclusions stay here.
      */
     fun request(config: Config): PanelAssistantPresenceStore.Request? {
         if (!config.autoSleep || !config.roomLightsPresence) return null
-        return PanelAssistantPresenceStore.Request(config.haArea.trim().takeIf(String::isNotEmpty), config.presenceLightSources())
+        return PanelAssistantPresenceStore.Request(config.presenceLightSources())
     }
 
     /** The hello's `lights` offer; `held` names the stored result only when it answers this same request. */

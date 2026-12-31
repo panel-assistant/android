@@ -241,6 +241,7 @@ class ConnectionMessagesTest {
                 assertEquals("$name: bluetooth.gatt", raw.optJSONObject("bluetooth")?.has("gatt") == true, session.bluetoothConnections)
                 stated("voice_run_pipeline", session.voiceRunPipeline)
                 stated("broadcast_audio", session.broadcastAudio)
+                stated("area_command", session.areaCommand)
                 stated("rest_api_fallback_key", session.restApiFallbackKey)
                 stated("ha_certificate_recovery", session.haCertificateRecovery)
                 stated("managed_profiles", session.managedProfiles)
@@ -595,6 +596,11 @@ class ConnectionMessagesTest {
             add("ha_read, $kind", requests.next(30L + index, SESSION))
             reading.cancel()
         }
+        listOf("area" to "kitchen", "area, none" to null).forEachIndexed { index, (name, area) ->
+            val moving = scope.launch { requests.moveArea(area, 60_000) }
+            add(name, requests.next(48L + index, SESSION))
+            moving.cancel()
+        }
 
         val nanos = 5_000_000_000L
         var now = nanos
@@ -776,7 +782,7 @@ class ConnectionMessagesTest {
     private fun strings(name: String) = CONTRACT.getJSONArray(name).elements().map { it as String }
 
     private companion object {
-        const val SHA256 = "65edc04dce3281f6a8e1ab5053b748a309534eb4d2b2d42ab2e31f68a322cb69"
+        const val SHA256 = "7dc510969fe1acc293c472ab304af809d09d4bbf87de157a32b2df63d58c310c"
         const val SESSION = "session"
         val STREAM = "0123456789abcdef".repeat(2)
         val SOURCE_HASH = "c".repeat(64)

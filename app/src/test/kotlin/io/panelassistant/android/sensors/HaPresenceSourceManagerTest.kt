@@ -43,7 +43,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.job
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -136,7 +135,7 @@ class HaPresenceSourceManagerTest {
             },
         )
         val areaScope = CoroutineScope(SupervisorJob(backgroundScope.coroutineContext.job) + dispatcher)
-        val areaRuntime = HaAreaRuntime(config, areaScope, Any(), onAreaAdopted = { controller.refresh() }) { false }
+        val areaRuntime = HaAreaRuntime(config, areaScope, onAreaAdopted = { controller.refresh() }) { false }
         fun status() = JSONObject(controller.statusJson())
         fun pushPresence(body: JSONObject): Set<String> = storeStatedPush(
             config, PanelAssistantTransportProtocol.MANAGE_PRESENCE_UPDATE,
@@ -155,23 +154,10 @@ class HaPresenceSourceManagerTest {
                 config, PanelAssistantTransportProtocol.MANAGE_HA_AREA_REFRESH, refresh, session,
             ) { true })
             runCurrent()
-            areaScope.coroutineContext.job.children.toList().joinAll()
             assertEquals(areaName, config.haArea)
-            assertFalse(config.haAreaUserOverride)
 
-            // Panel Assistant may push again for the old request before it receives the restatement.
-            val oldResult = if (areaId == "room") result(areaId, areaName, entityId, "2") else result("room", "Room", ENTITY, "2")
-            assertEquals(setOf("presence.update"), pushPresence(oldResult))
-            runCurrent()
-            assertEquals("discovering", status().getString("phase"))
-            val restatement = requests.next(7L, session)
-            assertTrue("the open session restates presence after Area adoption", restatement != null)
-            val command = JSONObject(checkNotNull(restatement))
-            assertEquals("panel_assistant/presence", command.getString("type"))
-            assertEquals(session, command.getString("session"))
-            assertEquals(areaName, command.getJSONObject("presence").getString("area"))
-            assertTrue(requests.result(7L, JSONObject().put("type", "result").put("success", true)))
-
+            // The request names no Area: Panel Assistant works from the device's own, and pushes its new result.
+            assertTrue(requests.helloOffer()!!.isNull("area"))
             assertEquals(setOf("presence.update"), pushPresence(result(areaId, areaName, entityId, "3")))
             runCurrent()
             assertEquals("live", status().getString("phase"))
@@ -308,7 +294,7 @@ class HaPresenceSourceManagerTest {
         ))
         val (manager, owner) = manager(
             dispatcher, exact, aggregates, stated, chosen = chosen,
-            areaFacts = { PanelAssistantHaArea("room", "Room", false, emptyList()) },
+            areaFacts = { PanelAssistantHaArea("room", "Room", emptyList()) },
         )
 
         manager.configure(request())
@@ -466,7 +452,7 @@ class HaPresenceSourceManagerTest {
     @Test fun `the Area prerequisite comes from the facts Panel Assistant states`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val areas = listOf(HaAreaProtocol.HaArea("room", "Room"), HaAreaProtocol.HaArea("kitchen", "Kitchen"))
-        var facts: PanelAssistantHaArea? = PanelAssistantHaArea("room", "Room", false, areas)
+        var facts: PanelAssistantHaArea? = PanelAssistantHaArea("room", "Room", areas)
         var session = HaApiSession("https://ha.example", "token", owner = OWNER)
         val chosen = FakeChosen()
         val (manager, owner) = manager(
@@ -478,12 +464,9 @@ class HaPresenceSourceManagerTest {
         assertEquals(HaPanelAreaPrerequisitePhase.ASSIGNED, assigned.phase)
         assertEquals("Room", assigned.areaName)
         assertEquals(OWNER, assigned.authOwner)
-        assertEquals("Kitchen", manager.prerequisite("kitchen").areaName)
-        assertEquals("an unknown override falls back to the device's Area", "Room", manager.prerequisite("Attic").areaName)
 
-        facts = PanelAssistantHaArea(null, null, false, areas)
+        facts = PanelAssistantHaArea(null, null, areas)
         assertEquals(HaPanelAreaPrerequisitePhase.UNASSIGNED, manager.prerequisite().phase)
-        assertEquals(HaPanelAreaPrerequisitePhase.ASSIGNED, manager.prerequisite("Kitchen").phase)
         chosen.ids += ENTITY
         assertEquals("chosen sensors need no Area", HaPanelAreaPrerequisitePhase.ASSIGNED, manager.prerequisite().phase)
 
@@ -654,7 +637,7 @@ class HaPresenceSourceManagerTest {
         val stated = FakeStated(areaResult(source(ENTITY)))
         val (manager, owner) = manager(dispatcher, exact, mutableListOf(), stated)
         try {
-            manager.configure(request(controllerEpoch = 41L).copy(preferredAreaName = "Room"))
+            manager.configure(request(controllerEpoch = 41L))
             runCurrent()
             assertEquals(HaPresencePhase.LIVE, manager.latestAggregate().phase)
 
@@ -665,7 +648,7 @@ class HaPresenceSourceManagerTest {
                 val deadline = MonotonicDeadline(5_000)
                 while (worker.state != Thread.State.BLOCKED && deadline.remainingMs() > 0L) Thread.yield()
                 assertEquals("refresh reached the manager monitor", Thread.State.BLOCKED, worker.state)
-                manager.configure(request(controllerEpoch = 42L).copy(preferredAreaName = "Hall"))
+                manager.configure(request(controllerEpoch = 42L))
             }
             refresh.get(5, TimeUnit.SECONDS)
 

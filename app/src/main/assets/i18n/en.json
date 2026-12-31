@@ -261,35 +261,6 @@
       "softMaxChars": 62,
       "hardMaxChars": 89
     },
-    "configure.area.local_override": {
-      "text": "Local override only",
-      "sourceHash": "9a7ffc02c628cb1131cb591e18beae7601a0eca441b7e652e351084edf9f4605",
-      "surface": "configure",
-      "context": "area",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [],
-      "frozen": [],
-      "softMaxChars": 24,
-      "hardMaxChars": 40
-    },
-    "configure.area.local_override_ha": {
-      "text": "Local override only — Home Assistant has “{area}”",
-      "sourceHash": "3b64903d562754e0b19f624a9da8cb2209f3585b97b6f77314d162d267d53a1e",
-      "surface": "configure",
-      "context": "area",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [
-        "{area}"
-      ],
-      "frozen": [
-        "Home Assistant",
-        "{area}"
-      ],
-      "softMaxChars": 62,
-      "hardMaxChars": 89
-    },
     "configure.area.none": {
       "text": "No area",
       "sourceHash": "3fd59f11b54e96933a2b02aa304ac4702497072e362651bddfe49cffc8ba393d",
@@ -301,6 +272,20 @@
       "frozen": [],
       "softMaxChars": 24,
       "hardMaxChars": 40
+    },
+    "configure.area.unavailable": {
+      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
+      "surface": "configure",
+      "context": "Configure > Identity > Area in Home Assistant, and the Area field in Setup: the one line under the disabled list, saying when it can be used again. \"Up-to-date\" means a Panel Assistant version new enough to move the panel between areas.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Panel Assistant"
+      ],
+      "softMaxChars": 125,
+      "hardMaxChars": 170
     },
     "configure.auto_sleep.activity": {
       "text": "Auto-sleep activity",
@@ -16333,20 +16318,6 @@
       "softMaxChars": 21,
       "hardMaxChars": 30
     },
-    "dashboard.value.local_override": {
-      "text": "{value} (local override)",
-      "sourceHash": "efedba76fc9cf52975e7cbb18b95db20e8ff40deb2e3d61b12eace3d3edb8e79",
-      "surface": "dashboard",
-      "context": "Dashboard setting value formatter; preserve the runtime value placeholder and override/default meaning and render as text, not HTML.",
-      "risk": "ordinary",
-      "siblings": [],
-      "placeholders": [
-        "{value}"
-      ],
-      "frozen": [],
-      "softMaxChars": 34,
-      "hardMaxChars": 48
-    },
     "dashboard.value.none": {
       "text": "none",
       "sourceHash": "140bedbf9c3f6d56a9846d2ba7088798683f4da0c248231336e6a05679e4fdfe",
@@ -29275,8 +29246,8 @@
       "hardMaxChars": 95
     },
     "settings.ha_area.help": {
-      "text": "Where this panel lives, by Home Assistant area name. This can only be changed in Panel Assistant if your HA user has admin permissions, otherwise change it on your device in HA.",
-      "sourceHash": "511bca0d9133ce234fcc2592eacd03cfca60155df52a3f747e904d6ad1d95885",
+      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
       "surface": "settings",
       "context": "Configure > Identity > Area in Home Assistant: supporting help for the ha_area setting.",
       "risk": "ordinary",
@@ -29285,12 +29256,10 @@
       ],
       "placeholders": [],
       "frozen": [
-        "Panel Assistant",
-        "Home Assistant",
-        "HA"
+        "Home Assistant"
       ],
-      "softMaxChars": 231,
-      "hardMaxChars": 308
+      "softMaxChars": 240,
+      "hardMaxChars": 320
     },
     "settings.ha_area.label": {
       "text": "Area in Home Assistant",
@@ -31557,8 +31526,6 @@
       "risk": "setup",
       "siblings": [
         "setup.area.label",
-        "setup.area.locked_note",
-        "setup.area.non_admin_help",
         "setup.area.none",
         "setup.area.none_yet"
       ],
@@ -31577,8 +31544,6 @@
       "risk": "setup",
       "siblings": [
         "setup.area.admin_help",
-        "setup.area.locked_note",
-        "setup.area.non_admin_help",
         "setup.area.none",
         "setup.area.none_yet"
       ],
@@ -31589,46 +31554,6 @@
       "softMaxChars": 62,
       "hardMaxChars": 89
     },
-    "setup.area.locked_note": {
-      "text": "This panel is already registered in Home Assistant, so its area can only be changed there by a Home Assistant admin user — this panel will follow whatever is set.",
-      "sourceHash": "0ca51d50aa061131b3b9333a8fb0bc98c01e466de1552278705acff628c83094",
-      "surface": "setup",
-      "context": "Setup wizard Home Assistant dashboard or area step; user-visible copy.",
-      "risk": "setup",
-      "siblings": [
-        "setup.area.admin_help",
-        "setup.area.label",
-        "setup.area.non_admin_help",
-        "setup.area.none",
-        "setup.area.none_yet"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Home Assistant"
-      ],
-      "softMaxChars": 220,
-      "hardMaxChars": 300
-    },
-    "setup.area.non_admin_help": {
-      "text": "Where this panel lives. Your choice is saved and applies when the panel registers, or when a Home Assistant admin next signs in.",
-      "sourceHash": "a1a82f6c7a40fc0939b547dd53868e25454b5b5ced02fc1ccfbe97283d33f168",
-      "surface": "setup",
-      "context": "Setup wizard Home Assistant dashboard or area step; user-visible copy.",
-      "risk": "setup",
-      "siblings": [
-        "setup.area.admin_help",
-        "setup.area.label",
-        "setup.area.locked_note",
-        "setup.area.none",
-        "setup.area.none_yet"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "Home Assistant"
-      ],
-      "softMaxChars": 220,
-      "hardMaxChars": 300
-    },
     "setup.area.none": {
       "text": "No area",
       "sourceHash": "3fd59f11b54e96933a2b02aa304ac4702497072e362651bddfe49cffc8ba393d",
@@ -31638,8 +31563,6 @@
       "siblings": [
         "setup.area.admin_help",
         "setup.area.label",
-        "setup.area.locked_note",
-        "setup.area.non_admin_help",
         "setup.area.none_yet"
       ],
       "placeholders": [],
@@ -31656,8 +31579,6 @@
       "siblings": [
         "setup.area.admin_help",
         "setup.area.label",
-        "setup.area.locked_note",
-        "setup.area.non_admin_help",
         "setup.area.none"
       ],
       "placeholders": [],
