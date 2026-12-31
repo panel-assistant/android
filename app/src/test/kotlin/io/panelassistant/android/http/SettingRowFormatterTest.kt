@@ -37,7 +37,7 @@ class SettingRowFormatterTest {
     @Test fun everyKeyProductionActuallyFormatsIsFormattable() {
         // The call sites in behaviourRowsHtml and displayRowsHtml. If a future row formats a new key,
         // add it here — this list failing is the signal that the key cannot carry a formatter at all.
-        listOf("ha_area", "auto_brightness_minimum_percent", "auto_brightness_response_percent").forEach { key ->
+        listOf("auto_brightness_minimum_percent", "auto_brightness_response_percent").forEach { key ->
             val formatter = SettingRowFormatter.of(key) { raw -> "$raw!" }
             assertEquals(key, formatter.key)
             assertEquals("x!", formatter.formatFor(key, "x"))
@@ -61,13 +61,13 @@ class SettingRowFormatterTest {
         // The binding has to be enforced where it is used, not merely recorded on the instance. The
         // realistic mistake is hoisting a formatter out of the per-key loop that builds it, after which
         // every row would silently receive another row's suffix.
-        val formatter = SettingRowFormatter.of("ha_area") { raw -> "$raw (local override)" }
+        val formatter = SettingRowFormatter.of("auto_brightness_minimum_percent") { raw -> "$raw%" }
 
-        assertEquals("Office (local override)", formatter.formatFor("ha_area", "Office"))
+        assertEquals("5%", formatter.formatFor("auto_brightness_minimum_percent", "5"))
 
         val failure = runCatching { formatter.formatFor("home_dashboard", "lovelace/0") }.exceptionOrNull()
         assertTrue("a mismatched row must be rejected", failure is IllegalArgumentException)
-        assertTrue(failure!!.message!!, failure.message!!.contains("ha_area"))
+        assertTrue(failure!!.message!!, failure.message!!.contains("auto_brightness_minimum_percent"))
         assertTrue(failure.message!!, failure.message!!.contains("home_dashboard"))
     }
 }

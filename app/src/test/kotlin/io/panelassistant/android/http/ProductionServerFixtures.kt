@@ -170,12 +170,10 @@ internal fun routeServer(
         reconcile = { _, _ -> error("Stopped route fixture must not actuate packages") },
         stopping = { true },
     ).also { check(it.closeAndJoin(1_000)) })
-    val mutationLock = Any()
-    fixtureSetField(server, "directConfigMutationLock", mutationLock)
+    fixtureSetField(server, "directConfigMutationLock", Any())
     fixtureSetField(server, "haArea", HaAreaRuntime(
         config,
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Job().apply { cancel() }),
-        mutationLock,
     ) { true })
     fixtureSetField(server, "revisions", RevisionStore(scratchDirectory("config-route-revisions").toFile()))
     fixtureSetField(server, "powerSafety", { safePowerAssessment() })

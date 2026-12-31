@@ -376,11 +376,9 @@ class ConfigTransactionTest {
         val named = fakePreferences(initial = mapOf("ha_area" to "Office"))
         assertEquals("Office", Config(named.instance).haArea)
 
-        val areaSpec = requireNotNull(SettingsRegistry.spec("ha_area"))
-        assertTrue(Config(named.instance).commitRaw(areaSpec, "null"))
+        assertTrue(Config(named.instance).commitHaArea("null", unsent = false))
         assertEquals("", named.values["ha_area"])
-        assertEquals(false, named.values["device_local_ha_area_user_override"])
-        assertTrue(Config(named.instance).commitRaw(areaSpec, "Kitchen"))
+        assertTrue(Config(named.instance).commitHaArea("Kitchen", unsent = false))
         assertEquals("Kitchen", named.values["ha_area"])
     }
 

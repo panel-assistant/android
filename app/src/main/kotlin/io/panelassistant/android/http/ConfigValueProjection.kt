@@ -134,7 +134,6 @@ internal class ConfigValueProjection(
             "\"gesture_actions\":${jarr(gestureActions())}," +
             "\"ha_expose\":${haExposeJson()}," +
             "\"ha_auth\":${haAuthJson()}," +
-            "\"ha_area_user_override\":${config.haAreaUserOverride}," +
             centralStatusJson() +
             applyStateJson(adb) + "," +
             "\"renderer_pending\":${rendererPending?.let { jarr(it.sorted()) } ?: "null"}" +
@@ -200,7 +199,6 @@ internal class ConfigValueProjection(
         return "{" +
             mutation +
             "\"panel_id\":${s(config.panelId)}," +
-            "\"ha_area_user_override\":${config.haAreaUserOverride}," +
             "\"friendly_name\":${s(config.friendlyName)}," +
             "\"manufacturer\":${s(config.manufacturer)}," +
             "\"model\":${s(config.model)}," +

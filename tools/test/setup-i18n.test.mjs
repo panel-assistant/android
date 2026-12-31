@@ -163,7 +163,7 @@ async function startHarness({
   withStyles = false,
   route,
   dashboards = { queried: true, items: [], default: { explicit: false, path: '' } },
-  area = { queried: false, areas: [], device: { found: false }, admin: false, requested: '' },
+  area = { queried: false, areas: [], device: { found: false }, editable: true, requested: '' },
   discovery = {},
 }) {
   const source = await readFile(setupAsset, 'utf8');
@@ -345,10 +345,10 @@ async function eventually(read, accepted, timeoutMs = 3_000) {
 }
 
 for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]) {
-  test(`Setup keeps the saved effective Area and HA assignment distinct in ${engine}`, async (t) => {
+  test(`Setup shows the panel's one Area and offers it only while it can be changed in ${engine}`, async (t) => {
     const area = {
-      queried: true, admin: true, requested: 'Kitchen',
-      device: { found: true, area_name: 'Office' },
+      queried: true, editable: true, requested: 'Kitchen',
+      device: { found: true, area_name: 'Kitchen' },
       areas: [{ name: 'Office' }, { name: 'Kitchen' }],
     };
     const rig = await openRig(t, {
@@ -356,14 +356,20 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       dashboards: { queried: true, items: [{ group: 'panel', path: '/home', title: 'home' }], default: { explicit: false, path: '' } },
     }, '/#dash', browserType);
     const selection = rig.page.locator('#hd-area select');
-    const assertOverride = async (disabled) => {
-      await selection.waitFor();
-      assert.equal(await selection.inputValue(), 'Kitchen');
-      assert.equal(await selection.isDisabled(), disabled);
-      assert.match(await rig.page.locator('#hd-area').textContent(), /Local override only — Home Assistant has “Office”/);
-      assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /this panel will follow whatever is set/);
-    };
-    await assertOverride(false);
+    const text = () => rig.page.locator('#hd-area').textContent();
+    await selection.waitFor();
+    assert.equal(await selection.inputValue(), 'Kitchen');
+    assert.equal(await selection.isDisabled(), false);
+    await selection.selectOption('Office');
+    assert.doesNotMatch(await text(), /override|admin/i);
+
+    // Panel Assistant is away: the Area is shown, not offered, and the page says why.
+    area.editable = false;
+    await rig.page.reload();
+    await selection.waitFor();
+    assert.equal(await selection.inputValue(), 'Kitchen');
+    assert.equal(await selection.isDisabled(), true);
+    assert.match(await text(), /only while this panel is connected to an up-to-date Panel Assistant/);
     for (const width of [320, 1280]) {
       await rig.page.setViewportSize({ width, height: 900 });
       // Wait for the resize to settle, then name whatever still reaches past the viewport, so a failure on
@@ -378,63 +384,9 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       })), (value) => value.inner === width && value.scroll <= value.inner);
       assert.ok(layout.scroll <= layout.inner, `${engine} ${width}px: page is ${layout.scroll}px wide in a ${layout.inner}px viewport; too wide: ${layout.wide.join(', ') || 'none found'}`);
     }
-    await selection.selectOption('Office');
-    assert.equal(await rig.page.locator('#hd-area small').first().isVisible(), false);
-    await rig.page.evaluate(() => { location.hash = 'optimize'; });
-    await rig.page.locator('#ef-verdict').waitFor();
-    await rig.page.evaluate(() => { location.hash = 'dash'; });
-    await selection.waitFor();
-    assert.equal(await selection.inputValue(), 'Office');
-    assert.equal(await rig.page.locator('#hd-area small').first().isVisible(), false);
-    area.admin = false;
-    await rig.page.evaluate(() => { location.hash = 'optimize'; });
-    await rig.page.locator('#ef-verdict').waitFor();
-    await rig.page.evaluate(() => { location.hash = 'dash'; });
-    await assertOverride(true);
-    area.admin = true;
-    await rig.page.reload();
-    await assertOverride(false);
-    await rig.page.evaluate(() => { location.hash = 'optimize'; });
-    await rig.page.locator('#ef-verdict').waitFor();
-    await rig.page.evaluate(() => { location.hash = 'dash'; });
-    await assertOverride(false);
-    // A saved local value need not still exist in HA's area catalogue.
-    area.areas = [{ name: 'Office' }];
-    await rig.page.reload();
-    await assertOverride(false);
-    // Permission changes must not hide the saved effective choice or enable registry edits.
-    area.admin = false;
-    await rig.page.reload();
-    await assertOverride(true);
     await rig.page.locator('button.wiz-primary').click();
     await eventually(() => rig.state.requests.filter(r => r.method === 'POST').length, n => n > 0);
     assert.ok(rig.state.requests.filter(r => r.method === 'POST').every(r => !r.body.includes('ha_area')));
-    assert.equal(area.device.area_name, 'Office');
-  });
-
-  test(`Setup adopts HA Area without a local override in ${engine}`, async (t) => {
-    // The area endpoint returns requested after its existing runtime reconciliation.
-    const area = {
-      queried: true, admin: false, requested: 'Office',
-      device: { found: true, area_name: 'Office' }, areas: [{ name: 'Office' }],
-    };
-    const rig = await openRig(t, {
-      initialJourney: journey('entity_filter'), locale: 'en', withHelper: false, withStyles: true, area,
-      dashboards: { queried: true, items: [{ group: 'panel', path: '/home', title: 'home' }], default: { explicit: false, path: '' } },
-    }, '/#dash', browserType);
-    const selection = rig.page.locator('#hd-area select');
-    await selection.waitFor();
-    assert.equal(await selection.inputValue(), 'Office');
-    assert.equal(await selection.isDisabled(), true);
-    assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /Local override/);
-    // Empty local choice also follows HA, and an administrator may edit it.
-    area.requested = '';
-    area.admin = true;
-    await rig.page.reload();
-    await selection.waitFor();
-    assert.equal(await selection.inputValue(), 'Office');
-    assert.equal(await selection.isDisabled(), false);
-    assert.doesNotMatch(await rig.page.locator('#hd-area').textContent(), /Local override/);
   });
 }
 
@@ -558,7 +510,7 @@ browserTest('Setup renders translated markup as text and keeps address, dashboar
     area: {
       queried: true,
       areas: [{ name: areaName }],
-      device: { found: false }, admin: true, requested: areaName,
+      device: { found: false }, editable: true, requested: areaName,
     },
   }, '/?lang=zh-Hans');
 
@@ -1072,7 +1024,7 @@ for (const [engine, browserType] of [['Chromium', chromium], ['WebKit', webkit]]
       { group: 'panel', path: '/home', title: 'home' },
       { group: 'dashboard', path: '/wall', title: 'Wall' },
     ], default: { explicit: false, path: '' } },
-    area: { queried: true, areas: [{ name: 'Kitchen' }, { name: 'Office' }], device: { found: true, area_name: 'Kitchen' }, admin: true },
+    area: { queried: true, areas: [{ name: 'Kitchen' }, { name: 'Office' }], device: { found: true, area_name: 'Kitchen' }, requested: 'Kitchen', editable: true },
   };
   for (const edit of ['dashboard', 'area', 'offline', 'incomplete']) {
     run(`A dashboard revisit continues after a ${edit} save in ${engine}`, async (t) => {

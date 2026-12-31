@@ -94,11 +94,11 @@ class PanelAssistantFilterTransportOwnerTest {
     }
 
     @Test fun `filter session preserves presence restatement and claims its own read results`() = runTest {
-        var offer = JSONObject().put("area", "Hall").put("sources", JSONArray())
+        var offer = JSONObject().put("area", JSONObject.NULL).put("sources", JSONArray())
             .put("version", 1).put("held", JSONObject.NULL)
         val restated = mutableListOf<Triple<String, String?, String?>>()
         val requests = PanelAssistantSessionRequests(offer = { offer }) { token, offered, code ->
-            restated += Triple(token, offered?.optString("area"), code)
+            restated += Triple(token, offered?.getJSONArray("sources")?.getString(0), code)
         }
         val reporter = PanelAssistantFilterReporter()
         val state = PanelAssistantStateReporter(log = {}).also { it.bind { emptyList() } }
@@ -113,11 +113,11 @@ class PanelAssistantFilterTransportOwnerTest {
             runCurrent()
             val filterId = socket.filters().single().getLong("id")
             val read = async { requests.read(PanelAssistantHaReads.LUX_SOURCES, JSONObject(), 60_000L) }
-            offer = JSONObject(offer.toString()).put("area", "Kitchen")
+            offer = JSONObject(offer.toString()).put("sources", JSONArray(listOf("binary_sensor.desk")))
             requests.restate()
             runCurrent()
             assertEquals("sensor.lux", read.await().getString("entity_id"))
-            assertEquals(listOf(Triple("filter-presence", "Kitchen", null as String?)), restated)
+            assertEquals(listOf(Triple("filter-presence", "binary_sensor.desk", null as String?)), restated)
             val requested = socket.sent.filter {
                 it.getString("type") in setOf("panel_assistant/ha_read", "panel_assistant/presence")
             }
@@ -372,7 +372,7 @@ class PanelAssistantFilterTransportOwnerTest {
         }
         val second = Socket("fresh", listOf("management", "entity_filter"))
         val logs = PanelAssistantLogs(emptyMap(), { JSONObject().put("host", "collector.lan") })
-        val presence = JSONObject().put("area", "Hall").put("sources", JSONArray())
+        val presence = JSONObject().put("area", JSONObject.NULL).put("sources", JSONArray())
             .put("version", 1).put("held", JSONObject.NULL)
         val requests = PanelAssistantSessionRequests(offer = { presence })
         val owner = owner(first, second, filter = reporter, loads = loads, fullOffer = true, logs = logs, requests = requests)

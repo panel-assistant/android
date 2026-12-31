@@ -407,7 +407,7 @@ internal class ServiceDisplay(
     fun autoSleepHttpApi(): AutoSleepHttpApi = object : AutoSleepHttpApi {
         override fun statusJson(): String = autoSleep.statusJson()
         override suspend fun historyJson(hours: Int): String = autoSleep.historyJson(hours)
-        override suspend fun prerequisite() = autoSleep.prerequisite()
+        override suspend fun prerequisite(chosenArea: String?) = autoSleep.prerequisite(chosenArea)
         override fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean) =
             autoSleep.setSourceIncluded(areaKey, sourceKey, included)
         override suspend fun presenceSources() = presenceSourceManager?.sourceCatalog()

@@ -42,7 +42,6 @@ class RestorePlanMaintenanceBackupTest {
         "dashboard_theme",
         "dashboard_zoom",
         "friendly_name",
-        "ha_area",
         "ha_client_id",
         "ha_refresh_token",
         "ha_token",

@@ -140,6 +140,9 @@ class StoredSettingsTest {
     // Turning the learner on starts its own observation, even when a backup carries a finished one.
     private val learningRestarts = "dashboard_entity_learning_applied" to "true -> false"
 
+    /** The panel keeps the Area Home Assistant has its device in; one from an export is never taken. */
+    private val areaStays = "ha_area" to "Example Room -> "
+
     @Test fun a_1_0_6_export_comes_back_but_for_log_shipping() {
         val retired = logShipping + mapOf(
             "log_ship_enabled" to "false -> null", "log_ship_host" to " -> null",
@@ -150,23 +153,24 @@ class StoredSettingsTest {
         // An import drops a client id that comes without its token.
         assertEquals(retired + learningRestarts + ("ha_client_id" to "https://ha.example.test/ -> "), changes["import"])
         // A panel that is signed in keeps its own.
-        val signedIn = retired + ("ha_client_id" to "https://ha.example.test/ -> https://panel.example.test/")
+        val signedIn = retired + ("ha_client_id" to "https://ha.example.test/ -> https://panel.example.test/") +
+            ("ha_area" to " -> Example Room")
         assertEquals("over another panel's settings", same(signedIn), taken("v1.0.6", store("v1.0.1")))
     }
 
-    @Test fun a_1_0_1_export_comes_back_but_for_log_shipping() = assertEquals(same(logShipping), taken("v1.0.1"))
+    @Test fun a_1_0_1_export_comes_back_but_for_log_shipping() = assertEquals(same(logShipping + areaStays), taken("v1.0.1"))
 
     @Test fun a_1_0_0_line_export_comes_back_but_for_retired_settings() = assertEquals(
-        same(logShipping + mapOf("log_ship_system_enabled" to "false -> null", "auto_sleep_source" to "home_assistant -> null")),
+        same(logShipping + areaStays + mapOf("log_ship_system_enabled" to "false -> null", "auto_sleep_source" to "home_assistant -> null")),
         taken("schema-17-1.0.0-line"),
     )
 
     @Test fun a_1_0_11_export_comes_back_but_for_log_shipping() = assertEquals(
-        same(logShipping + ("log_ship_system_enabled" to "false -> null")), taken("v1.0.11"),
+        same(logShipping + areaStays + ("log_ship_system_enabled" to "false -> null")), taken("v1.0.11"),
     )
 
     @Test fun a_schema_17_export_comes_back_but_for_retired_settings() = assertEquals(
-        same(logShipping + learningRestarts + ("auto_sleep_source" to "home_assistant -> null")),
+        same(logShipping + areaStays + learningRestarts + ("auto_sleep_source" to "home_assistant -> null")),
         taken("schema-17"),
     )
 
@@ -205,8 +209,8 @@ class StoredSettingsTest {
             "voice_wake_words" to "[\"hey_jarvis\"]", "voice_pipelines" to "{\"hey_jarvis\":\"example-pipeline\"}",
             "voice_require_speech" to "[\"hey_jarvis\"]",
         )
-        // A certificate must be a real one, and the owner's own switches are never in an export.
-        val left = SettingsRegistry.ownerOnlyKeys + "ha_trusted_certificates"
+        // A certificate must be a real one, and the owner's own switches and the Area are never taken from an export.
+        val left = SettingsRegistry.neverRestoredKeys + "ha_trusted_certificates"
         val settings = SettingsRegistry.settable().filterNot { it.transient || it.key in left }.associate { spec ->
             val value = examples[spec.key] ?: when (spec.type) {
                 SettingType.BOOL -> (spec.default != "true").toString()
@@ -253,15 +257,13 @@ class StoredSettingsTest {
     }
 
     /**
-     * A rollback gives back every value but one: a restored Area counts as the owner's, the safe reading of a
-     * revision that does not say who chose it. It also stores the defaults the panel had only followed, and
+     * A rollback gives back every value. It also stores the defaults the panel had only followed, and
      * counts one more change of auto-sleep. The stored Wake on wave row, which only the upgrade reads, keeps the
      * import's value: the panel's wave is in its gesture choices.
      */
     @Test fun rolling_back_an_import_gives_the_panel_its_own_settings_again() {
-        val area = "device_local_ha_area_user_override" to "boolean 0 -> boolean 1"
         val unread = "wake_on_wave" to "boolean 1 -> boolean 0"
-        val expected = mapOf("schema-17" to mapOf(area), "schema-17-1.0.0-line" to mapOf(area), "v1.0.1" to mapOf(area),
+        val expected = mapOf("schema-17" to emptyMap(), "schema-17-1.0.0-line" to emptyMap(), "v1.0.1" to emptyMap(),
             "v1.0.11" to mapOf(unread))
         val changes = expected.mapValues { (version, _) ->
             StoredSettingsPanel(store(version)).use { panel ->

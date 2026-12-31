@@ -1066,40 +1066,23 @@ class Config private constructor(
     // restart but re-navigates HERE once the frontend is back up, instead of leaving the Companion on its
     // user-default view. Empty = keep current behaviour (cold-start to the Companion default).
     /**
-     * The panel's REQUESTED Home Assistant area, by name. Home Assistant's value is canonical over
-     * ADOPTED values, but a person's explicit choice is a deliberate local override that adoption must
-     * not undo — a panel whose own HA area holds no motion entities may have its area
-     * deliberately set to a neighbouring room for auto-sleep sources. [haAreaUserOverride]
-     * records which kind of value this is. Setter is a plain pref write on purpose — adoption must not
-     * re-trigger the write-back side effect.
+     * The name of this panel's Area: its device's in Home Assistant, as Panel Assistant last stated it, or the one a
+     * person chose before the panel was added ([haAreaUnsent]). [io.panelassistant.android.http.HaAreaRuntime] is its
+     * only writer.
      */
-    var haArea: String
-        get() = stringPref("ha_area")
-        set(value) = synchronized(CONFIG_LOCK) {
-            durableCommit { putString("ha_area", normalizedHaAreaName(value)) }
-            Unit
-        }
+    val haArea: String get() = stringPref("ha_area")
 
     /**
-     * True while [haArea] holds a value a PERSON chose, as opposed to one adopted from Home Assistant.
-     * Set when a user saves a non-blank area, cleared when they save blank ("follow Home Assistant") and
-     * when Home Assistant comes to agree — an override that matches HA is no longer overriding anything.
-     * Without this bit the two kinds of value are indistinguishable, and the convergence pass reverted
-     * every deliberate divergence seconds after it was saved.
+     * True while [haArea] is a choice Home Assistant has not had yet. The stored name is from versions whose Area
+     * could override Home Assistant's; there it marked that override, which is sent only if Home Assistant has none.
      */
-    var haAreaUserOverride: Boolean
-        get() = prefs.getBoolean(HA_AREA_USER_OVERRIDE_PREF, false)
-        set(value) = synchronized(CONFIG_LOCK) {
-            durableCommit { putBoolean(HA_AREA_USER_OVERRIDE_PREF, value) }
-            Unit
-        }
+    val haAreaUnsent: Boolean get() = prefs.getBoolean(HA_AREA_UNSENT_PREF, false)
 
-    /** Persist the requested Area and its ownership bit as one live-setting authority. */
-    internal fun commitHaArea(value: String, userOverride: Boolean): Boolean = synchronized(CONFIG_LOCK) {
+    internal fun commitHaArea(value: String, unsent: Boolean): Boolean = synchronized(CONFIG_LOCK) {
         val normalized = normalizedHaAreaName(value)
         durableCommit {
             putString("ha_area", normalized)
-            putBoolean(HA_AREA_USER_OVERRIDE_PREF, userOverride && normalized.isNotBlank())
+            putBoolean(HA_AREA_UNSENT_PREF, unsent && normalized.isNotBlank())
         }
     }
 
@@ -1892,10 +1875,6 @@ class Config private constructor(
         val committed = durableCommit {
             when (spec.key) {
                 "home_dashboard" -> stageHomeDashboard(this, value, homeDashboard)
-                "ha_area" -> {
-                    stage(this, spec, value)
-                    putBoolean(HA_AREA_USER_OVERRIDE_PREF, value.isNotBlank())
-                }
                 // A committed choice is the owner's, so the router is reconciled to it from the same commit.
                 "zigbee_router" -> {
                     stage(this, spec, value)
@@ -2140,7 +2119,7 @@ class Config private constructor(
         private const val BOOT_CHIME_SILENCED_PREF = "device_local_boot_chime_silenced"
         private const val TOUCH_SOUND_UNCHOSEN_PREF = "device_local_touch_sound_unchosen"
         private const val TOUCH_SOUND_SETTLED_PREF = "device_local_touch_sound_settled"
-        private const val HA_AREA_USER_OVERRIDE_PREF = "device_local_ha_area_user_override"
+        private const val HA_AREA_UNSENT_PREF = "device_local_ha_area_user_override"
         private const val LIGHT_SENSOR_REPORTED_PREF = "device_local_light_sensor_reported"
         internal const val AUTO_SLEEP_GENERATION_PREF = "auto_sleep_generation_v1"
         private const val LAST_LAUNCH_SCREEN_VERSION_PREF =

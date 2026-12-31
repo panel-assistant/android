@@ -7,7 +7,6 @@ import io.panelassistant.android.autoSleepExclusionScope
 import io.panelassistant.android.setAutoSleepSourceIncludedIfScope
 import io.panelassistant.android.presenceHaSources
 import io.panelassistant.android.setPresenceHaSources
-import io.panelassistant.android.config.isLiteralNullAreaName
 import io.panelassistant.android.panelassistant.PanelAssistantHaArea
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
 import io.panelassistant.android.panelassistant.PanelAssistantHaReads
@@ -28,8 +27,6 @@ import java.util.concurrent.atomic.AtomicLong
 internal data class HaPresenceRequest(
     val enabled: Boolean,
     val controllerEpoch: Long = 0L,
-    /** The panel's locally configured area name; when set it names the room presence sources come from. */
-    val preferredAreaName: String = "",
 )
 
 internal enum class HaPresencePhase {
@@ -309,22 +306,6 @@ private fun learnedLease(sources: List<PanelAssistantPresenceSource>): Long =
 internal const val PRESENCE_UNSUPPORTED = "presence_unsupported"
 
 /**
- * The panel's Area name from the facts Panel Assistant states: the named override when such an Area exists, else
- * the panel device's own Area. Null when the panel has none.
- */
-internal fun panelAreaName(area: PanelAssistantHaArea, preferredAreaName: String): String? {
-    val preferred = preferredAreaName.trim()
-    if (preferred.isNotEmpty()) {
-        area.areas.firstOrNull { !isLiteralNullAreaName(it.name) && it.name.equals(preferred, ignoreCase = true) }
-            ?.let { return it.name }
-    }
-    val id = area.id?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    val name = area.name?.takeIf(String::isNotBlank)
-        ?: area.areas.firstOrNull { it.areaId.equals(id, ignoreCase = true) }?.name ?: id
-    return name.takeUnless(::isLiteralNullAreaName)
-}
-
-/**
  * Selects the Auto sleep presence sources from what Panel Assistant states (protocol section 28) and keeps the
  * selected-source stream on [streamOwner], the service's sole persistent HA socket/auth/reconnect/hydration
  * authority. The panel no longer discovers: a new result reaches it through [statedChanges]. [offerAggregate]
@@ -398,7 +379,7 @@ internal class HaPresenceSourceManager(
      * Whether this panel may enable Auto sleep on Home Assistant presence: its Area, from the facts Panel
      * Assistant states, and the signed-in account that answers for the save.
      */
-    suspend fun prerequisite(preferredAreaName: String = ""): HaPanelAreaPrerequisite {
+    suspend fun prerequisite(chosenArea: String? = null): HaPanelAreaPrerequisite {
         val session = withContext(workerDispatcher) { auth.resolve(false) }
         if (session.rejected) {
             return HaPanelAreaPrerequisite(
@@ -414,10 +395,10 @@ internal class HaPresenceSourceManager(
                 detail = "Home Assistant Area information is unavailable",
             )
         }
-        val name = panelAreaName(area, preferredAreaName)
+        val name = chosenArea ?: area.deviceArea(null).areaName
         // Owner-chosen sensors are named directly, so they need no panel Area.
-        if (name != null || runCatching { chosenSources.chosen() }.getOrDefault(emptyList()).isNotEmpty()) {
-            return HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, areaName = name.orEmpty(), authOwner = owner)
+        if (name.isNotBlank() || runCatching { chosenSources.chosen() }.getOrDefault(emptyList()).isNotEmpty()) {
+            return HaPanelAreaPrerequisite(HaPanelAreaPrerequisitePhase.ASSIGNED, areaName = name, authOwner = owner)
         }
         return HaPanelAreaPrerequisite(
             HaPanelAreaPrerequisitePhase.UNASSIGNED,
@@ -558,7 +539,7 @@ internal class HaPresenceSourceManager(
                 val found = runCatching {
                     resolvePresence(
                         stated(), chosenSources.chosen(), exclusions, next.controllerEpoch,
-                        runCatching { areaFacts()?.let { panelAreaName(it, next.preferredAreaName) } }.getOrNull().orEmpty(),
+                        runCatching { areaFacts()?.deviceArea(null)?.areaName }.getOrNull().orEmpty(),
                     )
                 }.getOrElse { error ->
                     Log.w(TAG, "presence selection failed: ${error.javaClass.simpleName}")
@@ -569,6 +550,7 @@ internal class HaPresenceSourceManager(
                     found.resolution.selectedEntityIds == kept.selectedEntityIds &&
                     found.resolution.discoveredEntityIds == kept.discoveredEntityIds &&
                     found.resolution.areaKey == kept.areaKey &&
+                    found.resolution.areaName == kept.areaName &&
                     found.resolution.missingEntityIds == kept.missingEntityIds
                 ) {
                     selection = found.resolution

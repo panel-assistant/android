@@ -603,44 +603,19 @@
   /* The panel's AREA, confirmed on the same page: HA increasingly builds dynamic dashboards from areas,
    * so a wall panel should sit in the right one. A pop-up list of HA's real areas, never free text —
    * nobody knows what to type — and no creation here: picking from what exists is the job, creating
-   * areas belongs in Home Assistant. Editing is offered only where it can act (an admin account, or a
-   * device with no area yet, whose request seeds first registration). The read endpoint has already
-   * reconciled adopted values; a deliberate local override can still differ from HA's assignment. */
+   * areas belongs in Home Assistant. Choosing one moves the panel's device there, or waits for the panel
+   * to be added when it has none yet. */
   function paintHomeDashboardArea() {
     var host = document.getElementById("hd-area");
     if (!host || renderedKey !== "home_dashboard") return;
     host.textContent = "";
     if (!hdArea || !hdArea.queried) return; // could not ask HA — the area is a bonus, never a blocker
-    var current = hdArea.device && hdArea.device.found ? (hdArea.device.area_name || "") : "";
-    // requested is the effective local value AFTER the endpoint's ownership/reconciliation rule.
-    var savedArea = hdArea.requested || current;
-    var chosenArea = typed.ha_area !== undefined ? typed.ha_area : savedArea;
-    function overrideNote(area) {
-      return area && current && area.toLowerCase() !== current.toLowerCase()
-        ? i18nText("configure.area.local_override_ha", "Local override only — Home Assistant has “{area}”", { area: current }) : "";
-    }
-    var localOverrideNote = overrideNote(chosenArea);
-    var editable = hdArea.admin || !current;
+    var savedArea = hdArea.requested || "";
+    var chosenArea = hdArea.editable && typed.ha_area !== undefined ? typed.ha_area : savedArea;
     host.appendChild(el("b", { class: "hd-area-label", id: "hd-area-label", text: i18nText("setup.area.label", "Set the Home Assistant Area that your panel is in") }));
-    if (!editable) {
-      // A DISABLED select, not bare text: it must read as "a control you don't have permission for",
-      // not as missing UI (hardware-review note). Same control either way; only the permission differs.
-      var locked = el("select", { "aria-labelledby": "hd-area-label" });
-      locked.appendChild(el("option", { value: savedArea, text: savedArea }));
-      locked.disabled = true;
-      host.appendChild(locked);
-      host.appendChild(el("small", { class: "hd-area-note", text: overrideNote(savedArea) || i18nText("setup.area.locked_note", "This panel is already registered in Home Assistant, so its area can only be changed there by a Home Assistant admin user — this panel will follow whatever is set.") }));
-      return;
-    }
-    var areaNote = el("small", { class: "hd-area-note", text: localOverrideNote });
-    areaNote.hidden = !localOverrideNote;
     var sel = el("select", { id: "wiz-ha_area", "aria-labelledby": "hd-area-label",
-      onchange: function (e) {
-        typed.ha_area = e.target.value;
-        areaNote.textContent = overrideNote(typed.ha_area);
-        areaNote.hidden = !areaNote.textContent;
-      } });
-    sel.appendChild(el("option", { value: "", text: current ? i18nText("setup.area.none", "No area") : i18nText("setup.area.none_yet", "No area yet — pick one") }));
+      onchange: function (e) { typed.ha_area = e.target.value; } });
+    sel.appendChild(el("option", { value: "", text: savedArea ? i18nText("setup.area.none", "No area") : i18nText("setup.area.none_yet", "No area yet — pick one") }));
     // Preserve a saved or typed choice even if HA no longer lists that area.
     if (chosenArea && !(hdArea.areas || []).some(function (a) { return a && a.name === chosenArea; })) {
       sel.appendChild(el("option", { value: chosenArea, text: chosenArea, selected: "selected" }));
@@ -651,13 +626,11 @@
       if (a.name === chosenArea) o.selected = true;
       sel.appendChild(o);
     });
+    sel.disabled = !hdArea.editable;
     host.appendChild(sel);
-    host.appendChild(areaNote);
-    host.appendChild(el("small", { class: "hd-area-note", text: hdArea.admin
+    host.appendChild(el("small", { class: "hd-area-note", text: hdArea.editable
       ? i18nText("setup.area.admin_help", "Where this panel lives. Home Assistant uses areas to build dashboards automatically.")
-      // Non-admin with an unregistered/area-less device: the choice is recorded and applied by the
-      // first registration (suggested_area) or by the reconcile pass when an admin next signs in.
-      : i18nText("setup.area.non_admin_help", "Where this panel lives. Your choice is saved and applies when the panel registers, or when a Home Assistant admin next signs in.") }));
+      : i18nText("configure.area.unavailable", "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.") }));
   }
 
   // Built-in dashboard names come from the one shared map (HaDashboardTitles, i18n.js).
@@ -821,8 +794,8 @@
     button.disabled = true;
     button.textContent = i18nText("setup.state.saving", "Saving…");
     var fields = { home_dashboard: chosen };
-    // The area rides in the same save when the user touched it; HA remains canonical afterwards.
-    if (typed.ha_area !== undefined) fields.ha_area = typed.ha_area;
+    // The area rides in the same save when the user touched it.
+    if (hdArea && hdArea.editable && typed.ha_area !== undefined) fields.ha_area = typed.ha_area;
     postForm("settings", fields)
       .then(function () { return postForm("setup.home_dashboard", {}); })
       .then(function () {

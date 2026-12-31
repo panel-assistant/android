@@ -53,7 +53,7 @@ internal data class AutoSleepManagerHandle(
     val setSourceIncluded: (String, String, Boolean) -> HaPresenceSourceUpdate = { _, _, _ ->
         HaPresenceSourceUpdate.UNAVAILABLE
     },
-    val prerequisite: suspend (String) -> HaPanelAreaPrerequisite = { _ ->
+    val prerequisite: suspend (String?) -> HaPanelAreaPrerequisite = {
         HaPanelAreaPrerequisite(
             HaPanelAreaPrerequisitePhase.UNAVAILABLE,
             detail = "Auto-sleep Area discovery is unavailable",
@@ -64,7 +64,7 @@ internal data class AutoSleepManagerHandle(
 internal data class AutoSleepRuntimeConfig(
     val enabled: Boolean,
     val haUrl: String,
-    /** Locally configured area name (`ha_area`); presence sources come from here when it is set. */
+    /** This panel's Area name; another one is another presence source. */
     val haArea: String = "",
     val source: String = "home_assistant",
     val touchDelaySeconds: Int = 30,
@@ -283,10 +283,7 @@ internal class AutoSleepController private constructor(
     fun setSourceIncluded(areaKey: String, sourceKey: String, included: Boolean): HaPresenceSourceUpdate =
         manager.setSourceIncluded(areaKey, sourceKey, included)
 
-    suspend fun prerequisite(): HaPanelAreaPrerequisite {
-        val current = configuration()
-        return manager.prerequisite(current.haArea)
-    }
+    suspend fun prerequisite(chosenArea: String?): HaPanelAreaPrerequisite = manager.prerequisite(chosenArea)
 
     /** Counterfactual history using today's policy/lease and HA Area-source history only. */
     suspend fun historyJson(hours: Int): String {
@@ -720,7 +717,6 @@ internal class AutoSleepController private constructor(
         manager.configure(HaPresenceRequest(
             enabled = next.value.enabled && next.value.source == "home_assistant",
             controllerEpoch = next.epoch,
-            preferredAreaName = next.value.haArea,
         ))
         runCatching(roomLights.refresh).onFailure { Log.w(TAG, "room-light refresh failed", it) }
         applyLights(null, wasAwaitingLights)

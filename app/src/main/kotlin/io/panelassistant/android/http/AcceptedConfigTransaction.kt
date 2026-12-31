@@ -75,7 +75,7 @@ internal class AcceptedConfigTransaction(
         autoBrightnessHttpApi: AutoBrightnessHttpApi,
         onboarding: DirectConfigOnboarding,
         capabilities: () -> Capabilities,
-        onHaAreaCommitted: () -> Unit,
+        chooseHaArea: suspend (String) -> Boolean,
         pressNetworkAdbOn: (io.panelassistant.android.CommandOrigin) -> LiveSettingRequestOutcome = { applySetting("network_adb", "true") },
         clearRendererOwn: suspend (String, () -> Boolean) -> String? = { _, _ ->
             io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor.CODE_NOT_COMMANDABLE
@@ -98,7 +98,7 @@ internal class AcceptedConfigTransaction(
         onEntityTargetChanged = onEntityTargetChanged,
         setEntityLearningEnabled = setEntityLearningEnabled,
         requestTameReconcileAfterCommit = requestTameReconcileAfterCommit,
-        onHaAreaCommitted = onHaAreaCommitted,
+        chooseHaArea = chooseHaArea,
         snapInvalidate = snapInvalidate,
         onReconfigure = onReconfigure,
         configJson = { status, applied, pending, rejected, message ->
@@ -171,7 +171,8 @@ internal class AcceptedConfigTransaction(
                     return@synchronizedTransaction
                 }
                 // Another spelling of the stored address is no move: the learned route and sign-in stay.
-                val respelled = requested.withStoredHaUrlSpelling(config.haAuthSnapshot().url)
+                // The Area is Home Assistant's: no import, restore or rollback writes it.
+                val respelled = (requested - "ha_area").withStoredHaUrlSpelling(config.haAuthSnapshot().url)
                 val accepted = if (importCertificateOrigin != null) {
                     // Certificate delivery over the authenticated Home Assistant session can land while this import waits.
                     val current = HaTrustedCertificatesAdmission.Current.of(config)

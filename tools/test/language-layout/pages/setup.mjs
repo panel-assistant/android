@@ -49,7 +49,7 @@ export default {
     const path = url.pathname;
     if (path === '/api/v1/setup') return journey();
     if (path === '/api/v1/config/discovery') return {};
-    if (path === '/api/v1/config/ha-area') return { queried: true, ha_username: 'panel_user', admin: true, areas: [{ name: 'Hallway' }], device: { found: true, area_name: 'Hallway' }, requested: '' };
+    if (path === '/api/v1/config/ha-area') return { queried: true, editable: true, areas: [{ name: 'Hallway' }], device: { found: true, area_name: 'Hallway' }, requested: 'Hallway' };
     if (path === '/api/v1/config/home-dashboards') return { queried: true, items: [{ path: 'hallway-panel', title: 'Hallway panel dashboard', group: 'dashboard' }], default: { explicit: false, path: '' } };
     return {};
   },

@@ -83,7 +83,6 @@ window.ConfigurePage = {};
   cfg.haAreaSeed = null;
   cfg.haAreaSeedGeneration = 0;
   cfg.haAreaCatalogRequest = 0;
-  cfg.haAreaUserOverride = false;
   cfg.homeDashboardDefault = { explicit: false, path: "" };
   // Sentinel for the "Custom…" option. Not a reachable path: a real dashboard root must match
   // ^[a-z0-9][a-z0-9_-]*$, which no leading underscore can satisfy, so it can never collide.

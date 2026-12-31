@@ -66,7 +66,7 @@ internal class RestoreKeepAdbOffTest : NetworkAdbOwnerSwitchRig() {
                     )
                     val result = JSONObject(InstallProgress.json()).getJSONObject("result")
                     assertEquals(result.toString(), "Restored panel", config.friendlyName)
-                    assertEquals("Kitchen", config.haArea)
+                    assertEquals("a restore never moves the panel", "Hall", config.haArea)
                     assertEquals(result.toString(), "partial", result.getString("status"))
                     val configResult = result.getJSONObject("config")
                     assertEquals("partial", configResult.getString("status"))

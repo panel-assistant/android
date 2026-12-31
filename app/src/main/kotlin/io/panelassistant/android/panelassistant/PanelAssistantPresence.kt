@@ -130,16 +130,15 @@ internal object PanelAssistantPresenceStore {
     /** `device_local_` and unregistered in Config: never exported, never restored. */
     internal const val PREF = "device_local_pa_presence"
 
-    /** The inputs the panel states; exclusions stay on the panel and are never sent. */
-    data class Request(val area: String?, val sources: List<String>) {
-        fun json(): JSONObject = JSONObject().put("area", area ?: JSONObject.NULL).put("sources", JSONArray(sources))
+    /** The inputs the panel states; exclusions stay on the panel and are never sent. It names no Area, so Panel Assistant uses its device's. */
+    data class Request(val sources: List<String>) {
+        fun json(): JSONObject = JSONObject().put("area", JSONObject.NULL).put("sources", JSONArray(sources))
 
         companion object {
             fun of(json: JSONObject?): Request? {
                 json ?: return null
-                val area = (json.opt("area") as? String)?.takeIf(String::isNotEmpty)
                 val list = json.optJSONArray("sources") ?: JSONArray()
-                return Request(area, (0 until list.length()).mapNotNull { list.opt(it) as? String })
+                return Request((0 until list.length()).mapNotNull { list.opt(it) as? String })
             }
         }
     }
@@ -169,7 +168,7 @@ internal object PanelAssistantPresenceStore {
     /** The request this panel makes now; null when Auto sleep does not use Home Assistant presence. */
     fun request(config: Config): Request? {
         if (!config.autoSleep || config.presenceMode != PresenceMode.HOME_ASSISTANT) return null
-        return Request(config.haArea.trim().takeIf(String::isNotEmpty), config.presenceHaSources())
+        return Request(config.presenceHaSources())
     }
 
     /** The hello's `presence` offer; `held` names the stored result only when it answers this same request. */
@@ -381,9 +380,9 @@ internal interface PanelAssistantHaReads {
 
 /**
  * The panel's own requests on its Panel Assistant session: `panel_assistant/presence` and `panel_assistant/lights`
- * restating its presence and lights requests, and `panel_assistant/ha_read`. A read made while no session is open
- * fails at once, or, when it asks to, waits for the next one within its timeout; one sent on a session that ends
- * fails. The transport owner is the only sender: it takes each frame with [next] and hands every result frame to
+ * restating its presence and lights requests, `panel_assistant/area` and `panel_assistant/ha_read`. A read made while
+ * no session is open fails at once, or, when it asks to, waits for the next one within its timeout; one sent on a
+ * session that ends fails. A move to another Area never outlives its session, sent or not. The transport owner is the only sender: it takes each frame with [next] and hands every result frame to
  * [result].
  */
 internal class PanelAssistantSessionRequests(
@@ -419,12 +418,17 @@ internal class PanelAssistantSessionRequests(
     private val restatements = listOf(presence, lights)
 
     private sealed interface Pending {
-        class Read(val kind: String, val args: JSONObject, val answer: CompletableDeferred<JSONObject>) : Pending
+        class Ask(val command: String, val args: JSONObject, val answer: CompletableDeferred<JSONObject>) : Pending
         class Restate(val restatement: Restatement, val token: String, val offer: JSONObject?) : Pending
     }
 
     private val lock = Any()
     private var token: String? = null
+    /** The open session's Panel Assistant moves this panel between Areas for it. */
+    @Volatile var movesArea = false
+        private set
+    /** Heard once a session takes requests. */
+    @Volatile var onOpen: () -> Unit = {}
     private val queue = ArrayDeque<Pending>()
     private val inflight = HashMap<Long, Pending>()
 
@@ -435,29 +439,34 @@ internal class PanelAssistantSessionRequests(
     fun helloLightsOffer(): JSONObject? = runCatching(lights.offer).getOrNull()
 
     /** A hello carrying [offered] (presence) and [lightsOffered] was accepted as session [session]. */
-    fun open(session: String, offered: JSONObject?, lightsOffered: JSONObject? = null) {
+    fun open(session: String, offered: JSONObject?, lightsOffered: JSONObject? = null, areaCommand: Boolean = false) {
         synchronized(lock) {
             token = session
+            movesArea = areaCommand
             presence.stated = requestKey(offered)
             lights.stated = requestKey(lightsOffered)
             restatements.forEach { it.clearPending() }
         }
         restate()
         wake.trySend(Unit)
+        onOpen()
     }
 
     /** The session ended: every request sent on it fails, an unsent restatement is dropped (the next hello states it). */
     fun close() {
         val failed = synchronized(lock) {
             token = null
+            movesArea = false
             restatements.forEach {
                 it.stated = null
                 it.clearPending()
             }
             queue.removeAll { it is Pending.Restate }
-            inflight.values.toList().also { inflight.clear() }
+            val moves = queue.filter { it is Pending.Ask && it.command == PanelAssistantTransportProtocol.COMMAND_AREA }
+            queue.removeAll(moves)
+            (inflight.values + moves).also { inflight.clear() }
         }
-        failed.forEach { if (it is Pending.Read) it.answer.completeExceptionally(PanelAssistantReadException(PanelAssistantHaReads.CODE_SESSION_CLOSED)) }
+        failed.forEach { if (it is Pending.Ask) it.answer.completeExceptionally(PanelAssistantReadException(PanelAssistantHaReads.CODE_SESSION_CLOSED)) }
     }
 
     /** The owner's presence or lights inputs may have changed: state each on the open session when it differs. */
@@ -485,9 +494,8 @@ internal class PanelAssistantSessionRequests(
         val pending = queue.removeFirstOrNull() ?: return null
         inflight[id] = pending
         when (pending) {
-            is Pending.Read -> JSONObject(pending.args.toString())
-                .put("id", id).put("type", PanelAssistantTransportProtocol.COMMAND_HA_READ)
-                .put("session", session).put("kind", pending.kind)
+            is Pending.Ask -> JSONObject(pending.args.toString())
+                .put("id", id).put("type", pending.command).put("session", session)
             is Pending.Restate -> JSONObject()
                 .put("id", id).put("type", pending.restatement.command)
                 .put("session", session).put(pending.restatement.field, pending.offer ?: JSONObject.NULL)
@@ -502,7 +510,7 @@ internal class PanelAssistantSessionRequests(
             (frame.optJSONObject("error")?.opt("code") as? String)?.takeIf { it.matches(CODE) }
                 ?: PanelAssistantTransportProtocol.CODE_INVALID_FORMAT
         when (pending) {
-            is Pending.Read -> if (code == null) {
+            is Pending.Ask -> if (code == null) {
                 pending.answer.complete(frame.optJSONObject("result") ?: JSONObject())
             } else {
                 pending.answer.completeExceptionally(PanelAssistantReadException(code))
@@ -523,8 +531,16 @@ internal class PanelAssistantSessionRequests(
         return true
     }
 
-    override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject {
-        val pending = Pending.Read(kind, args, CompletableDeferred())
+    override suspend fun read(kind: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject =
+        ask(PanelAssistantTransportProtocol.COMMAND_HA_READ, JSONObject(args.toString()).put("kind", kind), timeoutMs, waitForSession)
+
+    /** Move this panel's device to the Area [areaId], null for none. Fails like a read; Home Assistant's answer is the Area it then states. */
+    suspend fun moveArea(areaId: String?, timeoutMs: Long) {
+        ask(PanelAssistantTransportProtocol.COMMAND_AREA, JSONObject().put("area_id", areaId ?: JSONObject.NULL), timeoutMs, waitForSession = false)
+    }
+
+    private suspend fun ask(command: String, args: JSONObject, timeoutMs: Long, waitForSession: Boolean): JSONObject {
+        val pending = Pending.Ask(command, args, CompletableDeferred())
         synchronized(lock) {
             if (token == null && !waitForSession) throw PanelAssistantReadException(PanelAssistantHaReads.CODE_NO_SESSION)
             queue.addLast(pending)

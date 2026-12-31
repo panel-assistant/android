@@ -343,15 +343,15 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
         for (deferred in listOf(false, true)) {
             withRealConfigFixture { config, fixture ->
                 config.setRaw(requireNotNull(SettingsRegistry.spec("friendly_name")), "Before")
-                config.setRaw(requireNotNull(SettingsRegistry.spec("ha_area")), "Hall")
+                config.setRaw(requireNotNull(SettingsRegistry.spec("dashboard_idle_return_min")), "5")
                 assertTrue(config.commitKioskLock(false))
                 capabilities(fixture, Capabilities(appCanSu = true, networkAdb = true))
-                val authority = LiveSettingAuthority(setOf("ha_area"))
+                val authority = LiveSettingAuthority(setOf("dashboard_idle_return_min"))
                 val coordinator = kioskSetting(
                     canEnable = { false }, actuate = { error("root disappeared before actuation") }, persist = config::commitKioskLock,
                 )
                 field(fixture.server, "applySetting", { key: String, value: String ->
-                    if (key == "ha_area") {
+                    if (key == "dashboard_idle_return_min") {
                         authority.applyOrQueueOutcome(key, value, null) { appliedKey, appliedValue, _ ->
                             if (deferred) LiveSettingApplyResult.DEFERRED else {
                                 config.setRaw(requireNotNull(SettingsRegistry.spec(appliedKey)), appliedValue)
@@ -366,7 +366,7 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                 testApplication {
                     application { fixture.mount(this) }
                     val bundle = ConfigBundle.fromValues(linkedMapOf(
-                        "friendly_name" to "Imported", "ha_area" to "Kitchen", "kiosk_lock" to "true",
+                        "friendly_name" to "Imported", "dashboard_idle_return_min" to "7", "kiosk_lock" to "true",
                     )).serialize()
                     val response = client.post("/api/v1/config/import") { setBody(bundle) }
                     val text = response.bodyAsText()
@@ -375,9 +375,9 @@ internal class ConfigImportCapabilitiesTest : io.panelassistant.android.testsupp
                     val receipt = JSONObject(text)
                     assertTrue(receipt.has("applied"), text)
                     assertEquals("partial", receipt.getString("status"))
-                    assertEquals(if (deferred) listOf("friendly_name") else listOf("friendly_name", "ha_area"), strings(receipt, "applied"))
-                    assertEquals(if (deferred) "Hall" else "Kitchen", config.haArea)
-                    assertEquals(if (deferred) mapOf("ha_area" to "Kitchen") else emptyMap(), authority.pendingSnapshot())
+                    assertEquals(if (deferred) listOf("friendly_name") else listOf("friendly_name", "dashboard_idle_return_min"), strings(receipt, "applied"))
+                    assertEquals(if (deferred) "5" else "7", config.dashboardIdleReturnMin.toString())
+                    assertEquals(if (deferred) mapOf("dashboard_idle_return_min" to "7") else emptyMap(), authority.pendingSnapshot())
                     assertTrue(receipt.getJSONArray("errors").toString().contains("kiosk_lock"))
                     assertEquals("Imported", config.friendlyName)
                     assertFalse(config.kioskLock)

@@ -53,7 +53,6 @@ dashboard/EntityCatalogStorePreOpen.kt -> persistence/AppState.kt
 dashboard/EntityFilterAppliedEvidence.kt -> DashboardSurface.kt
 dashboard/HaAreaCatalog.kt -> Config.kt
 dashboard/HaAreaCatalog.kt -> ConfigHaConnection.kt
-dashboard/HaAreaCatalog.kt -> dashboard/EntityLearningManager.kt
 dashboard/LegacyAutoRows.kt -> dashboard/EntityCatalogEvidence.kt
 dashboard/SupersededDatabaseBackups.kt -> control/AdbController.kt
 dashboard/SupersededDatabaseBackups.kt -> panelassistant/PanelAssistantManagement.kt
@@ -61,7 +60,6 @@ device/profile/RuntimeProfileRegistry.kt -> persistence/AppState.kt
 gesture/PanelGestureDispatcher.kt -> Config.kt
 http/GuardDbBootstrapRoutes.kt -> control/AdbController.kt
 http/GuardDbBootstrapRoutes.kt -> http/OpRoutes.kt
-http/HaAreaRuntime.kt -> Config.kt
 http/HaCertificateRecoveryRoutes.kt -> Config.kt
 http/HaCertificateRecoveryRoutes.kt -> http/RestApiGate.kt
 http/HaCertificateRecoveryRoutes.kt -> http/RestApiProof.kt

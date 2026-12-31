@@ -95,7 +95,7 @@ class PaneldServerPortPublicationTest {
         init {
             server.field("config", config)
             server.field("scope", scope)
-            server.field("haArea", HaAreaRuntime(config, scope, Any()) { false })
+            server.field("haArea", HaAreaRuntime(config, scope) { false })
         }
         fun onReconfigure(action: (Set<String>) -> Unit) = server.field("onReconfigure", action)
         fun reconstructedPort() = Config(SqliteStatePreferences(JdbcStatePersistence(database), writer)).httpPort

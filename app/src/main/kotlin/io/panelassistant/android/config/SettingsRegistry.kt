@@ -328,15 +328,12 @@ object SettingsRegistry {
             key = "ha_area", type = SettingType.STRING, group = "Identity",
             tier = Tier.BASIC, summary = "Home Assistant area this panel belongs to.",
             label = "Area in Home Assistant", default = "", picker = "ha_area", scope = Scope.DEVICE,
-            // liveApply with a no-op dispatcher on purpose: this key needs NO runtime rebuild (the HA
-            // write-back is a post-commit server side effect) — but as
-            // a non-live key it dragged a FULL network reconfigure behind every wizard dashboard answer,
-            // and the HTTP server blip failed the user's next request on hardware.
-            liveApply = true,
+            // Not a stored choice of this panel's: HaAreaRuntime moves the device in Home Assistant and keeps the
+            // Area it states, so no save, import or restore writes this key.
             maxChars = 128,
             validate = { Validation.Ok(normalizedHaAreaName(it)) },
-            help = "Where this panel lives, by Home Assistant area name. This can only be changed in " +
-                "Panel Assistant if your HA user has admin permissions, otherwise change it on your device in HA.",
+            help = "The area this panel is in. Choosing another one here moves the panel's device to that area in " +
+                "Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
         ),
         SettingSpec(
             key = ADDRESS_FAMILY_KEY, type = SettingType.ENUM, group = "Dashboard",
@@ -1473,6 +1470,9 @@ object SettingsRegistry {
      * leaves them as they are.
      */
     val ownerOnlyKeys: Set<String> = setOf("rest_api", "voice_wake_clips_until")
+
+    /** Keys a bundle or backup may carry and no import or restore applies: the Area is Home Assistant's. */
+    val neverRestoredKeys: Set<String> = ownerOnlyKeys + "ha_area"
 
     /**
      * Home Assistant server binding, sign-in credentials and TLS trust. These belong to a panel's own

@@ -93,20 +93,15 @@
       "sourceHash": "be7545a353d7b786a59ce8893679e105d9fe23794cee284b5127c4037408f353",
       "state": "machine-cross-checked"
     },
-    "configure.area.local_override": {
-      "text": "Apenas alteração local",
-      "sourceHash": "9a7ffc02c628cb1131cb591e18beae7601a0eca441b7e652e351084edf9f4605",
-      "state": "machine-cross-checked"
-    },
-    "configure.area.local_override_ha": {
-      "text": "Apenas alteração local. No Home Assistant: «{area}»",
-      "sourceHash": "3b64903d562754e0b19f624a9da8cb2209f3585b97b6f77314d162d267d53a1e",
-      "state": "machine-cross-checked"
-    },
     "configure.area.none": {
       "text": "Sem área",
       "sourceHash": "3fd59f11b54e96933a2b02aa304ac4702497072e362651bddfe49cffc8ba393d",
       "state": "machine-cross-checked"
+    },
+    "configure.area.unavailable": {
+      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
+      "state": "english-fallback"
     },
     "configure.auto_sleep.activity": {
       "text": "Atividade da suspensão automática",
@@ -5748,11 +5743,6 @@
       "sourceHash": "3461d62cc4141599cc6913e0014e1add27ae7b0f91f84490429137f68e9ac04f",
       "state": "machine-cross-checked"
     },
-    "dashboard.value.local_override": {
-      "text": "{value} (substituição local)",
-      "sourceHash": "efedba76fc9cf52975e7cbb18b95db20e8ff40deb2e3d61b12eace3d3edb8e79",
-      "state": "machine-cross-checked"
-    },
     "dashboard.value.none": {
       "text": "nenhum",
       "sourceHash": "140bedbf9c3f6d56a9846d2ba7088798683f4da0c248231336e6a05679e4fdfe",
@@ -9824,9 +9814,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "Onde fica este painel, pelo nome da área do Home Assistant. Só utilizadores com permissões de administração no HA podem alterá-la no Panel Assistant. Caso contrário, altere-a no dispositivo no HA.",
-      "sourceHash": "511bca0d9133ce234fcc2592eacd03cfca60155df52a3f747e904d6ad1d95885",
-      "state": "machine-cross-checked"
+      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
+      "state": "english-fallback"
     },
     "settings.ha_area.label": {
       "text": "Área no Home Assistant",
@@ -10561,16 +10551,6 @@
     "setup.area.label": {
       "text": "Área do Home Assistant onde está este painel",
       "sourceHash": "ef635d42d225f07e8c46e025d1b2d6c0f51452563b5ae156732bc0d6aae20b74",
-      "state": "machine-cross-checked"
-    },
-    "setup.area.locked_note": {
-      "text": "O painel já está registado no Home Assistant, por isso só um administrador do Home Assistant pode alterar aí a área. Este painel seguirá a área definida.",
-      "sourceHash": "0ca51d50aa061131b3b9333a8fb0bc98c01e466de1552278705acff628c83094",
-      "state": "machine-cross-checked"
-    },
-    "setup.area.non_admin_help": {
-      "text": "Localização deste painel. A escolha fica guardada e é aplicada quando o painel se registar ou da próxima vez que um administrador do Home Assistant iniciar sessão.",
-      "sourceHash": "a1a82f6c7a40fc0939b547dd53868e25454b5b5ced02fc1ccfbe97283d33f168",
       "state": "machine-cross-checked"
     },
     "setup.area.none": {

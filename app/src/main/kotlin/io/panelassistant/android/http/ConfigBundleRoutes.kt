@@ -128,7 +128,7 @@ internal class ConfigBundleRoutes(
             if (spec == null) { warn.add("unknown key skipped: $key"); continue }
             if (spec.readOnly || spec.transient) { skipped.add(key); continue }
             // The owner's REST API switch stays as it is: an import never turns it on (or off).
-            if (key in SettingsRegistry.ownerOnlyKeys) { skipped.add(key); continue }
+            if (key in SettingsRegistry.neverRestoredKeys) { skipped.add(key); continue }
             if (fleet && (spec.scope != Scope.PORTABLE || spec.secret)) { skipped.add(key); continue }
             when (val v = SettingValue.validate(spec, raw)) {
                 is Validation.Ok -> {
@@ -334,7 +334,7 @@ internal class ConfigBundleRoutes(
                 continue
             }
             val spec = SettingsRegistry.spec(key) ?: continue
-            if (spec.readOnly || spec.transient || key in SettingsRegistry.ownerOnlyKeys) continue
+            if (spec.readOnly || spec.transient || key in SettingsRegistry.neverRestoredKeys) continue
             (SettingValue.validate(spec, raw) as? Validation.Ok)?.let { accepted[key] = it.normalized }
         }
         preserveUnconfiguredZigbeeOwnership(accepted, config.zigbeeRouterConfigured)

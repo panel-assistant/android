@@ -1,162 +1,92 @@
 package io.panelassistant.android.http
 
 import android.util.Log
-import io.panelassistant.android.CommandOrigin
 import io.panelassistant.android.Config
+import io.panelassistant.android.HaConnectionRoutes
 import io.panelassistant.android.config.isLiteralNullAreaName
+import io.panelassistant.android.config.normalizedHaAreaName
 import io.panelassistant.android.dashboard.HaAreaCatalog
-import io.panelassistant.android.dashboard.applyRequestedArea
 import io.panelassistant.android.dashboard.haAreaCatalog
-import io.panelassistant.android.dashboard.haAreaOwnerKey
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsProtocol
 import io.panelassistant.android.panelassistant.PanelAssistantHaFactsStore
+import io.panelassistant.android.panelassistant.PanelAssistantHaReads
+import io.panelassistant.android.panelassistant.PanelAssistantReadException
+import io.panelassistant.android.panelassistant.PanelAssistantSessionRequests
 import io.panelassistant.android.util.Json
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Share the area presentation for Configure and Setup while retaining raw rows for repair. */
-internal fun haAreaCatalogPresentationJson(catalog: HaAreaCatalog): String {
-    val areas = catalog.areas.filterNot { isLiteralNullAreaName(it.name) }.joinToString(",") { area ->
-        "{\"area_id\":${Json.str(area.areaId)},\"name\":${Json.str(area.name)}," +
-            "\"icon\":${Json.str(area.icon)}}"
-    }
-    val invalidDeviceArea = HaAreaProtocol.hasLiteralNullAssignment(catalog.device, catalog.areas)
-    return "{\"areas\":[$areas],\"device\":{\"found\":${catalog.device.found}," +
-        "\"area_id\":${Json.str(if (invalidDeviceArea) "" else catalog.device.areaId)}," +
-        "\"area_name\":${Json.str(if (invalidDeviceArea) "" else catalog.device.areaName)}}," +
-        "\"admin\":${catalog.admin},\"queried\":${catalog.queried}}"
-}
-
+/**
+ * This panel's one Area: its device's in Home Assistant. A choice made on the panel moves the device over the Panel
+ * Assistant session ([choose]), and the value shown and used is the one Home Assistant states back ([follow]). Only a
+ * choice made before the panel was added waits here, until there is a device to move.
+ */
 internal class HaAreaRuntime(
     private val config: Config,
     private val scope: CoroutineScope,
-    private val directConfigMutationLock: Any,
+    private val requests: PanelAssistantSessionRequests? = null,
     private val onAreaAdopted: () -> Unit = {},
     private val stopping: () -> Boolean,
 ) {
     private val followLock = Any()
     private var following: ((Set<String>) -> Unit)? = null
     private var haAreaJob: kotlinx.coroutines.Job? = null
-    private var haAreaWriteJob: kotlinx.coroutines.Job? = null
-
-    suspend fun areaJson(origin: CommandOrigin): String {
-        // `admin` tells the pickers whether editing is honest to offer (moving a device is admin-only).
-        val snapshot = captureHaAreaSnapshot()
-        // A read-only grant (REST off) reads the catalog without reconciling the Area either way.
-        val catalog = applyHaAreaPrecedence(snapshot, haAreaCatalog(config), reconcile = !origin.readOnly)
-        return JSONObject(haAreaCatalogPresentationJson(catalog))
-            .put("requested", config.haArea)
-            .toString()
-    }
-
-    fun stop() {
-        synchronized(followLock) {
-            following?.let(PanelAssistantHaFactsStore::removeListener)
-            following = null
-            haAreaJob?.cancel()
-            haAreaJob = null
-        }
-        haAreaWriteJob?.cancel()
-        haAreaWriteJob = null
-    }
-
-    fun onHaAreaCommitted() {
-        haAreaWriteJob?.cancel()
-        val snapshot = captureHaAreaSnapshot()
-        haAreaWriteJob = scope.launch {
-            runCatching { applyHaAreaPrecedence(snapshot, haAreaCatalog(config)) }
-                .onFailure { Log.w(TAG, "ha-area: write-back after config save failed", it) }
-        }
-    }
+    private val stated = Channel<Unit>(Channel.CONFLATED)
 
     /**
-     * The single owner of the HA-canonical area rule: adopt what Home Assistant reports, or push a pending
-     * request when HA has none and this session may write. Called by the area endpoint and whenever Panel
-     * Assistant states the Area, so the rule has exactly one implementation.
+     * Make [name] (blank for none) this panel's Area. False when Home Assistant did not take it: no session, a Panel
+     * Assistant without the command, or an Area that no longer exists. Nothing is stored for later then.
      */
-    private data class HaAreaSnapshot(
-        val ownerKey: String,
-        val deviceUid: String,
-        val panelId: String,
-        val localArea: String,
-        val userOverride: Boolean = false,
-    )
+    suspend fun choose(name: String): Boolean {
+        val area = normalizedHaAreaName(name)
+        val catalog = haAreaCatalog(config)
+        if (!movesDevice(catalog)) return config.commitHaArea(area, unsent = true)
+        val id = if (area.isBlank()) null else HaAreaProtocol.resolveAreaId(catalog.areas, area) ?: return false
+        if (requests?.movesArea != true || move(id) != Move.DONE) return false
+        // Home Assistant's own statement follows the answer, so the reply to this save already shows it.
+        withTimeoutOrNull(STATED_WAIT_MS) { while (!config.haArea.equals(area, ignoreCase = true)) delay(20) }
+        return true
+    }
 
-    private fun captureHaAreaSnapshot(): HaAreaSnapshot = HaAreaSnapshot(
-        ownerKey = haAreaOwnerKey(config),
-        deviceUid = config.deviceUid,
-        panelId = config.panelId,
-        localArea = config.haArea,
-        userOverride = config.haAreaUserOverride,
-    )
-
-    private fun ownsHaAreaSnapshot(snapshot: HaAreaSnapshot): Boolean =
-        snapshot.ownerKey == haAreaOwnerKey(config) &&
-            snapshot.deviceUid == config.deviceUid && snapshot.panelId == config.panelId &&
-            snapshot.localArea == config.haArea && snapshot.userOverride == config.haAreaUserOverride
-
-    private suspend fun applyHaAreaPrecedence(
-        snapshot: HaAreaSnapshot,
-        catalog: HaAreaCatalog,
-        reconcile: Boolean = true,
-    ): HaAreaCatalog {
-        if (!reconcile || !catalog.queried || !catalog.device.found || catalog.ownerKey != snapshot.ownerKey ||
-            !ownsHaAreaSnapshot(snapshot)
-        ) return catalog
-        if (catalog.admin &&
-            HaAreaProtocol.hasLiteralNullAssignment(catalog.device, catalog.areas) &&
-            ownsHaAreaSnapshot(snapshot)
-        ) {
-            val cleared = applyRequestedArea(config, "", snapshot.ownerKey)
-            // Panel Assistant states the cleared Area once Home Assistant reports it; nothing more to do here.
-            if (cleared) return catalog
+    /** The areas, this panel's device and Area, and whether a choice made now can reach Home Assistant. */
+    fun areaJson(): String {
+        val catalog = haAreaCatalog(config)
+        val areas = catalog.areas.filterNot { isLiteralNullAreaName(it.name) }.joinToString(",") { area ->
+            "{\"area_id\":${Json.str(area.areaId)},\"name\":${Json.str(area.name)},\"icon\":${Json.str(area.icon)}}"
         }
-        when (HaAreaProtocol.reconcile(snapshot.localArea, catalog.device.areaName, catalog.admin, snapshot.userOverride)) {
-            HaAreaProtocol.ReconcileAction.ADOPT_HA -> withContext(Dispatchers.IO) {
-                val adopted = synchronized(directConfigMutationLock) {
-                    if (!ownsHaAreaSnapshot(snapshot)) return@synchronized false
-                    config.synchronizedTransaction {
-                        if (!ownsHaAreaSnapshot(snapshot)) return@synchronizedTransaction false
-                        Log.i(TAG, "ha-area: adopting Home Assistant's area for this device")
-                        // Adoption is only reachable for a non-override value, or for an override that
-                        // matches HA in a different casing — either way nothing local-only remains.
-                        config.commitHaArea(catalog.device.areaName, userOverride = false)
-                    }
-                }
-                if (adopted) onAreaAdopted()
-            }
-            // Panel Assistant states the moved Area once Home Assistant reports it, and the rule then keeps it.
-            HaAreaProtocol.ReconcileAction.WRITE_BACK -> if (ownsHaAreaSnapshot(snapshot)) {
-                applyRequestedArea(config, snapshot.localArea, snapshot.ownerKey)
-            }
-            HaAreaProtocol.ReconcileAction.KEEP -> {
-                // An override HA has come to agree with (exactly) is no longer overriding anything.
-                if (snapshot.userOverride && catalog.device.areaName == snapshot.localArea &&
-                    ownsHaAreaSnapshot(snapshot)
-                ) withContext(Dispatchers.IO) {
-                    synchronized(directConfigMutationLock) {
-                        if (!ownsHaAreaSnapshot(snapshot)) return@synchronized
-                        config.synchronizedTransaction {
-                            if (!ownsHaAreaSnapshot(snapshot)) return@synchronizedTransaction false
-                            config.commitHaArea(snapshot.localArea, userOverride = false)
-                        }
-                    }
-                }
-            }
+        return "{\"areas\":[$areas],\"device\":{\"found\":${catalog.device.found}," +
+            "\"area_id\":${Json.str(catalog.device.areaId)},\"area_name\":${Json.str(catalog.device.areaName)}}," +
+            "\"queried\":${catalog.queried},\"editable\":${requests?.movesArea == true || !movesDevice(catalog)}," +
+            "\"requested\":${Json.str(config.haArea)}}"
+    }
+
+    /** [areaJson] once Panel Assistant has stated the areas; never blocks a config response. */
+    fun haAreaCatalogJson(): String? = if (haAreaCatalog(config).queried) areaJson() else null
+
+    /** Once Home Assistant has this panel's device, only Home Assistant holds its Area. */
+    private fun movesDevice(catalog: HaAreaCatalog): Boolean =
+        if (catalog.queried) catalog.device.found else HaConnectionRoutes.panelAssistantEntryId(config) != null
+
+    private enum class Move { DONE, REFUSED, UNANSWERED }
+
+    private suspend fun move(areaId: String?): Move = try {
+        checkNotNull(requests).moveArea(areaId, MOVE_TIMEOUT_MS)
+        Move.DONE
+    } catch (failed: PanelAssistantReadException) {
+        when (failed.code) {
+            PanelAssistantHaReads.CODE_NO_SESSION, PanelAssistantHaReads.CODE_SESSION_CLOSED,
+            PanelAssistantHaReads.CODE_TIMEOUT -> Move.UNANSWERED
+            else -> Move.REFUSED
         }
-        return catalog
     }
 
     /**
-     * Converge the panel's area WITHOUT waiting for a person.
-     *
-     * "Home Assistant is canonical" was once implemented only at read time, and every reader was a UI control, so a
-     * panel nobody had opened the picker on never adopted anything. Panel Assistant states the Area in every hello
-     * and again whenever Home Assistant moves the device or changes its areas; each statement runs the rule once.
-     * Nothing is read from Home Assistant here.
+     * Follow the Area Panel Assistant states in every hello and whenever Home Assistant moves the device or changes
+     * its areas, without waiting for a person to open a page. Nothing is read from Home Assistant here.
      */
     fun startHaAreaConvergence() {
         val listener: (Set<String>) -> Unit = { sections ->
@@ -168,30 +98,70 @@ internal class HaAreaRuntime(
             if (following != null || stopping()) return
             following = listener
             PanelAssistantHaFactsStore.addListener(listener)
+            // An unsent Area can go only once the session takes requests, just after its hello stated the Area.
+            requests?.onOpen = ::followStatedArea
+            // One at a time, so the answer to a move is recorded before the statement that follows it is read.
+            haAreaJob = scope.launch {
+                for (signal in stated) {
+                    try {
+                        follow()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failed: Exception) {
+                        Log.w(TAG, "ha-area: following Panel Assistant's Area failed", failed)
+                    }
+                }
+            }
         }
-        // The stored statement may predate a local change made while Panel Assistant was unreachable.
         followStatedArea()
     }
 
-    private fun followStatedArea() {
+    fun stop() {
         synchronized(followLock) {
-            if (following == null || stopping()) return
+            following?.let(PanelAssistantHaFactsStore::removeListener)
+            following = null
+            requests?.onOpen = {}
             haAreaJob?.cancel()
-            haAreaJob = scope.launch {
-                runCatching { applyHaAreaPrecedence(captureHaAreaSnapshot(), haAreaCatalog(config)) }
-                    .onFailure { Log.w(TAG, "ha-area: following Panel Assistant's Area failed", it) }
-            }
+            haAreaJob = null
         }
     }
 
-    /** The Area as Panel Assistant last stated it for the current owner; never blocks a config response. */
-    fun haAreaCatalogJson(): String? {
-        val catalog = haAreaCatalog(config)
-        if (!catalog.queried) return null
-        return haAreaCatalogPresentationJson(catalog)
+    private fun followStatedArea() {
+        stated.trySend(Unit)
     }
 
-    companion object {
-        private const val TAG = "ha-paneld/http"
+    private suspend fun follow() {
+        val catalog = statedCatalog() ?: return
+        val settled = when {
+            catalog.device.areaName.isNotBlank() || !config.haAreaUnsent -> true
+            // Home Assistant has no Area and the person chose one before it could take it: send that once.
+            requests?.movesArea != true -> return
+            else -> when (val id = HaAreaProtocol.resolveAreaId(catalog.areas, config.haArea)) {
+                null -> true
+                else -> when (move(id)) {
+                    Move.UNANSWERED -> return
+                    // Its answer is the Area it states next.
+                    Move.DONE -> { config.synchronizedTransaction { config.commitHaArea(config.haArea, unsent = false) }; return }
+                    Move.REFUSED -> true
+                }
+            }
+        }
+        val adopted = settled && config.synchronizedTransaction {
+            // Read again under the lock the facts are stored under: an account change since makes them another panel's.
+            val area = statedCatalog()?.device?.areaName ?: return@synchronizedTransaction false
+            if (area == config.haArea && !config.haAreaUnsent) return@synchronizedTransaction false
+            config.commitHaArea(area, unsent = false)
+        }
+        if (adopted) onAreaAdopted()
+    }
+
+    /** What Panel Assistant stated about this panel's device since the app started; before it has one, "no Area" means nothing. */
+    private fun statedCatalog(): HaAreaCatalog? =
+        haAreaCatalog(config).takeIf { it.device.found && PanelAssistantHaFactsStore.statedSinceStart(config) }
+
+    private companion object {
+        const val TAG = "ha-paneld/http"
+        const val MOVE_TIMEOUT_MS = 10_000L
+        const val STATED_WAIT_MS = 2_000L
     }
 }
