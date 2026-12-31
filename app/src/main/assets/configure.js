@@ -18,6 +18,7 @@
   // Whether the latest input event on a number field was a step (arrow key or spinner), not typing.
   var stepping = false;
   var configWatch = null;
+  var areaToConfirm = null;
 
   function fieldOf(key) {
     for (var i = 0; i < cfg.schema.length; i++) if (cfg.schema[i].key === key) return cfg.schema[i];
@@ -113,8 +114,8 @@
     if (any(["auto_sleep", "presence_mode"]) && !haChanged) cfg.invalidateAutoSleepData(false);
     if ((haChanged || any(["auto_sleep", "room_lights_presence", "ha_area"])) && cfg.invalidateRoomLights) cfg.invalidateRoomLights();
     if ((haChanged || any(["auto_sleep", "presence_mode"])) && cfg.values.auto_sleep === "true") setTimeout(cfg.loadAutoSleepData, 0);
+    if (haChanged || any(["ha_area"])) cfg.scheduleAutoSleepPrerequisite();
     if (haChanged) {
-      cfg.scheduleAutoSleepPrerequisite();
       cfg.loadHaUserStatus();
       cfg.loadHomeDashboards();
       cfg.voicePipelinesCatalog = null;
@@ -146,6 +147,12 @@
     var previousUrl = cfg.values.ha_url, previousAuth = cfg.haAuth;
     var values = panelValues(body), expose = body.ha_expose || {}, changedKeys = [];
     Object.keys(values).forEach(function (key) {
+      // The move can succeed before Home Assistant states the Area. Even when the picker already
+      // shows it, that confirmation can change the panel's answer about Auto-sleep.
+      if (key === "ha_area" && values[key] === areaToConfirm) {
+        areaToConfirm = null;
+        cfg.scheduleAutoSleepPrerequisite();
+      }
       cfg.panel[key] = values[key];
       var hold = holds[key];
       // A proposed value nobody sent gives way when the panel's own value changes (browser sign-in wrote it).
@@ -286,6 +293,7 @@
       value = hold.pushed && latest !== hold.before ? latest : stored != null ? stored : hold.sent;
       var field = fieldOf(key);
       if (!expose && field && field.secret) value = "";   // a secret is never shown back; blank keeps it
+      if (id === "ha_area") areaToConfirm = value;
       if (expose) cfg.panelExpose[key] = value;
       else cfg.panel[key] = value;
     }
@@ -294,6 +302,8 @@
     // refusal of the newer change puts this value back, not the one from before it.
     if (hold.queued || hold.timer || hold.local) {
       if (applied) { hold.before = value; hold.pushed = false; }
+      // A queued move can be refused, leaving this Area in effect.
+      if (applied && id === "ha_area") refreshDependents([id], false);
       if (hold.queued) { var next = hold.queued; hold.queued = null; send(key, expose, next); }
       return;
     }
