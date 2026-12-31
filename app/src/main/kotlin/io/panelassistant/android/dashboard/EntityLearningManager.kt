@@ -499,8 +499,11 @@ class EntityLearningManager(
             // at all and trusts a startup sync that skips when a persisted catalog exists: full catalog,
             // zero applied ids, eternal "Preparing" hold. A store read and a commit close the class; the
             // scheduled/background sync refreshes afterwards as usual.
-            if (!config.dashboardEntityLearningApplied && catalogCount() != null) {
+            if (!config.dashboardEntityLearningApplied) {
                 runCatching {
+                    // The setup count also persists incomplete scans. Only a safe count can start filtering.
+                    val snapshot = store.snapshot(instance(), dashboardPath())
+                    if (snapshot.catalogCount == 0 || snapshot.blockingIssueCount > 0) return@runCatching
                     val active = desiredIds(System.currentTimeMillis())
                     if (active.isNotEmpty()) {
                         check(config.commitDashboardEntitySubscription(true, active, applied = true)) {
