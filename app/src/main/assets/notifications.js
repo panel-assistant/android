@@ -84,8 +84,7 @@
     if (presentation && talking(presentation.hold)) hangUp();
     closeLive();
     presentation = null;
-    if (ringTimer !== null) window.clearInterval(ringTimer);
-    ringTimer = null;
+    stopRing();
     reportActions();
     if (shadow) {
       var img = shadow.getElementById('notification-image');
@@ -535,11 +534,25 @@
   // conversation no longer than its card is on screen, because Hang up is on it.
   var talk = null, pressedAt = -Infinity, takesSound = Object.create(null), TALK_SETTLE_MS = 600, TALK_NOTE_MS = 3000;
   // A card for a call rings for as long as it is on screen and unanswered, and has Answer from the start.
-  var ringTimer = null, RING_EVERY_MS = 3000, ANSWER_MS = 10000;
+  var ringTimer = null, ringing = false, RING_EVERY_MS = 3000, ANSWER_MS = 10000;
   var TALK_REFUSED = {muted: ['talk_muted', 'Microphone muted'], busy: ['talk_busy', 'Microphone in use'], hung_up: null, left: null, limit: null};
   function talking(hold) { return !!talk && !talk.ending && talk.hold === hold; }
   function ask(type, payload) {
     if (window.haPaneldV2 && typeof window.haPaneldV2.postMessage === 'function') window.haPaneldV2.postMessage(JSON.stringify({type: type, payload: payload}));
+  }
+  function ring() {
+    if (talk) return;
+    ringing = true;
+    ask('callRing');
+  }
+  function silenceRing() {
+    if (ringing) ask('callRingEnd');
+    ringing = false;
+  }
+  function stopRing() {
+    if (ringTimer !== null) window.clearInterval(ringTimer);
+    ringTimer = null;
+    silenceRing();
   }
   function appSays(event) {
     var said;
@@ -584,7 +597,8 @@
       if (talk.caller) shadow.getElementById('notification-title').textContent = talk.caller;
       shadow.getElementById('notification-message').textContent = label('in_call', 'In a call');
     }
-    if (!mine && ringTimer === null && !stale(owned)) { ask('callRing'); ringTimer = window.setInterval(function () { if (!talk) ask('callRing'); }, RING_EVERY_MS); }
+    if (presentation.dismissing) stopRing();
+    else if (!mine && ringTimer === null && !stale(owned)) { ring(); ringTimer = window.setInterval(ring, RING_EVERY_MS); }
   }
   function pressTalk() {
     var owned = presentation && presentation.hold, since = owned && (owned.call ? presentation.since : live && live.takes);
@@ -600,7 +614,11 @@
     owned.timer = owned.deadline = null;
     keepTime(owned, talk.left);
     if (live) window.clearTimeout(live.end);
-    if (owned.call) ask('callAnswer'); else ask('talkStart', {camera: live.camera});
+    if (owned.call) {
+      // Keep the original chime schedule in case the microphone cannot open.
+      silenceRing();
+      ask('callAnswer');
+    } else ask('talkStart', {camera: live.camera});
     render();
   }
   // The app has opened the microphone, for nobody yet: Panel Assistant is told, and connects the caller. This
@@ -1047,6 +1065,8 @@
     document.removeEventListener('DOMContentLoaded', start);
     window.removeEventListener('resize', reportActions);
     document.removeEventListener('visibilitychange', visibility);
+    window.removeEventListener('pagehide', stopRing);
+    window.removeEventListener('pageshow', repaintTalk);
     if (window.haPaneldV2 && window.haPaneldV2.removeEventListener) window.haPaneldV2.removeEventListener('message', appSays);
   }
   window.__panelNotifications = {show: show, camera: camera, clear: clear, screen: screen, teardown: teardown};
@@ -1057,6 +1077,8 @@
     bodyObserver.observe(document.body, {childList: true});
     window.addEventListener('resize', reportActions);
     document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', stopRing);
+    window.addEventListener('pageshow', repaintTalk);
     if (window.haPaneldV2 && window.haPaneldV2.addEventListener) window.haPaneldV2.addEventListener('message', appSays);
     waitForMount();
   }
