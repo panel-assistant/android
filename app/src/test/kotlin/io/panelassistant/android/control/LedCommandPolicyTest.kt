@@ -31,14 +31,14 @@ class LedCommandPolicyTest {
         assertEquals(previous.copy(effect = LedEffects.Effect.BLINK), desired)
     }
 
-    @Test fun offClearsPersistedColorAndEffect() {
+    @Test fun offKeepsThePersistedColorAndClearsLevelAndEffect() {
         val desired = LedCommandPolicy.command(
             CommandValue.Light(on = false),
             LedCommandPolicy.Desired(true, 70, 10, 20, 30, LedEffects.Effect.STROBE),
         )
 
         assertFalse(desired.on)
-        assertEquals("0,0,0,0,0", desired.storedColor())
+        assertEquals("0,0,10,20,30", desired.storedColor())
         assertEquals("", desired.storedEffect())
     }
 
