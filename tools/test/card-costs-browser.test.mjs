@@ -15,6 +15,11 @@ function build() {
   const real = performance.now.bind(performance);
   let clock = 0;
   performance.now = () => clock;
+  window.work = (cost, elsewhere = 0) => {
+    const from = real();
+    while (real() - from < cost);
+    clock += cost + elsewhere;
+  };
   // What a script that waits this way would see: the next 16 ms frame, and a timer that runs on while a card works.
   // Only the timing script is given these; the test's own waiting must not move the clock.
   window.frame = (then) => requestAnimationFrame(() => { clock = (Math.floor(clock / 16) + 1) * 16; then(clock); });
@@ -30,11 +35,7 @@ function build() {
       this.draws = (this.draws || 0) + 1;
       if (this.broken) throw new Error('an invented card that fails');
       for (const child of this.children) child._element.hass = hass;
-      queueMicrotask(() => {
-        const from = real();
-        while (real() - from < this.cost);
-        clock += this.cost + (this.draws % 3 ? 50 : 0);
-      });
+      queueMicrotask(() => work(this.cost, this.draws % 3 ? 50 : 0));
     }
   });
   const root = document.body.appendChild(document.createElement('home-assistant'));
@@ -109,7 +110,7 @@ test('a card that takes no notice of new data is still timed, and cards get toda
     const root = document.querySelector('home-assistant'), states = root.hass.states;
     root.hass = Object.defineProperty({}, 'states', { enumerable: true, configurable: true, get: () => states });
     customElements.define('invented-part', class extends HTMLElement {
-      requestUpdate() { queueMicrotask(() => { const from = performance.now(); while (performance.now() - from < this.cost); }); }
+      requestUpdate() { queueMicrotask(() => work(this.cost)); }
     });
     const holder = root.shadowRoot.firstChild.appendChild(document.createElement('hui-card'));
     holder.style.display = 'block';
@@ -120,7 +121,7 @@ test('a card that takes no notice of new data is still timed, and cards get toda
   });
   const [{ payload }] = await answer(page);
   const tile = payload.cards.find(({ type }) => type === 'invented-tile');
-  assert.ok(Math.abs(tile.ms - 9) < 1.5, `${tile.ms} ms of 9`);
+  assert.equal(tile.ms, 9);
   assert.equal(tile.name, 'Hall');
   assert.equal(await page.evaluate(() => 'value' in Object.getOwnPropertyDescriptor(window.elements[1].seen, 'states')), true);
 });
