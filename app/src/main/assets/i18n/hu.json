@@ -99,9 +99,9 @@
       "state": "machine-cross-checked"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "A területet itt csak akkor módosíthatod, ha a panel a Panel Assistant naprakész verziójához csatlakozik.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "text": "Automatikus alvás aktivitása",
@@ -9814,9 +9814,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "A panel területe. Ha itt másik területet választasz, a panelhez tartozó eszköz átkerül arra a területre a Home Assistant rendszerben. Az Automatikus alvás ezután az adott terület érzékelőit használja, hacsak nem választasz érzékelőket kézzel.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "text": "Terület a Home Assistantban",
@@ -10484,9 +10484,9 @@
       "state": "machine-cross-checked"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "A hangerő megegyezik a panel médialejátszójáéval a Home Assistant rendszerben.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "text": "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel.",
@@ -11364,14 +11364,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Ezen a képernyőn nem lehet fájlokat menteni. A fájl letöltéséhez nyisd meg a panelt egy másik eszköz böngészőjében.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Ezen a panelen nincs fájlválasztó. A fájl kiválasztásához nyisd meg a panelt egy másik eszköz böngészőjében.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "A panel nem erősítette meg a módosítást. Töltsd újra az oldalt, és ellenőrizd a módosítást, mielőtt újra próbálkozol.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Ha megváltozott a jelszó, szerkeszd ott a mentett hálózatot, és add meg az új jelszót.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Ezt a hálózatot az Android már mentette. A csatlakozáshoz nyisd meg az Android Wi-Fi beállításait.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "Nem sikerült Wi-Fi-hálózatokat keresni.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "Android 10 esetén hagyd jóvá a Wi-Fi kapcsolatról szóló értesítést, ha megjelenik. Előfordulhat, hogy az Android a jelenlegi hálózaton marad. A váltáshoz válaszd ki az új hálózatot az Android Wi-Fi beállításaiban.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

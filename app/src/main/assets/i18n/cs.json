@@ -94,9 +94,9 @@
       "state": "machine-cross-checked"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "Oblast tu můžete změnit, jen když je tento panel připojen k aktuální verzi Panel Assistant.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "text": "Aktivita automatického uspání",
@@ -8899,9 +8899,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "Oblast, ve které se tento panel nachází. Pokud zde vyberete jinou oblast, přesunete do ní zařízení panelu v Home Assistant. Automatické uspání pak využívá senzory v nové oblasti, pokud je nevyberete sami.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "text": "Oblast v Home Assistant",
@@ -9439,9 +9439,9 @@
       "state": "machine-cross-checked"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "Stejná hlasitost jako u přehrávače médií tohoto panelu v Home Assistant.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "text": "Probuzení po kalibrovaném mávnutí: volný prostor → přiblížení → volný prostor. Nastavte detekci přiblížení na panelu.",
@@ -10634,14 +10634,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Na této obrazovce nelze ukládat soubory. Pro stažení souboru otevřete panel v prohlížeči na jiném zařízení.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Tento panel nemá nástroj pro výběr souborů. Pro výběr souboru otevřete panel v prohlížeči na jiném zařízení.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "Panel tuto změnu nepotvrdil. Načtěte stránku znovu a před dalším pokusem změnu zkontrolujte.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Pokud se heslo změnilo, upravte tam uloženou síť a zadejte nové heslo.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Tato síť je uložená v systému Android. Pro připojení otevřete nastavení Wi-Fi v systému Android.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "Sítě Wi-Fi se nepodařilo vyhledat.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "V systému Android 10 potvrďte oznámení o Wi-Fi, pokud se zobrazí. Android může zachovat připojení ke stávající síti. Pro přepnutí vyberte novou síť v nastavení Wi-Fi v systému Android.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",
