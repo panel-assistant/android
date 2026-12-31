@@ -319,7 +319,7 @@
       "state": "machine-cross-checked"
     },
     "configure.auto_sleep.insufficient_history": {
-      "text": "Aktivitetssensorene i dette området er utilgjengelige eller har registrert for lite aktivitet, så automatisk hvilemodus bruker tidsgrensen for inaktivitet på berøringsskjermen. Sjekk sensorene i Home Assistant eller velg sensorer under Aktivitetssensorer.",
+      "text": "Aktivitetssensorene i dette området er utilgjengelige eller har registrert for lite data, så automatisk hvilemodus bruker tidsgrensen for inaktivitet på berøringsskjermen. Sjekk sensorene i Home Assistant eller velg sensorer under Aktivitetssensorer.",
       "sourceHash": "41dc2a33c2a9a679e329880d2d4036a8ec97cfc5dfe804c4757c90905cfada27",
       "state": "machine-cross-checked"
     },
@@ -6359,7 +6359,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.strategy_allowed_note": {
-      "text": "Home Assistant bygger dette dashbordet ut fra en strategi, og en strategi lager bare kort for entiteter den kan se. Hvis du tillater videre oppdatering etter denne kontrollen, får entiteter utenfor abonnementet ikke noe kort her og blir aldri lært. Derfor kan ikke denne siden vise hva som mangler. Åpne det samme dashbordet i Home Assistant på en annen enhet, og fest entiteten bak hvert kort som mangler her.",
+      "text": "Home Assistant bygger dette dashbordet ut fra en strategi, og en strategi lager bare kort for entiteter den kan se. Hvis du velger Tillat for denne kontrollen, får entiteter utenfor abonnementet ikke noe kort her og blir aldri registrert. Derfor kan ikke denne siden vise hva som mangler. Åpne det samme dashbordet i Home Assistant på en annen enhet, og fest entiteten bak hvert kort som mangler her.",
       "sourceHash": "70b006b69bb10b22043fbe4f51269ef7cd47586b1e0dfa6f5c02be15f119782b",
       "state": "machine-cross-checked"
     },
@@ -7799,7 +7799,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Kontroller som krever systemtilgang, er deaktivert – Panel Assistant har ikke funnet fungerende systemtilgang på dette panelet. {detail}",
+      "text": "Kontroller som krever systemtilgang, er deaktivert — Panel Assistant har ikke funnet fungerende systemtilgang på dette panelet. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -9199,7 +9199,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Dashbordappen lukker seg stadig. Panel Assistant har åpnet den på nytt fire ganger og venter nå i 30 minutter før neste forsøk. Trykk på Last inn på nytt på fanen Dashbord for å prøve nå. Hvis appen lukker seg igjen, oppdaterer du den eller velger en annen dashbordapp under Konfigurer → Dashbord.",
+      "text": "Dashbordappen lukker seg stadig — Panel Assistant har åpnet den på nytt fire ganger og venter nå i 30 minutter før neste forsøk. Trykk på Last inn på nytt på fanen Dashbord for å prøve nå. Hvis appen lukker seg igjen, oppdaterer du den eller velger en annen dashbordapp under Konfigurer → Dashbord.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -9214,27 +9214,27 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Zigbee-ruteren ble slått av fordi gatewayen stadig startet på nytt eller overbelastet panelet. Resten av panelet fungerer fortsatt. Slå på Zigbee-ruter under Konfigurer → System for å prøve igjen.",
+      "text": "Zigbee-ruteren ble slått av — ruterens gateway startet stadig på nytt eller overbelastet panelet. Resten av panelet fungerer fortsatt. Slå på Zigbee-ruter under Konfigurer → System for å prøve igjen.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Zigbee-ruteren ble slått av, men gatewayen kjører kanskje fortsatt. Det kan gjøre panelet tregt. Velg Start på nytt på fanen Dashbord for å starte panelet på nytt. Panel Assistant prøver å stoppe gatewayen igjen ved oppstart.",
+      "text": "Zigbee-ruteren ble slått av, men ruterens gateway kjører kanskje fortsatt — det kan gjøre panelet tregt. Velg Start på nytt på fanen Dashbord for å starte panelet på nytt. Panel Assistant prøver å stoppe gatewayen igjen ved oppstart.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Zigbee-gatewayen bruker mye prosessortid. Den er koblet til Zigbee-nettverket ditt og fikk derfor fortsette å kjøre. Hvis panelet virker tregt, slår du Zigbee-ruter av og på igjen under Konfigurer → System.",
+      "text": "Zigbee-gatewayen bruker mye prosessortid — den er koblet til Zigbee-nettverket ditt og fikk derfor fortsette å kjøre. Hvis panelet virker tregt, slår du Zigbee-ruter av og på igjen under Konfigurer → System.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_unjoined": {
-      "text": "Zigbee-ruteren er aktivert, men ennå ikke tilkoblet. Gjentatte tilkoblingsforsøk kan bruke mye CPU. Koble panelet til Zigbee-koordinatoren, eller slå av Zigbee-ruteren med bryteren (OFF).",
+      "text": "Zigbee-ruteren er aktivert, men ennå ikke tilkoblet — gjentatte tilkoblingsforsøk kan bruke mye CPU. Koble dette panelet til Zigbee-koordinatoren din, eller slå av Zigbee-ruteren med bryteren (OFF).",
       "sourceHash": "fa2fc190bf321a66d390babada6cd7a8c84433a8d4f7ca71d098d6641b799e07",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Produsentens Zigbee-programvare har en kjent feil som etter noen timer kan gjøre panelet tregt eller få Zigbee til å slutte å virke. Panel Assistant endrer ikke denne programvaren. Hvis dette skjer, starter du panelet på nytt.",
+      "text": "Produsentens Zigbee-programvare har en kjent feil — etter noen timer kan den gjøre panelet tregt eller få Zigbee til å slutte å virke. Panel Assistant endrer ikke denne programvaren. Hvis dette skjer, starter du panelet på nytt.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -9244,7 +9244,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.runaway": {
-      "text": "Aktiviteten i Zigbee-gatewayen er ute av kontroll. Automatisk begrensning pågår.",
+      "text": "Aktiviteten i Zigbee-gatewayen er ute av kontroll — automatisk begrensning pågår.",
       "sourceHash": "0853c48982725c3ca3cd938cf0d637ddcde721f725b0d344a6d601989e00e89f",
       "state": "machine-cross-checked"
     },

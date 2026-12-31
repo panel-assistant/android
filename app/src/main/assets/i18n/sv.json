@@ -844,7 +844,7 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.reset_confirm": {
-      "text": "Radera de senaste sju dagarnas ljushistorik och börja om inlärningen?",
+      "text": "Radera de senaste sju dagarnas historik över omgivningsljus och börja om inlärningen?",
       "sourceHash": "11d44cad9fa4477eac43068a01928799cbdc4fbc707a91bf099d4317843b0607",
       "state": "machine-cross-checked"
     },
@@ -5804,7 +5804,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.enable_confirm": {
-      "text": "Behålla den aktuella strömmen ({current} entiteter) och aktivera framtida automatiska policyuppdateringar?",
+      "text": "Behålla den aktuella strömmen (antal entiteter: {current}) och aktivera framtida automatiska policyuppdateringar?",
       "sourceHash": "bac6011889095102b94474f07be420771d6019f85ae6145be6e969f509525ecc",
       "state": "machine-cross-checked"
     },
@@ -5814,7 +5814,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.replace_confirm": {
-      "text": "Ersätta den aktuella strömmen ({current} entiteter) med de entiteter som policyn har valt ({desired})? Tillagda: {added}, borttagna: {removed}. Instrumentpanelen laddas om.",
+      "text": "Ersätta den aktuella strömmen (antal entiteter: {current}) med de entiteter som policyn har valt (antal entiteter: {desired})? Tillagda: {added}, borttagna: {removed}. Instrumentpanelen laddas om.",
       "sourceHash": "770343d8562dc49d471c9d0759a998a6c18ca3f79c9d7d27c24c430ce99e6834",
       "state": "machine-cross-checked"
     },
@@ -7799,7 +7799,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Reglage som kräver systemåtkomst är inaktiverade – Panel Assistant har inte hittat någon fungerande systemåtkomst på den här panelen. {detail}",
+      "text": "Reglage som kräver systemåtkomst är inaktiverade — Panel Assistant har inte hittat någon fungerande systemåtkomst på den här panelen. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -9129,7 +9129,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.button.repair_title": {
-      "text": "Reparationen startas av dig, resultatet kontrolleras och panelen startas aldrig om",
+      "text": "Du startar reparationen själv. Inställningarna läses av igen för kontroll. Panelen startas aldrig om",
       "sourceHash": "e8af7e6d7a717d25be060e60abb34f970a5534d9836423a0972de0690e5ecb34",
       "state": "machine-cross-checked"
     },
@@ -9194,12 +9194,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "Den inbyggda instrumentpanelen kunde inte hållas öppen – panelen har pausat försöken att öppna den igen i upp till 10 minuter. Tryck på Läs in igen på fliken Kontrollpanel för att försöka nu. Om det händer igen laddar du ned Diagnostikrapport från samma flik och skapar ett ärende på GitHub.",
+      "text": "Den inbyggda instrumentpanelen kunde inte hållas öppen — panelen har pausat försöken att öppna den igen i upp till 10 minuter. Tryck på Läs in igen på fliken Kontrollpanel för att försöka nu. Om det händer igen laddar du ned Diagnostikrapport från samma flik och skapar ett ärende på GitHub.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Instrumentpanelsappen stängs hela tiden – Panel Assistant har öppnat den igen fyra gånger och väntar nu 30 minuter innan nästa försök. Tryck på Läs in igen på fliken Kontrollpanel för att försöka nu. Om appen stängs igen uppdaterar du den eller väljer en annan app under Konfigurera → Kontrollpanel → Instrumentpanelens app.",
+      "text": "Instrumentpanelsappen stängs hela tiden — Panel Assistant har öppnat den igen fyra gånger och väntar nu 30 minuter innan nästa försök. Tryck på Läs in igen på fliken Kontrollpanel för att försöka nu. Om appen stängs igen uppdaterar du den eller väljer en annan instrumentpanelsapp under Konfigurera → Kontrollpanel.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -9214,27 +9214,27 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Zigbee-routern stängdes av – dess gateway startade om gång på gång eller överbelastade panelen. Resten av panelen fungerar fortfarande. Aktivera Zigbee-router under Konfigurera → System för att försöka igen.",
+      "text": "Zigbee-routern stängdes av — dess gateway startade om gång på gång eller överbelastade panelen. Resten av panelen fungerar fortfarande. Aktivera Zigbee-router under Konfigurera → System för att försöka igen.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Zigbee-routern stängdes av, men dess gateway kanske fortfarande körs. Det kan göra panelen långsam. Starta om panelen med Starta om på fliken Kontrollpanel. När Panel Assistant startar försöker den stoppa gatewayen igen.",
+      "text": "Zigbee-routern stängdes av, men dess gateway kanske fortfarande körs — det kan göra panelen långsam. Starta om panelen med Starta om på fliken Kontrollpanel. När Panel Assistant startar försöker den stoppa gatewayen igen.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Zigbee-gatewayen använder mycket processortid – den är ansluten till ditt Zigbee-nätverk och fick därför fortsätta köras. Om panelen känns långsam stänger du av Zigbee-router och slår på den igen under Konfigurera → System.",
+      "text": "Zigbee-gatewayen använder mycket processortid — den är ansluten till ditt Zigbee-nätverk och fick därför fortsätta köras. Om panelen känns långsam stänger du av Zigbee-router och slår på den igen under Konfigurera → System.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_unjoined": {
-      "text": "Zigbee-routern är på men har inte anslutits till nätverket. Upprepade anslutningsförsök kan använda mycket CPU. Anslut panelen till din Zigbee-koordinator eller slå av (OFF) Zigbee-routern med reglaget.",
+      "text": "Zigbee-routern är på men har inte anslutits till nätverket — upprepade anslutningsförsök kan använda mycket CPU. Anslut panelen till din Zigbee-koordinator eller slå av (OFF) Zigbee-routern med reglaget.",
       "sourceHash": "fa2fc190bf321a66d390babada6cd7a8c84433a8d4f7ca71d098d6641b799e07",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Tillverkarens Zigbee-programvara har ett känt fel – efter några timmar kan den göra panelen långsam eller få Zigbee att sluta fungera. Panel Assistant ändrar inte den programvaran. Starta om panelen om det händer.",
+      "text": "Tillverkarens Zigbee-programvara har ett känt fel — efter några timmar kan den göra panelen långsam eller få Zigbee att sluta fungera. Panel Assistant ändrar inte den programvaran. Starta om panelen om det händer.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -9244,7 +9244,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.runaway": {
-      "text": "Zigbee-gatewayen har okontrollerad aktivitet. Automatisk begränsning pågår.",
+      "text": "Zigbee-gatewayen har okontrollerad aktivitet — automatisk begränsning pågår.",
       "sourceHash": "0853c48982725c3ca3cd938cf0d637ddcde721f725b0d344a6d601989e00e89f",
       "state": "machine-cross-checked"
     },

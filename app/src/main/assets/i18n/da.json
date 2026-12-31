@@ -844,7 +844,7 @@
       "state": "machine-cross-checked"
     },
     "configure.brightness.reset_confirm": {
-      "text": "Slet de seneste syv dages lyshistorik, og begynd indlæringen forfra?",
+      "text": "Slet de seneste syv dages historik for omgivelseslys, og begynd indlæringen forfra?",
       "sourceHash": "11d44cad9fa4477eac43068a01928799cbdc4fbc707a91bf099d4317843b0607",
       "state": "machine-cross-checked"
     },
@@ -7799,7 +7799,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Funktioner, der kræver systemadgang, er deaktiveret. Panel Assistant har ikke fundet fungerende systemadgang på dette panel. {detail}",
+      "text": "Funktioner, der kræver systemadgang, er deaktiveret — Panel Assistant har ikke fundet fungerende systemadgang på dette panel. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -9089,7 +9089,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.acknowledged": {
-      "text": "Panelets websider viser, at der er kvitteret for denne uændrede advarsel. API, diagnostik og installationskontroller rapporterer den stadig.",
+      "text": "Der er kvitteret for denne uændrede advarsel på panelets websider. API, diagnostik og installationskontroller rapporterer den stadig.",
       "sourceHash": "4f5c25820fd583ab50f8057662be99abef99e2a3ed6af5e21cc96a817e31316f",
       "state": "machine-cross-checked"
     },
@@ -9194,12 +9194,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "Det indbyggede betjeningspanel blev ved med at lukke. Panelet har sat forsøgene på at åbne det igen på pause i op til 10 minutter. Tryk på Genindlæs på fanen Oversigt for at prøve nu. Hvis det sker igen, skal du hente Diagnostikrapport fra samme fane og oprette en sag på GitHub.",
+      "text": "Det indbyggede betjeningspanel blev ved med at lukke — panelet har sat forsøgene på at åbne det igen på pause i op til 10 minutter. Tryk på Genindlæs på fanen Oversigt for at prøve nu. Hvis det sker igen, skal du hente Diagnostikrapport fra samme fane og oprette en sag på GitHub.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Betjeningspanelappen bliver ved med at lukke. Panel Assistant har åbnet den igen fire gange og venter nu 30 minutter før næste forsøg. Tryk på Genindlæs på fanen Oversigt for at prøve nu. Hvis appen lukker igen, skal du opdatere den eller vælge en anden app under Betjeningspanelapp i Konfigurér → Betjeningspanel.",
+      "text": "Betjeningspanelappen bliver ved med at lukke — Panel Assistant har åbnet den igen fire gange og venter nu 30 minutter før næste forsøg. Tryk på Genindlæs på fanen Oversigt for at prøve nu. Hvis appen lukker igen, skal du opdatere den eller vælge en anden app under Betjeningspanelapp i Konfigurér → Betjeningspanel.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -9214,27 +9214,27 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Zigbee-routeren blev slået fra, fordi dens gateway blev ved med at genstarte eller overbelastede panelet. Resten af panelet fungerer stadig. Slå Zigbee-router til under Konfigurér → System for at prøve igen.",
+      "text": "Zigbee-routeren blev slået fra — dens gateway blev ved med at genstarte eller overbelastede panelet. Resten af panelet fungerer stadig. Slå Zigbee-router til under Konfigurér → System for at prøve igen.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Zigbee-routeren blev slået fra, men dens gateway kører muligvis stadig. Det kan gøre panelet langsommere. Genstart panelet med Genstart på fanen Oversigt. Panel Assistant forsøger igen at stoppe gatewayen ved opstart.",
+      "text": "Zigbee-routeren blev slået fra, men dens gateway kører muligvis stadig — det kan gøre panelet langsommere. Genstart panelet med Genstart på fanen Oversigt. Panel Assistant forsøger igen at stoppe gatewayen ved opstart.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Zigbee-gatewayen bruger meget processortid. Den er tilsluttet dit Zigbee-netværk og fik derfor lov til at køre videre. Hvis panelet virker langsomt, skal du slå Zigbee-router fra og til igen under Konfigurér → System.",
+      "text": "Zigbee-gatewayen bruger meget processortid — den er tilsluttet dit Zigbee-netværk og fik derfor lov til at køre videre. Hvis panelet virker langsomt, skal du slå Zigbee-router fra og til igen under Konfigurér → System.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_unjoined": {
-      "text": "Zigbee-routeren er slået til, men er ikke tilsluttet netværket. Gentagne tilslutningsforsøg kan bruge meget CPU. Tilslut panelet til din Zigbee-koordinator, eller slå Zigbee-routeren fra (OFF) med kontakten.",
+      "text": "Zigbee-routeren er slået til, men er ikke tilsluttet netværket — gentagne tilslutningsforsøg kan bruge meget CPU. Tilslut panelet til din Zigbee-koordinator, eller slå Zigbee-routeren fra (OFF) med kontakten.",
       "sourceHash": "fa2fc190bf321a66d390babada6cd7a8c84433a8d4f7ca71d098d6641b799e07",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Producentens Zigbee-software har en kendt fejl, som efter nogle timer kan gøre panelet langsommere eller få Zigbee til at stoppe. Panel Assistant ændrer ikke denne software. Genstart panelet, hvis det sker.",
+      "text": "Producentens Zigbee-software har en kendt fejl — efter nogle timer kan den gøre panelet langsommere eller få Zigbee til at stoppe. Panel Assistant ændrer ikke denne software. Genstart panelet, hvis det sker.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -9244,7 +9244,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.runaway": {
-      "text": "Zigbee-gatewayen er løbet løbsk. Automatisk inddæmning er i gang.",
+      "text": "Zigbee-gatewayen er løbet løbsk — automatisk inddæmning er i gang.",
       "sourceHash": "0853c48982725c3ca3cd938cf0d637ddcde721f725b0d344a6d601989e00e89f",
       "state": "machine-cross-checked"
     },

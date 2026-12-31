@@ -2671,7 +2671,7 @@
     "dashboard.banner.webview_old.target": {
       "sourceHash": "d145b2299c214056f667aaa46ed712ccad5275e9e75eb57223bde1ff2ca7b21d",
       "state": "machine-cross-checked",
-      "text": "(versione richiesta: Chromium {version}+)"
+      "text": "(versione di riferimento: Chromium {version}+)"
     },
     "dashboard.banner.webview_old.title": {
       "sourceHash": "32f9602603cf386e8accd721782721ab0c29ff77a86e739370a819d2c2ae5d59",
@@ -6969,7 +6969,7 @@
       "text": "L’importazione modificherà {count} impostazioni:"
     },
     "install.lock.root_required": {
-      "text": "I comandi che richiedono l’accesso al sistema sono disattivati. Panel Assistant non ha rilevato un accesso al sistema funzionante su questo pannello. {detail}",
+      "text": "I comandi che richiedono l’accesso al sistema sono disattivati — Panel Assistant non ha rilevato un accesso al sistema funzionante su questo pannello. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -7019,7 +7019,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catalogo dei profili ripristinato. Selezione predisposta: verrà confermata dopo il riavvio se il profilo funziona.",
+      "text": "Catalogo dei profili ripristinato. Dopo il riavvio, la selezione sarà confermata solo se il controllo di integrità riesce.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -8344,7 +8344,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Il router Zigbee è stato disattivato, ma il gateway potrebbe essere ancora in esecuzione e rallentare il pannello. Per riavviare il pannello, premi Riavvia nella scheda Dashboard. All’avvio, Panel Assistant tenterà di nuovo di arrestare il gateway.",
+      "text": "Il router Zigbee è stato disattivato, ma il suo gateway potrebbe essere ancora in esecuzione — questo può rallentare il pannello. Per riavviare il pannello, premi Riavvia nella scheda Dashboard. All’avvio, Panel Assistant tenterà di nuovo di arrestare il gateway.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },

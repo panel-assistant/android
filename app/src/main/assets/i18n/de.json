@@ -1544,7 +1544,7 @@
       "state": "machine-cross-checked"
     },
     "configure.proximity.setup.ready": {
-      "text": "Näherungssensor ist bereit",
+      "text": "Die Näherungserkennung ist bereit",
       "sourceHash": "04c0b7d2c142ac192b0217e7c7581ec1709282a8e6bd5548ff8606c955026d7a",
       "state": "machine-cross-checked"
     },
@@ -6969,7 +6969,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Bedienelemente, die Systemzugriff erfordern, sind deaktiviert. Panel Assistant hat auf diesem Panel keinen funktionierenden Systemzugriff gefunden. {detail}",
+      "text": "Bedienelemente, die Systemzugriff erfordern, sind deaktiviert — Panel Assistant hat auf diesem Panel keinen funktionierenden Systemzugriff gefunden. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -8319,12 +8319,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "Das integrierte Dashboard blieb nicht geöffnet. Das Panel wartet bis zu 10 Minuten, bevor es erneut versucht, das Dashboard zu öffnen. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls das wieder passiert, lade im selben Tab den Diagnosebericht herunter und erstelle ein Issue auf GitHub.",
+      "text": "Das integrierte Dashboard blieb nicht geöffnet — das Panel wartet bis zu 10 Minuten, bevor es erneut versucht, das Dashboard zu öffnen. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls das wieder passiert, lade im selben Tab den Diagnosebericht herunter und erstelle ein Issue auf GitHub.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Die Dashboard-App bleibt nicht geöffnet. Panel Assistant hat sie viermal erneut geöffnet und wartet jetzt 30 Minuten bis zum nächsten Versuch. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls sich die App wieder schließt, aktualisiere sie oder wähle unter „Konfiguration“ → „Dashboard“ eine andere Dashboard-App aus.",
+      "text": "Die Dashboard-App bleibt nicht geöffnet — Panel Assistant hat sie viermal erneut geöffnet und wartet jetzt 30 Minuten bis zum nächsten Versuch. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls sich die App wieder schließt, aktualisiere sie oder wähle unter „Konfiguration“ → „Dashboard“ eine andere Dashboard-App aus.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -8339,17 +8339,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Der Zigbee-Router wurde deaktiviert, weil sein Gateway immer wieder neu startete oder das Panel überlastete. Alle anderen Funktionen des Panels sind weiterhin verfügbar. Aktiviere für einen erneuten Versuch unter „Konfiguration“ → „System“ den Zigbee-Router.",
+      "text": "Der Zigbee-Router wurde deaktiviert — sein Gateway startete immer wieder neu oder überlastete das Panel. Alle anderen Funktionen des Panels sind weiterhin verfügbar. Aktiviere für einen erneuten Versuch unter „Konfiguration“ → „System“ den Zigbee-Router.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Der Zigbee-Router wurde deaktiviert, aber sein Gateway läuft möglicherweise noch. Das kann das Panel verlangsamen. Wähle im Tab „Dashboard“ die Option „Neu starten“, um das Panel neu zu starten. Beim Start versucht Panel Assistant erneut, das Gateway zu stoppen.",
+      "text": "Der Zigbee-Router wurde deaktiviert, aber sein Gateway läuft möglicherweise noch — das kann das Panel verlangsamen. Wähle im Tab „Dashboard“ die Option „Neu starten“, um das Panel neu zu starten. Beim Start versucht Panel Assistant erneut, das Gateway zu stoppen.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Das Zigbee-Gateway beansprucht viel Prozessorzeit. Da es mit deinem Zigbee-Netzwerk verbunden ist, wurde es nicht gestoppt. Falls das Panel langsam reagiert, deaktiviere unter „Konfiguration“ → „System“ den Zigbee-Router und aktiviere ihn wieder.",
+      "text": "Das Zigbee-Gateway beansprucht viel Prozessorzeit — da es mit deinem Zigbee-Netzwerk verbunden ist, wurde es nicht gestoppt. Falls das Panel langsam reagiert, deaktiviere unter „Konfiguration“ → „System“ den Zigbee-Router und aktiviere ihn wieder.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -8359,7 +8359,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Die Zigbee-Software des Herstellers hat einen bekannten Fehler. Nach einigen Stunden kann sie dieses Panel verlangsamen oder Zigbee zum Stillstand bringen. Panel Assistant ändert diese Software nicht. Starte das Panel neu, falls das passiert.",
+      "text": "Die Zigbee-Software des Herstellers hat einen bekannten Fehler — nach einigen Stunden kann sie dieses Panel verlangsamen oder Zigbee zum Stillstand bringen. Panel Assistant ändert diese Software nicht. Starte das Panel neu, falls das passiert.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },

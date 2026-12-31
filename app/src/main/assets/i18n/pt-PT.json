@@ -2574,7 +2574,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.microphone_absent": {
-      "text": "O painel indica que não tem microfone ou que o perfil do dispositivo define hardware.microphone como false. As funções de voz estão indisponíveis.",
+      "text": "O painel indica que não tem microfone ou o perfil do dispositivo define hardware.microphone como false. As funções de voz estão indisponíveis.",
       "sourceHash": "4de4b6204ee7bace69a84ce679fa1b1d918a717fd4d7045ae0854ebcca6cd84f",
       "state": "machine-cross-checked"
     },
@@ -6029,7 +6029,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.allow_note": {
-      "text": "Permitir que a atualização prossiga apesar desta verificação não adiciona entidades. As atualizações automáticas continuam sem elas. Para subscrever uma, procure-a no catálogo no topo da página e defina-a como {pinned}. Uma fixação manual mantém-se até ser retirada.",
+      "text": "Permitir esta verificação nunca adiciona entidades. Apenas permite que as atualizações automáticas continuem sem elas. Para subscrever uma, procure-a através da pesquisa do catálogo no topo desta página e defina-a como {pinned}. Uma fixação manual mantém-se até que a remova.",
       "sourceHash": "d3c4b6d2399ff0b190f6ccafb3bb888b75db62d7a682cd5a5c06dbe91a24df72",
       "state": "machine-cross-checked"
     },
@@ -7799,7 +7799,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Os controlos que requerem acesso ao sistema estão desativados. O Panel Assistant não encontrou uma forma de aceder ao sistema que funcione neste painel. {detail}",
+      "text": "Os controlos que requerem acesso ao sistema estão desativados — O Panel Assistant não encontrou uma forma de aceder ao sistema que funcione neste painel. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -7849,7 +7849,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catálogo de perfis restaurado. A seleção foi preparada para reiniciar com verificação de estado obrigatória.",
+      "text": "Catálogo de perfis restaurado. Após o reinício, a verificação de estado confirmará ou reverterá a seleção preparada.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -8069,7 +8069,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.restore_completed_state_unavailable": {
-      "text": "Restauro concluído. A cópia de segurança não continha dados do painel",
+      "text": "Restauro concluído. A cópia de segurança não continha dados sobre o estado do painel",
       "sourceHash": "634e79faec27e14712a5c81b756955e808723baecd2c66159561ef8722a138fb",
       "state": "machine-cross-checked"
     },
@@ -9229,7 +9229,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_unjoined": {
-      "text": "O router Zigbee está ativo, mas ainda não está associado. As tentativas repetidas de associação podem consumir muita CPU. Associe o painel ao seu coordenador Zigbee ou desligue o router Zigbee no comutador (OFF).",
+      "text": "O router Zigbee está ativo, mas ainda não está associado — As tentativas repetidas de associação podem consumir muita CPU. Associe o painel ao seu coordenador Zigbee ou desligue o router Zigbee no comutador (OFF).",
       "sourceHash": "fa2fc190bf321a66d390babada6cd7a8c84433a8d4f7ca71d098d6641b799e07",
       "state": "machine-cross-checked"
     },
@@ -9244,7 +9244,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.runaway": {
-      "text": "A gateway Zigbee está fora de controlo. A contenção automática está em curso.",
+      "text": "A gateway Zigbee está fora de controlo — A contenção automática está em curso.",
       "sourceHash": "0853c48982725c3ca3cd938cf0d637ddcde721f725b0d344a6d601989e00e89f",
       "state": "machine-cross-checked"
     },
@@ -11209,7 +11209,7 @@
       "state": "machine-cross-checked"
     },
     "setup.repair.explanation": {
-      "text": "As definições continuam guardadas. Nada foi reposto. Veja abaixo o que precisa de atenção.",
+      "text": "As definições continuam guardadas. Nada foi reposto. Há um ponto abaixo que precisa de atenção.",
       "sourceHash": "c4ab1bbb196d9f326a880ca9ccae6bb7379404d0dc3a3b093419128d3e366684",
       "state": "machine-cross-checked"
     },

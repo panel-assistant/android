@@ -6939,7 +6939,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Ovládací prvky vyžadující přístup k systému jsou vypnuté – Panel Assistant na tomto panelu nenašel funkční přístup k systému. {detail}",
+      "text": "Ovládací prvky vyžadující přístup k systému jsou vypnuté — Panel Assistant na tomto panelu nenašel funkční přístup k systému. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -8354,7 +8354,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Směrovač Zigbee byl vypnut, protože se jeho brána neustále restartovala nebo přetěžovala panel. Ostatní funkce panelu zůstávají dostupné. Pokud to chcete zkusit znovu, v části Konfigurovat → Systém zapněte možnost Zigbee router.",
+      "text": "Směrovač Zigbee byl vypnut — jeho brána se neustále restartovala nebo přetěžovala panel. Ostatní funkce panelu zůstávají dostupné. Pokud to chcete zkusit znovu, v části Konfigurovat → Systém zapněte možnost Zigbee router.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },

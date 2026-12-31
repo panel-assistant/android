@@ -3279,7 +3279,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.companion_url.summary_many": {
-      "text": "({count} servere) — tabloul de bord poate să nu se încarce și să afișeze eroarea",
+      "text": "(servere: {count}) — tabloul de bord poate să nu se încarce și să afișeze eroarea",
       "sourceHash": "aa53e84cf786b06f13cee6812a280e46bae647fd0290b0849b9a20237e899afe",
       "state": "machine-cross-checked"
     },
@@ -5794,7 +5794,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.applying": {
-      "text": "Se aplică abonamentul ales de regulă…",
+      "text": "Se aplică abonarea la entitățile selectate conform regulii…",
       "sourceHash": "428045ab67c20cc39fb7ced4c062398a642ef2482975bd97ede0425fa2105f0c",
       "state": "machine-cross-checked"
     },
@@ -5804,7 +5804,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.enable_confirm": {
-      "text": "Păstrezi fluxul actual ({current} entități) și activezi actualizările automate ulterioare conform regulii?",
+      "text": "Păstrezi fluxul actual (număr de entități: {current}) și activezi actualizările automate ulterioare conform regulii?",
       "sourceHash": "bac6011889095102b94474f07be420771d6019f85ae6145be6e969f509525ecc",
       "state": "machine-cross-checked"
     },
@@ -5814,7 +5814,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.replace_confirm": {
-      "text": "Înlocuiești fluxul actual ({current} entități) cu grupul ales de regulă ({desired} entități)? Se adaugă {added} și se elimină {removed}. Tabloul de bord se va reîncărca.",
+      "text": "Înlocuiești fluxul actual (număr de entități: {current}) cu grupul selectat conform regulii (număr de entități: {desired})? Se adaugă {added} și se elimină {removed}. Tabloul de bord se va reîncărca.",
       "sourceHash": "770343d8562dc49d471c9d0759a998a6c18ca3f79c9d7d27c24c430ce99e6834",
       "state": "machine-cross-checked"
     },
@@ -5884,7 +5884,7 @@
       "state": "machine-cross-checked"
     },
     "entities.control.apply_policy": {
-      "text": "Aplică grupul ales de regulă ({current} → {desired})",
+      "text": "Aplică grupul selectat conform regulii ({current} → {desired})",
       "sourceHash": "538781bf551ef48ab4a9bf050de1cef5e5f7f1b63aabdf7385e6a706be8cb926",
       "state": "machine-cross-checked"
     },
@@ -7579,7 +7579,7 @@
       "state": "machine-cross-checked"
     },
     "install.component_status.downgrade_refused": {
-      "text": "Această versiune este mai veche decât versiunea instalată de Home Assistant Companion, deci nu poate fi instalată de aici. Alege o versiune mai nouă.",
+      "text": "Această versiune este mai veche decât cea a aplicației Home Assistant Companion instalate pe panou și nu poate fi instalată aici. Alege o versiune mai nouă.",
       "sourceHash": "be1663e473bbd3714b0c74d9935192e2c80431da5019cf640c46f622bb198848",
       "state": "machine-cross-checked"
     },
@@ -7849,7 +7849,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catalogul de profiluri a fost restaurat. Selecția e pregătită și va fi validată după repornire.",
+      "text": "Catalog de profiluri restaurat. Selecția pregătită se păstrează doar dacă panoul trece testul de funcționare după repornire.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -9219,7 +9219,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Routerul Zigbee a fost dezactivat, dar este posibil ca gateway-ul său să ruleze în continuare, ceea ce poate încetini panoul. Repornește panoul folosind „Repornește” din fila „Tablou de bord”. La pornire, Panel Assistant încearcă din nou să oprească gateway-ul.",
+      "text": "Routerul Zigbee a fost dezactivat, dar este posibil ca gateway-ul său să ruleze în continuare — acest lucru poate încetini panoul. Repornește panoul folosind „Reboot” din fila „Dashboard”. La pornire, Panel Assistant încearcă din nou să oprească gateway-ul.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },

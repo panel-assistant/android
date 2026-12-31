@@ -7164,12 +7164,12 @@
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.containment_failed": {
-   "text": "Router Zigbee został wyłączony, ale jego bramka może nadal działać i spowalniać panel. Aby ponownie uruchomić panel, na karcie „Pulpit” wybierz „Uruchom ponownie”. Przy uruchamianiu Panel Assistant ponownie spróbuje zatrzymać bramkę.",
+   "text": "Router Zigbee został wyłączony, ale jego bramka może nadal działać — może to spowalniać panel. Aby ponownie uruchomić panel, na karcie „Pulpit” wybierz „Uruchom ponownie”. Przy uruchamianiu Panel Assistant ponownie spróbuje zatrzymać bramkę.",
    "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.degraded_high_cpu": {
-   "text": "Bramka Zigbee mocno obciąża procesor. Ponieważ należy do Twojej sieci Zigbee, pozostawiono ją włączoną. Jeśli panel działa wolno, wyłącz i ponownie włącz opcję „Router sieci Zigbee” w sekcji Konfiguracja → System.",
+   "text": "Bramka Zigbee mocno obciąża procesor — ponieważ należy do Twojej sieci Zigbee, pozostawiono ją włączoną. Jeśli panel działa wolno, wyłącz i ponownie włącz opcję „Router sieci Zigbee” w sekcji Konfiguracja → System.",
    "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
    "state": "machine-cross-checked"
   },
@@ -9774,12 +9774,12 @@
    "state": "machine-cross-checked"
   },
   "install.display.reset_default": {
-   "text": "Przywróć ustawienia domyślne oprogramowania układowego",
+   "text": "Przywróć wartość domyślną określoną przez oprogramowanie układowe",
    "sourceHash": "bdc8427cd16cd5932c90aff5d95b8e465317301a54f61f708ebdda27e4a4b983",
    "state": "machine-cross-checked"
   },
   "install.display.reset_default_with_dpi": {
-   "text": "Przywróć ustawienia domyślne oprogramowania układowego ({value} dpi)",
+   "text": "Przywróć wartość domyślną określoną przez oprogramowanie układowe ({value} dpi)",
    "sourceHash": "9136f210c5e7bf3807712f1a8b94b0ad6d79df441d1df63a2e3de6d0b9e91565",
    "state": "machine-cross-checked"
   },
@@ -9964,7 +9964,7 @@
    "state": "machine-cross-checked"
   },
   "install.restore.profiles_incomplete": {
-   "text": "Nie ukończono przywracania profili urządzeń. Aktualnie używany profil pozostał bez zmian.",
+   "text": "Przerwano przywracanie profili urządzeń. Aktualnie używany profil pozostał bez zmian.",
    "sourceHash": "20ef50f4ea5206682cdbce29737e65e16d9c9422368857b368a2ee68017173e4",
    "state": "machine-cross-checked"
   },

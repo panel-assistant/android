@@ -1829,7 +1829,7 @@
       "state": "machine-cross-checked"
     },
     "configure.network_adb.external": {
-      "text": "面板回報 ADB 已開放網路存取，但並非透過「網路 ADB」開啟。網路上的任何人都可能使用它。下方的「保持 ADB 關閉」可關閉它。",
+      "text": "面板回報 ADB 已開放網路存取，但並非透過「網路 ADB」開啟。您所在網路上的任何人都可能使用它。下方的「保持 ADB 關閉」可關閉它。",
       "sourceHash": "92ca0163e7bf66d29d594b827314f2b3ab45cfeb4a21b93f3965cb079da8445d",
       "state": "machine-cross-checked"
     },
@@ -6159,7 +6159,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.default-broad.recommendation": {
-      "text": "請以分區、樓層、分類、實體比對模式，或明確列出的實體縮小選擇範圍。",
+      "text": "請以分區、樓層、標籤、實體比對模式，或明確列出的實體縮小選擇範圍。",
       "sourceHash": "ee01905364ebf98329a8c55c886e5437838273b6eb78f464b5320cc42501932a",
       "state": "machine-cross-checked"
     },
@@ -7799,7 +7799,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "需要系統存取權限的控制項已停用，因為 Panel Assistant 尚未在此面板上找到可用的系統存取權限。{detail}",
+      "text": "需要系統存取權限的控制項已停用 — Panel Assistant 尚未在此面板上找到可用的系統存取權限。{detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -9194,12 +9194,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "內建儀表板無法保持開啟，此面板已暫停嘗試重新開啟，最長暫停 10 分鐘。若要立即重試，請按「儀表板」分頁上的「重新載入」。如果問題再次發生，請從同一分頁下載「診斷傾印」，並在 GitHub 上提出問題。",
+      "text": "內建儀表板無法保持開啟 — 此面板已暫停嘗試重新開啟，最長暫停 10 分鐘。若要立即重試，請按「儀表板」分頁上的「重新載入」。如果問題再次發生，請從同一分頁下載「診斷傾印」，並在 GitHub 上提出問題。",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "儀表板應用程式無法保持開啟。Panel Assistant 已重新開啟該應用程式四次，現在會等待 30 分鐘再試。若要立即重試，請按「儀表板」分頁上的「重新載入」。如果應用程式再次關閉，請更新該應用程式，或前往「設定 → 儀表板」，改選其他「儀表板應用程式」。",
+      "text": "儀表板應用程式無法保持開啟 — Panel Assistant 已重新開啟該應用程式四次，現在會等待 30 分鐘再試。若要立即重試，請按「儀表板」分頁上的「重新載入」。如果應用程式再次關閉，請更新該應用程式，或前往「設定 → 儀表板」，改選其他「儀表板應用程式」。",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -9214,17 +9214,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "由於閘道器不斷重新啟動或造成面板負載過高，Zigbee 路由器已關閉。面板的其他功能仍可正常運作。若要重試，請前往「設定 → 系統」，開啟「Zigbee 路由器」。",
+      "text": "Zigbee 路由器已關閉 — 其閘道器不斷重新啟動或造成面板負載過高。面板的其他功能仍可正常運作。若要重試，請前往「設定 → 系統」，開啟「Zigbee 路由器」。",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Zigbee 路由器已關閉，但其閘道器可能仍在執行，這可能會拖慢面板。請在「儀表板」分頁按「重新啟動」。Panel Assistant 啟動時會再次嘗試停止閘道器。",
+      "text": "Zigbee 路由器已關閉，但其閘道器可能仍在執行 — 這可能會拖慢面板。請在「儀表板」分頁按「重新啟動」以重新啟動面板。Panel Assistant 啟動時會再次嘗試停止閘道器。",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Zigbee 閘道器占用大量處理器資源。由於閘道器已加入您的 Zigbee 網路，因此未將其關閉。如果面板反應緩慢，請前往「設定 → 系統」，關閉「Zigbee 路由器」後再重新開啟。",
+      "text": "Zigbee 閘道器占用大量處理器資源 — 由於閘道器已加入您的 Zigbee 網路，因此未將其關閉。如果面板反應緩慢，請前往「設定 → 系統」，關閉「Zigbee 路由器」後再重新開啟。",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -9234,7 +9234,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "製造商的 Zigbee 軟體有已知缺陷，執行數小時後可能會拖慢此面板，或使 Zigbee 停止運作。Panel Assistant 不會修改該軟體。如果發生這種情況，請重新啟動面板。",
+      "text": "製造商的 Zigbee 軟體有已知缺陷 — 執行數小時後可能會拖慢此面板，或使 Zigbee 停止運作。Panel Assistant 不會修改該軟體。如果發生這種情況，請重新啟動面板。",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },

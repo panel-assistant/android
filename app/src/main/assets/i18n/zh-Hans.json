@@ -964,7 +964,7 @@
       "state": "machine-cross-checked"
     },
     "configure.camera.suppressed": {
-      "text": "此面板的设备配置文件将 hardware.camera 设为 false，因此不提供摄像头。请编辑该配置文件以启用。",
+      "text": "此面板的设备配置文件将 hardware.camera 设为 false，因此不提供摄像头。请编辑该配置文件以提供摄像头选项。",
       "sourceHash": "7d9630a0bbdfc2c972fd1a2b6febfabdf62ce5e8e00a0b9bc98660a725a7460e",
       "state": "machine-cross-checked"
     },
@@ -5031,7 +5031,7 @@
     "entities.control.apply_policy": {
       "sourceHash": "538781bf551ef48ab4a9bf050de1cef5e5f7f1b63aabdf7385e6a706be8cb926",
       "state": "machine-cross-checked",
-      "text": "应用策略集合（{current} → {desired}）"
+      "text": "应用策略选定的实体集合（{current} → {desired}）"
     },
     "entities.control.applying": {
       "sourceHash": "3329a9bb48b9c8d4a5e6182042ea9737427233c72b853b93d0a6365050ae476d",
@@ -6944,7 +6944,7 @@
       "text": "导入将更改 {count} 项设置："
     },
     "install.lock.root_required": {
-      "text": "需要系统访问权限的控件已停用，因为 Panel Assistant 未检测到此面板上可用的系统访问权限。{detail}",
+      "text": "需要系统访问权限的控件已停用 — Panel Assistant 未检测到此面板上可用的系统访问权限。{detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -7336,12 +7336,12 @@
     "install.presentation.status_storage_database_large": {
       "sourceHash": "41cf4c190a957fb31ed92254c9698cec07b32ece0f43d58f395606a9b8a6bef9",
       "state": "machine-cross-checked",
-      "text": "Panel Assistant 的数据库已占用较多空间。面板仍可正常工作，并会每天自动整理一次数据库。如果两天后仍显示此提示，请在“仪表盘”选项卡中下载“诊断信息”，并在 GitHub 上提交问题。"
+      "text": "Panel Assistant 的数据库已占用较多空间 — 面板仍可正常工作，并会每天自动整理一次数据库。如果两天后仍显示此提示，请在“仪表盘”选项卡中下载“诊断信息”，并在 GitHub 上提交问题。"
     },
     "install.presentation.status_storage_failure_access": {
       "sourceHash": "9bc4f974483939aefa5d170867b78ca2ee230858dfbd44be7c5755edc9b49592",
       "state": "machine-cross-checked",
-      "text": "面板读写数据库时遇到问题，最近的更改可能已丢失。请在“安装”选项卡的“备份与恢复”中下载备份。如果此提示持续显示，请在“仪表盘”选项卡中下载“诊断信息”，并在 GitHub 上提交问题。"
+      "text": "面板读写数据库时遇到问题 — 最近的更改可能已丢失。请在“安装”选项卡的“备份与恢复”中下载备份。如果此提示持续显示，请在“仪表盘”选项卡中下载“诊断信息”，并在 GitHub 上提交问题。"
     },
     "install.presentation.status_storage_failure_busy": {
       "sourceHash": "59a33ff30991ae83a711a61c2d66274cfab730ec8143b672d9e1b19668bd96b9",
@@ -7351,7 +7351,7 @@
     "install.presentation.status_storage_failure_corruption": {
       "sourceHash": "0455107e801474712b4ee9530f374ddaedddab9d2f08d0bfd3caf5f514ae2dd0",
       "state": "machine-cross-checked",
-      "text": "面板的数据库报告数据损坏，部分设置或历史记录可能缺失或有误。请在“安装”选项卡的“备份与恢复”中下载备份。然后在“仪表盘”选项卡中下载“诊断信息”，并在 GitHub 上提交问题。"
+      "text": "面板的数据库报告数据损坏 — 部分设置或历史记录可能缺失或有误。请在“安装”选项卡的“备份与恢复”中下载备份。然后在“仪表盘”选项卡中下载“诊断信息”，并在 GitHub 上提交问题。"
     },
     "install.presentation.status_storage_failure_full": {
       "sourceHash": "c8cccddf4bb0acb86b3e13baf0baa0a3fb732f88820deea95bd444cd0bc62ec0",
@@ -8121,7 +8121,7 @@
     "profiles.result.profile-restart-unavailable": {
       "sourceHash": "c99af13857c3c56eaf384f110113a0ac5e393e44b6d9197b209412f089d1b339",
       "state": "machine-cross-checked",
-      "text": "无法安排面板服务重启。请重试。"
+      "text": "无法安排重启以应用配置文件。请重试。"
     },
     "runtime.ha_time.clock": {
       "sourceHash": "dcb881301229bbd50e99fa9d53ca2302646a5dd7cfd70c74fddafc9a1d358994",
@@ -8294,12 +8294,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "内置仪表盘无法保持打开状态，面板已暂停尝试重新打开，最长暂停 10 分钟。要立即重试，请按“仪表盘”选项卡中的“重新加载”。如果问题再次出现，请在同一选项卡中下载“诊断信息”，并在 GitHub 上提交问题。",
+      "text": "内置仪表盘无法保持打开状态 — 面板已暂停尝试重新打开，最长暂停 10 分钟。要立即重试，请按“仪表盘”选项卡中的“重新加载”。如果问题再次出现，请在同一选项卡中下载“诊断信息”，并在 GitHub 上提交问题。",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "仪表盘应用无法保持打开状态。Panel Assistant 已重新打开该应用 4 次，现在将等待 30 分钟后再试。要立即重试，请按“仪表盘”选项卡中的“重新加载”。如果应用再次关闭，请更新应用，或在“设置”→“仪表盘”中选择其他“仪表盘应用”。",
+      "text": "仪表盘应用无法保持打开状态 — Panel Assistant 已重新打开该应用 4 次，现在将等待 30 分钟后再试。要立即重试，请按“仪表盘”选项卡中的“重新加载”。如果应用再次关闭，请更新应用，或在“设置”→“仪表盘”中选择其他“仪表盘应用”。",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -8314,17 +8314,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Zigbee 路由器已关闭，原因是其网关反复重启或导致面板过载。面板的其他功能仍可正常使用。要重试，请在“设置”→“系统”中开启“Zigbee 路由器”。",
+      "text": "Zigbee 路由器已关闭 — 其网关反复重启或导致面板过载。面板的其他功能仍可正常使用。要重试，请在“设置”→“系统”中开启“Zigbee 路由器”。",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Zigbee 路由器已关闭，但其网关可能仍在运行，这可能会导致面板变慢。请使用“仪表盘”选项卡中的“重启”按钮重启面板。Panel Assistant 会在启动时再次尝试停止网关。",
+      "text": "Zigbee 路由器已关闭，但其网关可能仍在运行 — 这可能会导致面板变慢。请使用“仪表盘”选项卡中的“重启”按钮重启面板。Panel Assistant 会在启动时再次尝试停止网关。",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Zigbee 网关占用了大量处理器时间。由于网关已加入您的 Zigbee 网络，因此仍保持运行。如果面板响应缓慢，请在“设置”→“系统”中关闭“Zigbee 路由器”，然后重新开启。",
+      "text": "Zigbee 网关占用了大量处理器时间 — 由于网关已加入您的 Zigbee 网络，因此仍保持运行。如果面板响应缓慢，请在“设置”→“系统”中关闭“Zigbee 路由器”，然后重新开启。",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -8334,7 +8334,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "厂商的 Zigbee 软件存在已知故障，运行数小时后可能导致面板变慢或 Zigbee 停止工作。Panel Assistant 不会更改该软件。如果出现上述情况，请重启面板。",
+      "text": "厂商的 Zigbee 软件存在已知故障 — 运行数小时后可能导致面板变慢或 Zigbee 停止工作。Panel Assistant 不会更改该软件。如果出现上述情况，请重启面板。",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
