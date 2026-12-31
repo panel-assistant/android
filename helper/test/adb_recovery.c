@@ -1881,6 +1881,37 @@ static void shell_client_io_no_recovery_test(void) {
     stop();
     fixture_lease_ms = 600;
 }
+static void guardian_death_mid_recovery_clears_recovering_test(void) {
+    fixture_lease_ms = 200;
+    start();
+    put("pause-restart", "yes");
+    arm();
+    recovery_lease *shared = fixture_lease_region;
+    long long until = now_ms() + 3000;
+    while (!atomic_load(&shared->recovering) && now_ms() < until) usleep(10000);
+    CHECK(atomic_load(&shared->recovering) == 1,
+          "guardian sets lease->recovering while expiry recovery is paused");
+    CHECK(fixture_guardian > 1 && !kill(fixture_guardian, SIGKILL),
+          "kill guardian while lease->recovering is set");
+    if (fixture_guardian > 1) {
+        while (waitpid(fixture_guardian, NULL, 0) < 0 && errno == EINTR) {}
+        fixture_guardian = -1;
+    }
+    unlink(fixture_path("pause-restart"));
+    CHECK(wait_network("running"), "owner direct recovery reopens ADB after mid-recovery guardian death");
+    char arm_cmd[96], reply[160];
+    snprintf(arm_cmd, sizeof arm_cmd, "ARM %s\n", fixture_nonce);
+    int rearmed = 0;
+    until = now_ms() + 2500;
+    while (now_ms() < until) {
+        if (!request(arm_cmd, reply, sizeof reply) && !strcmp(reply, "OK")) { rearmed = 1; break; }
+        usleep(20000);
+    }
+    CHECK(rearmed && network_is("stopped"),
+          "owner direct recovery clears lease->recovering so ARM succeeds after guardian respawn");
+    stop();
+    fixture_lease_ms = 600;
+}
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
 static int legacy_err_stale_launch(const char *main_name) {
     int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -2038,6 +2069,7 @@ int main(int argc,char **argv) {
     reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
     start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();
     shell_client_io_no_recovery_test();
+    guardian_death_mid_recovery_clears_recovering_test();
     start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);

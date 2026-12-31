@@ -1452,6 +1452,7 @@ static void owner_tick(void) {
                 if (expiry_triggered_at) log_lease_reopen(expiry_renewed_at, expiry_triggered_at, getpid(), "owner");
                 expiry_triggered_at = 0;
                 managed = 0; recovery_pending = 0; atomic_store(&lease->armed, 0);
+                if (guardian < 0) atomic_store(&lease->recovering, 0);
             }
             else if (absent) retirement_after_ms = now_ms() + 1000;
         }
