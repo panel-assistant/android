@@ -98,17 +98,21 @@ internal fun RestoreConfigPlan.withAvailableLiveSettings(
         settingLine(it, "not restored, because this panel does not have it")
     }
     // Omit conflicting backup choices before they reach the live setting journal.
+    val keepAdbOffSkipped = linkedSetOf<String>()
     if (keepAdbOff) {
         if (values["network_adb"] == "true") {
             skippedReasons["network_adb"] = settingLine("network_adb", "not restored, because Keep ADB off is on")
+            keepAdbOffSkipped += "network_adb"
         }
         if (values["adb_keep_off"] == "false") {
             skippedReasons["adb_keep_off"] = settingLine("adb_keep_off", "stays on; the backup's value was not used")
+            keepAdbOffSkipped += "adb_keep_off"
         }
     }
     val restoringKeepOff = values["adb_keep_off"] == "true" && "adb_keep_off" !in skippedReasons
     if (values["usb_adb_persist"] == "true" && (keepAdbOff || restoringKeepOff)) {
         skippedReasons["usb_adb_persist"] = settingLine("usb_adb_persist", "not restored, because Keep ADB off is on")
+        keepAdbOffSkipped += "usb_adb_persist"
     }
     val omitted = unapplicable.toSet() + skippedReasons.keys
     if (omitted.isEmpty()) return this
@@ -116,6 +120,7 @@ internal fun RestoreConfigPlan.withAvailableLiveSettings(
         values = values - omitted,
         warnings = warnings + skippedReasons.values,
         skipped = skipped + skippedReasons.keys,
+        keepAdbOffSkipped = this.keepAdbOffSkipped + keepAdbOffSkipped,
     )
 }
 

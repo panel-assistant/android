@@ -381,11 +381,13 @@ internal class RestoreRoutes(
                 HttpStatusCode.UnprocessableEntity,
             )
             val restorableIssues = io.panelassistant.android.persistence.DashboardIssueBackup.admitted(archivedIssues, entityState)
-            val stateSkipped = archivedCalibrations.size - restorableCalibrations.size +
-                ownerChoices.skipped.count { it != "allow_apk_upload" || !config.apkUploadAllowed } +
-                archivedIssues.size - restorableIssues.size +
+            val otherPanelStateSkipped = archivedCalibrations.size - restorableCalibrations.size +
+                ownerChoices.skipped.count { !samePanel && it != "allow_apk_upload" } +
                 (StateBackupPolicy.restorableRows(archivedState, true).size -
                     StateBackupPolicy.restorableRows(archivedState, samePanel).size)
+            val stateSkipped = ownerChoices.skipped.count {
+                if (it == "allow_apk_upload") !config.apkUploadAllowed else samePanel
+            } + (archivedIssues.size - restorableIssues.size)
             val profilePayload = profilesObj?.let { reader.readProfileArchive(it, plainFile, archiveEntries) }?.let { decoded ->
                 val payload = decoded.payload
                 if (samePanel || payload == null || profileAdmin == null) decoded
@@ -520,6 +522,7 @@ internal class RestoreRoutes(
                     ownerChoices = ownerChoices,
                     restorableIssues = restorableIssues,
                     stateSkipped = stateSkipped,
+                    otherPanelStateSkipped = otherPanelStateSkipped,
                     finalizeConfig = { it.admitCertificate(origin, archivedHaUrl) },
                 )
             }

@@ -164,7 +164,7 @@ class AcceptedRestoreTransactionTest {
     }
 
     @Test fun restoreKeepsRestReachableAfterFirstManagedGrantUnlessItFullySucceeds() = runBlocking {
-        for (outcome in listOf("failed", "partial", "succeeded", "storage-failed")) {
+        for (outcome in listOf("failed", "partial", "other-panel-partial", "succeeded", "storage-failed")) {
             withRouteConfig { config, persistence, _, _ ->
                 PaneldServerHttpFixture().use { fixture ->
                     assertFalse(config.restApi)
@@ -185,9 +185,15 @@ class AcceptedRestoreTransactionTest {
                                 if (outcome == "storage-failed") listOf("Archive warning ".repeat(40)) else emptyList(), emptyList()),
                             null, null, null, null, emptyList(), false, emptyList(), null, ticket,
                             stateSkipped = if (outcome == "partial") 1 else 0,
+                            otherPanelStateSkipped = if (outcome == "other-panel-partial") 1 else 0,
                         ) }
                         val result = JSONObject(InstallProgress.json()).getJSONObject("result")
-                        assertEquals(if (outcome == "storage-failed") "failed" else outcome, result.getString("status"))
+                        val expectedStatus = when (outcome) {
+                            "storage-failed" -> "failed"
+                            "other-panel-partial" -> "partial"
+                            else -> outcome
+                        }
+                        assertEquals(expectedStatus, result.getString("status"))
                         assertFalse(InstallProgress.running)
                         assertEquals(if (outcome == "failed" || outcome == "storage-failed") 2 else 1, attempts)
                         val recovered = outcome == "failed" || outcome == "partial"
