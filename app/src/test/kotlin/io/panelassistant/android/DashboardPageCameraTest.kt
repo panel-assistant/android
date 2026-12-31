@@ -551,6 +551,7 @@ class DashboardPageCameraTest {
             scope.cancel()
             clock.runCurrent()
             BuiltinDashboard.onScreenAwake(true)
+            BuiltinDashboard.releaseKeepScreenOn(false)
         }
     }
 
