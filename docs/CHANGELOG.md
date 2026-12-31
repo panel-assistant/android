@@ -2,66 +2,23 @@
 
 The full notes for every release and pre-release, from 1.0.0 on, are on [panel-assistant.io](https://panel-assistant.io/go/release-notes). Each section here is a short summary with a link to them; earlier sections are the full notes as they were released.
 
-## v1.1.0-rc2
+## v1.1.0-rc2 - 2026-12-31
 
-### Added
+**See and talk to who is at the door.** This second release candidate shows live camera video on notifications, lets you answer calls from other rooms, and makes the dashboard steadier.
 
-- **See who is at the door.** With **Panel notifications** on, a notification can play live video from a camera on its card, for up to two minutes, without sound. Name the camera as `entity_id` in the message, and send it as `time-sensitive` so that it lights a dark screen. The screen stays on while the video plays. With Home Assistant 2026.11 or newer, it also stays on for about two minutes when you open a camera on the dashboard.
-- **Talk to who is at the door.** When the camera on a notification card can play sound and the panel has a microphone, the card has a **Talk** button. Press it and speak normally: you hear each other, and there is nothing to hold down. The card and its video stay until you press **Hang up**, for up to 10 minutes. The panel does not listen for its wake word during the conversation.
-- **Video calls from the dashboard.** On a panel with a camera, a Home Assistant page such as an intercom card can now use that camera. Turn on **Camera** on the Configure page first; it is off by default. The camera light stays on during the call. If something is already streaming from the camera, the call has sound only. As in any browser, the dashboard must open over HTTPS.
-- The screen edges glow steady orange while a Broadcast plays or a call rings. Assist keeps its gently pulsing colour.
-- **Voice and broadcasts do more with Panel Assistant 1.1.0-rc2.** The dashboard counts down the Assist timers set on that panel and names who is broadcasting, and a soft sound plays while Assist works out its answer. When several panels in one area hear you, only the one that heard you best answers, and you can broadcast from a panel. Panel Assistant's release notes explain each one.
-- **Turn off the wake sound (thanks, @SVENS0Nb, [#250](https://github.com/panel-assistant/android/pull/250)).** With Wake sound off, you can speak straight after the wake word, and the screen still shows that the panel is listening. It is under Configure, Voice, and starts on.
-- **Fewer false wakes in a quiet room (thanks, @Ste05, [#248](https://github.com/panel-assistant/android/issues/248)).** Tick Hey Jarvis, Hey Mycroft or Okay Nabu under Require speech to wake, and the panel ignores it when nobody is speaking. A television can still set it off, and the panel may occasionally ignore you. It is under Configure, Voice, in the advanced settings, and starts off.
-- **Home Assistant can check the wake word first (thanks, @dankocrnkovic, [#245](https://github.com/panel-assistant/android/issues/245)).** With Next-generation voice on in Home Assistant Labs, you can say the wake word and the command in one breath, with no wake sound between. If Home Assistant rejects the wake word, the panel stays silent. Home Assistant must be able to check every wake word the panel listens for. It needs Home Assistant 2026.12 and Panel Assistant 1.1.0-rc2.
-- **Hear what Assist heard.** When Assist gets a command wrong, select Play what Assist heard to listen to what the panel sent. The panel keeps only the last command, until the next one starts. Find it under Configure, Voice, in the advanced settings.
-- **Join a Wi-Fi network from the panel's own settings.** On Android 8 or 9, open Configure on the panel itself and tap Wi-Fi. Choose a network and type its password. The button is not shown when you open Configure from another device.
-- **A panel without a network says so.** Its start screen now says that it is not connected to Wi-Fi and has a Network settings button. Before, it asked you to scan a code that was not there.
-- **More gesture choices.** A gesture can now open Home Assistant's quick search, show a camera or stop Assist. It can also play or pause the panel's media, or show a guide to your gestures. A panel lists only the choices it can perform.
-- **Dashboard zoom and Maximum automatic brightness in Home Assistant.** Two new entities let an automation change the dashboard's size, or cap how bright Auto-brightness makes the screen. Both are off until you enable them on the panel's device page.
-- **Restart dashboard app.** A new button restarts the panel app from Home Assistant when a reload does not help. It is off until you enable it on the panel's device page. It needs Android 10 to 14, the built-in dashboard, the panel app as the home screen with permission to display over other apps, and no PIN or password on the panel.
-- **See what makes a dashboard slow.** On the panel's Dashboard tab, **Find the slowest cards** times the cards the panel is showing. On rooted panels, the Performance card also shows what live camera video costs, and the page warns you when video keeps the panel busy.
-- **A wall switch works a Shelly X2i's relay by itself.** A push-button switch wired to the SW terminal of a Shelly Wall Display X2i now turns Relay 1 on or off, even when Home Assistant or Wi-Fi is down. There is nothing to turn on. On Shelly firmware 2.8.6 or newer it works only while the screen is on.
-- **Switch the ZX-SMT156's IO-1 and IO-2 terminals.** Home Assistant shows them as two switches, Output 1 and Output 2, beside the relays. They give a weak signal for a logic input: they cannot power a lamp or a relay, and you must never apply voltage to them. Thank you to @darktime78 for the pull requests ([#247](https://github.com/panel-assistant/android/pull/247) and [ha-integration #65](https://github.com/panel-assistant/ha-integration/pull/65)).
-- **TLS 1.3 on Android 8 and 9.** Panels such as the Sonoff NSPanel Pro can now connect to a Home Assistant that accepts only TLS 1.3. If you allowed TLS 1.2 for them, update every such panel before you turn it off.
+- **Notifications work.** Turn on Panel notifications, and a message shows as a card over the dashboard. Add a doorbell camera to see and talk to the visitor.
+- **Old panel, current dashboard.** Some panels whose browser engine is too old, and cannot be updated, now get an app that brings its own.
+- **Video calls.** An intercom card can use the panel's camera and microphone.
+- **Fewer false wakes.** Your panel can ignore a wake word when nobody is speaking.
+- **A steadier dashboard.** It reconnects at once when the network is back, and wakes at the brightness you last had.
 
-### Changed
+Update Panel Assistant to 1.1.0-rc2 first.
 
-- **Panel notifications work.** The rc1 notes advised you to leave them off, because no card appeared. Turn on **Panel notifications** under System, in the panel's advanced settings, and a message shows as a card over the dashboard. Only time-sensitive and critical messages now light a dark screen.
-- **A steadier dashboard.** The loading screen keeps its size and place until the first cards are drawn. When a dashboard reloads, its last picture stays up instead. A dark panel no longer flashes white at the start. With **Dashboard theme** set to Ambient, a change between light and dark no longer reloads the page.
-- **The loading flower turns as a spiral.** While a dashboard loads, the four rings of petals turn at different speeds, and the Home Assistant icon now sits in the middle of the flower.
-- **The dashboard reconnects as soon as the network is back.** After a short network drop it could wait up to 45 seconds with old values on screen.
-- **The restart card says more.** While Home Assistant restarts, the card counts down to when your dashboard is ready. If the dashboard is back first, a line at the bottom names what is still starting. With Home Assistant 2026.12 or newer, the card also shows how many integrations are set up.
-- **A lost Home Assistant address costs less time.** The panel now remembers which addresses of your Home Assistant work and tries the best ones together. When none answers, it says so after about ten seconds. Before, it could wait about nine seconds for each address.
-- **Tap the voice card to stop.** A tap on the card now ends the exchange, whether the panel is listening, thinking or replying. Before, the card closed but the panel went on listening.
-- **Adaptive voice volume lowers speech less.** In a quiet room, replies and announcements now play at 70% of the panel volume, not 40%, unless you chose your own figure. A fan that runs for hours still counts as noise, so the Room noise level sensor stays higher while it runs.
-- **A quiet voice is easier to hear in a broadcast.** When someone speaks softly into a broadcast, the panel now raises their voice towards the level of an Assist reply. The panel's own volume does not change.
-- **Bluetooth proxy for every panel, and connections too.** Panel Assistant's notes explain the shared switch and connecting to Bluetooth devices through a panel. Each panel needs Android's permission once: open Panel Assistant on it and tap Bluetooth permissions.
-- **Less wear on the panel's storage.** Home Assistant's offline copy of the dashboard and the browser's own statistics are no longer saved on the panel. Some rooted panels, such as some Sonoff NSPanel Pro, also have firmware that records logs all the time. The app now stops that too. To keep those logs, turn off **Stop the firmware's log recorder** under System, in the advanced settings.
-- **Rooted panels start the app faster.** After each update, the panel now prepares the new version for a quick start, once its screen is dark. On a Sonoff NSPanel Pro 86, the app restarted in about 19 seconds instead of 31.
-- **Quicker page changes on some TPA10 panels.** On a rooted Tuya TPA10 with userdebug firmware, the app gives the dashboard's browser more graphics memory, so moving between large pages takes less time. It writes to `/data/local/tmp/webview-command-line`, and leaves the file alone if you already wrote your own flags there or edit it yourself.
-- **The Dashboard tab shows the panel's screen, or says why it cannot.** If a new picture cannot be shown, one sentence says so within a few seconds. The last picture stays if there is one.
-- **The panel's own pages work better with a keyboard or a screen reader.** Buttons and settings have names, results are read out once, and text is easier to read in light and dark. A switch or screen reader can also open the navigation bar on the panel.
-- **Messages say what to do next.** Messages on the panel's screen, in its settings pages and in its notifications now say what happened and what you can do. When the panel's storage is full, a failed update, restore or change of settings says so. Before, a restore could blame the passphrase or the file.
-- **Sign in where you see the notice.** When the panel is signed out, the notice on its Dashboard and Configure pages now has a button that signs it in. The Browser sign-in row on the Configure page is now called Sign in.
-- **No more notices for Companion app updates.** The panel no longer looks for new versions of the Home Assistant Companion app. Their banner and update entity are gone. You can still choose a Companion version on the Install page.
+- Thank you to @SVENS0Nb for the switch that turns off the wake sound (bb62750f3, ae40b2c46, 9d4dcea61, fcf7c70f7).
+- Thank you to Alexander Tenetiloff (@darktime78) for the ZX-SMT156 outputs (b9cac5fb4, aaa219932).
+- Thank you to @Ste05 and @dankocrnkovic for their ideas, and to everyone who reported a fault in the first release candidate.
 
-### Fixed
-
-- **Damaged settings no longer mean starting again.** When a panel's settings file was damaged, Android deleted it. The panel then lost its settings, or went back to an old copy. It now keeps every setting that can still be read and brings them back by itself.
-- **The screen wakes at the brightness you last had.** After a change on the panel or by Auto-brightness, some panels woke at an older level, or at their lowest one. Some also kept glowing faintly after they were turned off. After you turned the screen off yourself, Auto sleep could leave it on at the next wake.
-- **A chosen Home Assistant light or presence sensor gives its readings.** When one of Home Assistant's network addresses did not answer, a panel following several sensors could get no light level and no presence. It now uses the address that answers.
-- **Short sounds sent to the panel's media player play to the end.** On a Sonoff NSPanel Pro, they lost their last moment, and did not play at all when Home Assistant used HTTPS. A long file or a radio stream over HTTPS may still not play there.
-- **The panel goes straight back to its dashboard after an update.** With Lock Android to dashboard off, the start screen with its QR code covered the dashboard for about eight seconds first.
-- **Dashboard cameras stop when the screen is off.** Their video could keep arriving behind a dark screen, which used the network and the panel's processor.
-- **A changed home dashboard shows after a restart.** When you had chosen another home dashboard in Home Assistant, the panel could open the old one again.
-- **The camera stream recovers by itself.** If another app was using its port, or a connection or the camera itself failed at the wrong moment, the stream could stay unavailable. The panel now tries again. Viewers of a high-quality stream are no longer dropped as it starts.
-- **Tune the microphone saves its settings.** The panel refused Try this setting and Save, so the suggested settings were never used.
-- **A wave that passes setup works after you save it.** Proximity setup could accept a wave that the saved setting then missed. On some panels a wave could wake the screen, but did nothing when set to another action, such as turning on the lights.
-- **Proximity entities stay once a panel has learned.** When touches stopped agreeing with the proximity sensor, or after a restart, Home Assistant could remove a panel's Proximity and Proximity level. They now stay, and show no reading until the panel is sure again.
-- **A Zigbee gateway that keeps crashing is noticed.** On an NSPanel Pro with Zigbee router on, a gateway that had stopped, or that crashed and restarted quickly, could still be shown as healthy. It no longer is. If the gateway keeps crashing, the panel turns Zigbee router off and says so.
-- **Portal Go and Portal+ (2nd gen) get the whole Portal setup.** Turning off Meta's screensaver, swipe-up bar and app check left these two models out.
-- **A Shelly shows the version of its own software.** The panel's Dashboard and Home Assistant showed Android's build number, which never changes on a Shelly.
+[Full release notes](https://panel-assistant.io/go/release-notes?v=1.1.0-rc2&component=panel-app)
 
 ## v1.1.0-rc1
 
