@@ -18,10 +18,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** Other devices' service traffic never reaches JmDNS; everything the app answers or browses still does. */
 class MdnsForeignPacketFilterTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     @Test fun advertiserIgnoresForeignServicesButStillAnswersAndFindsHomeAssistant() {
         val panel = "filter_test_panel_$RUN"
         lateinit var dns: MdnsSendRetryDns

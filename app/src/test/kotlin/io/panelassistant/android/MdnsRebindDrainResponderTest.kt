@@ -23,6 +23,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 
 /**
@@ -31,6 +32,8 @@ import org.junit.Test
  * event. A newer address or a lost network while the resolve is held wins instead.
  */
 class MdnsRebindDrainResponderTest {
+    @get:Rule val quick = QuickMdnsResponders()
+
     private enum class Then {
         NOTHING, NEWER_ADDRESS, NETWORK_LOST, DUPLICATE_DURING_BACKOFF, NEVER_DRAINS,
         OLD_FAILURE_BEFORE_REBIND, LOCK_RELEASE_FAILS_THEN_DUPLICATE, OLD_FAILURE_THEN_REBIND_KEEPS_LOCK,
