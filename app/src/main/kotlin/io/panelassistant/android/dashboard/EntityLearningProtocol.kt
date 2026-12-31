@@ -539,7 +539,8 @@ object EntityLearningProtocol {
           }
           // The states hub as its reader sees it. A read before the states have loaded says nothing about the
           // entity. A reader that goes through a list of entities and asks for every one of them uses none in
-          // particular: once its task is done, as many reads as they all have are taken off. The rest are recorded.
+          // particular: once its task, or the listener, is done, the reads they all have in common are taken off, at most
+          // one each for a list of changes or of a single entity. The rest are recorded.
           function hubProxy(hub){
             const maps=new WeakMap();let walks=null,reads;
             const record=id=>recordAccess(id,hub.states.has(id));
@@ -548,16 +549,17 @@ object EntityLearningProtocol {
               if(walks)reads.set(id,(reads.get(id)||0)+1);else record(id);
             };
             function settle(){
-              for(const ids of walks){
-                let all=maxCount;for(const id of ids){all=Math.min(all,reads.get(id)||0);if(!all)break}
+              for(const {ids,limit} of walks){
+                let all=limit;for(const id of ids){all=Math.min(all,reads.get(id)||0);if(!all)break}
                 if(all)for(const id of ids)reads.set(id,reads.get(id)-all);
               }
               walks=null;reads.forEach((count,id)=>{while(count-->0)record(id)});
             }
             function* walk(states,part){
               if(!walks){walks=[];reads=new Map();queueMicrotask(settle)}
-              const ids=[];walks.push(ids);
+              const ids=[];
               for(const [id,state] of states){ids.push(id);yield part==='keys'?id:part==='values'?state:[id,state]}
+              if(walks)walks.push({ids,limit:states===hub.states&&ids.length>1?maxCount:1});
             }
             const map=states=>{
               let view=maps.get(states);if(view)return view;
@@ -574,8 +576,11 @@ object EntityLearningProtocol {
               maps.set(states,view);return view;
             };
             const get=id=>{read(id);return hub.get(id)};
-            const subscribe=listener=>hub.subscribe((states,change)=>
-              listener(map(states),change&&change.changed?{...change,changed:map(change.changed)}:change));
+            const subscribe=listener=>hub.subscribe((states,change)=>{
+              const outerWalks=walks,outerReads=reads;walks=[];reads=new Map();
+              try{return listener(map(states),change&&change.changed?{...change,changed:map(change.changed)}:change)}
+              finally{settle();walks=outerWalks;reads=outerReads}
+            });
             return new Proxy(hub,{get(t,p){
               if(p==='get')return get;if(p==='states')return map(t.states);if(p==='subscribe')return subscribe;
               const v=Reflect.get(t,p,t);return typeof v==='function'?v.bind(t):v;
