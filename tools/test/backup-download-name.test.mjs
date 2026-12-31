@@ -21,7 +21,7 @@ for (const engine of ['Chromium', 'WebKit']) {
       if (path === '/install.js') { response.writeHead(200, { 'content-type': 'application/javascript' }); response.end(source); return; }
       if (path === '/api/v1/backup') { response.writeHead(200, { 'content-type': 'application/octet-stream' }); response.end(Buffer.from('HPB1-archive')); return; }
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      response.end(`<!doctype html><html><head>${i18nBridge({})}<title>test panel · Install</title></head><body><input id="bk-pw" value="secret"><input id="bk-plain" type="checkbox"><input id="bk-comp" type="checkbox"><div id="bk-msg"></div><script>window.CardColumnAlignment={attach:()=>()=>{}};</script><script src="/install.js"></script></body></html>`);
+      response.end(`<!doctype html><html><head>${i18nBridge({})}<title>test panel · Install</title></head><body><input id="bk-pw" value="secret"><input id="bk-plain" type="checkbox"><input id="bk-comp" type="checkbox"><div id="bk-msg"></div><div id="cfg-export-result"></div><script>window.CardColumnAlignment={attach:()=>()=>{}};</script><script src="/install.js"></script></body></html>`);
     });
     await new Promise((done) => server.listen(0, '127.0.0.1', done));
     const browser = await (engine === 'WebKit' ? webkit.launch({ headless: true }) : chromium.launch({ executablePath: chrome, headless: true }));
@@ -39,6 +39,19 @@ for (const engine of ['Chromium', 'WebKit']) {
     assert.match(names[0], /^test[ _]panel-backup-\d{8}T\d{9}Z\.hpb$/);
     assert.match(names[1], /^test[ _]panel-backup-\d{8}T\d{9}Z\.zip$/);
     assert.match(names[2], /\.hpb$/);
+
+    const panel = await browser.newPage({ userAgent: 'Android PanelAssistantSettings' });
+    await panel.goto(page.url());
+    const requests = [];
+    panel.on('request', request => requests.push(request.url()));
+    await panel.evaluate(() => {
+      window.doBackup(document.createElement('button'));
+      window.configExport(true, document.createElement('button'));
+    });
+    for (const selector of ['#bk-msg', '#cfg-export-result']) {
+      assert.match(await panel.textContent(selector), /cannot save files/);
+    }
+    assert.deepEqual(requests.filter(url => /backup|config\/export/.test(url)), []);
   });
 }
 

@@ -10658,6 +10658,16 @@
       "sourceHash": "c0031d75d7a80aea35e0f1f71643dc33bbffb9635643050960085bc3ccce4898",
       "state": "machine-cross-checked"
     },
+    "shell.download.on_panel": {
+      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
+      "state": "english-fallback"
+    },
+    "shell.file_picker_missing": {
+      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
+      "state": "english-fallback"
+    },
     "shell.form.refused": {
       "text": "Il pannello non ha confermato la modifica. Ricarica questa pagina e verifica la modifica prima di riprovare.",
       "sourceHash": "36e5c358f625f8f55371e38480a8455542043b47e8bf862f955c2c6b52caa3b5",

@@ -1,2 +1,4 @@
 # English source records rewritten or added since the last translation pass: key, English hash.
 # The translation pass that reviews a record removes its line.
+shell.download.on_panel 63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67
+shell.file_picker_missing cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481

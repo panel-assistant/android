@@ -34375,6 +34375,30 @@
       "softMaxChars": 56,
       "hardMaxChars": 81
     },
+    "shell.download.on_panel": {
+      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
+      "surface": "shell",
+      "context": "On-panel settings cannot save downloads, including backups and configuration exports.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 137,
+      "hardMaxChars": 196
+    },
+    "shell.file_picker_missing": {
+      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
+      "surface": "shell",
+      "context": "Shown when Android cannot open a file picker for a settings page.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 132,
+      "hardMaxChars": 188
+    },
     "shell.form.refused": {
       "text": "The panel did not confirm this change. Reload this page and check it before you try again.",
       "sourceHash": "36e5c358f625f8f55371e38480a8455542043b47e8bf862f955c2c6b52caa3b5",
