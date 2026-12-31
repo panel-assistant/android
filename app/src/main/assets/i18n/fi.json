@@ -99,9 +99,9 @@
       "state": "machine-cross-checked"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "Aluetta voi vaihtaa tässä vain, kun paneeli on yhteydessä ajan tasalla olevaan Panel Assistant ‑sovellukseen.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "text": "Automaattilevon aktiivisuus",
@@ -3379,7 +3379,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.webview_old.title": {
-      "text": "Järjestelmän WebView (System WebView) on vanha",
+      "text": "System WebView on liian vanha",
       "sourceHash": "32f9602603cf386e8accd721782721ab0c29ff77a86e739370a819d2c2ae5d59",
       "state": "machine-cross-checked"
     },
@@ -3994,7 +3994,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.wake_home_assistant_always": {
-      "text": "Home Assistant voi aina herättää paneelin",
+      "text": "Home Assistant herättää paneelin aina",
       "sourceHash": "435191558295fd9deac5e85a22d7fd263c3f7ce91840c51ed206dd85f818d5d7",
       "state": "machine-cross-checked"
     },
@@ -4294,7 +4294,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.controls.no_separate_launcher": {
-      "text": "Paneelissa ei ole erillistä käynnistintä. Valitse ”Ylläpitäjän käynnistin”.",
+      "text": "Paneelissa ei ole erillistä käynnistintä — sama kuin ”Ylläpitäjän käynnistin”",
       "sourceHash": "a0116188ce3a91b305615048528239170e2e9c75bac41e89dc3d0da3b369403c",
       "state": "machine-cross-checked"
     },
@@ -5804,7 +5804,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.enable_confirm": {
-      "text": "Säilytetäänkö nykyinen tilaus ({current} entiteettiä) ja otetaanko automaattiset käytännön mukaiset päivitykset käyttöön?",
+      "text": "Säilytetäänkö nykyinen tietovirta (entiteettien määrä: {current}) ja otetaanko automaattiset käytännön mukaiset päivitykset käyttöön jatkossa?",
       "sourceHash": "bac6011889095102b94474f07be420771d6019f85ae6145be6e969f509525ecc",
       "state": "machine-cross-checked"
     },
@@ -5814,7 +5814,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.replace_confirm": {
-      "text": "Korvataanko nykyinen tilaus ({current} entiteettiä) käytännön mukaisella tilauksella ({desired} entiteettiä)? Lisätään: {added}; poistetaan: {removed}. Kojelauta ladataan uudelleen.",
+      "text": "Korvataanko nykyinen tietovirta (entiteettien määrä: {current}) käytännön perusteella valitulla entiteettijoukolla (entiteettien määrä: {desired})? Lisätään: {added}; poistetaan: {removed}. Kojelauta ladataan uudelleen.",
       "sourceHash": "770343d8562dc49d471c9d0759a998a6c18ca3f79c9d7d27c24c430ce99e6834",
       "state": "machine-cross-checked"
     },
@@ -6224,7 +6224,7 @@
       "state": "machine-cross-checked"
     },
     "entities.issue.kiosk-mode-limited-support.recommendation": {
-      "text": "Automaattista entiteettisuodatusta varten käytä HACS Kiosk Mode -lisäosan JavaScript-koodissa nimenomaisia entiteettien ID-tunnuksia ja vältä luettelointia. Palvelimen käsittelemät Jinja-asetukset eivät tarvitse päätietovirran riippuvuuksia.",
+      "text": "Automaattista entiteettisuodatusta varten käytä HACS Kiosk Mode -lisäosan JavaScript-koodissa entiteettien ID-tunnuksia merkkijonoliteraaleina ja vältä luettelointia. Palvelimen käsittelemät Jinja-asetukset eivät tarvitse päätietovirran riippuvuuksia.",
       "sourceHash": "6722add1f9e7bd22036c91f7c5cdb90df36db9da4f5c444dd3db697dc862c2a7",
       "state": "machine-cross-checked"
     },
@@ -7799,7 +7799,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Järjestelmäoikeuksia vaativat toiminnot ovat poissa käytöstä, koska Panel Assistant ei ole löytänyt tapaa käyttää järjestelmäoikeuksia tässä paneelissa. {detail}",
+      "text": "Järjestelmäoikeuksia vaativat toiminnot ovat poissa käytöstä — Panel Assistant ei ole löytänyt tapaa käyttää järjestelmäoikeuksia tässä paneelissa. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -9194,12 +9194,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "Sisäinen kojelauta ei pysynyt auki. Paneeli on keskeyttänyt sen avaamisyritykset enintään 10 minuutiksi. Voit yrittää heti painamalla Kojelauta-välilehdellä Lataa uudelleen. Jos ongelma toistuu, lataa samalta välilehdeltä Vianmääritysraportti ja tee vikailmoitus GitHubissa.",
+      "text": "Sisäinen kojelauta ei pysynyt auki — paneeli on keskeyttänyt sen avaamisyritykset enintään 10 minuutiksi. Voit yrittää heti painamalla Kojelauta-välilehdellä Lataa uudelleen. Jos ongelma toistuu, lataa samalta välilehdeltä Vianmääritysraportti ja tee vikailmoitus GitHubissa.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Kojelautasovellus ei pysy auki. Panel Assistant avasi sen uudelleen neljä kertaa ja odottaa nyt 30 minuuttia ennen seuraavaa yritystä. Voit yrittää heti painamalla Kojelauta-välilehdellä Lataa uudelleen. Jos sovellus sulkeutuu taas, päivitä se tai valitse toinen kojelautasovellus kohdassa Määritä → Kojelauta.",
+      "text": "Kojelautasovellus ei pysy auki — Panel Assistant avasi sen uudelleen neljä kertaa ja odottaa nyt 30 minuuttia ennen seuraavaa yritystä. Voit yrittää heti painamalla Kojelauta-välilehdellä Lataa uudelleen. Jos sovellus sulkeutuu taas, päivitä se tai valitse toinen kojelautasovellus kohdassa Määritä → Kojelauta.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -9214,17 +9214,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Zigbee-reititin poistettiin käytöstä, koska sen yhdyskäytävä käynnistyi jatkuvasti uudelleen tai ylikuormitti paneelia. Muilta osin paneeli toimii edelleen. Voit yrittää uudelleen ottamalla Zigbee-reitittimen käyttöön kohdassa Määritä → Järjestelmä.",
+      "text": "Zigbee-reititin poistettiin käytöstä — sen yhdyskäytävä käynnistyi jatkuvasti uudelleen tai ylikuormitti paneelia. Muilta osin paneeli toimii edelleen. Voit yrittää uudelleen ottamalla Zigbee-reitittimen käyttöön kohdassa Määritä → Järjestelmä.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Zigbee-reititin poistettiin käytöstä, mutta sen yhdyskäytävä saattaa olla yhä käynnissä. Tämä voi hidastaa paneelia. Käynnistä paneeli uudelleen valitsemalla Kojelauta-välilehdellä Käynnistä uudelleen. Käynnistyessään Panel Assistant yrittää uudelleen pysäyttää yhdyskäytävän.",
+      "text": "Zigbee-reititin poistettiin käytöstä, mutta sen yhdyskäytävä saattaa olla yhä käynnissä — tämä voi hidastaa paneelia. Käynnistä paneeli uudelleen valitsemalla Kojelauta-välilehdellä Käynnistä uudelleen. Käynnistyessään Panel Assistant yrittää uudelleen pysäyttää yhdyskäytävän.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Zigbee-yhdyskäytävä käyttää paljon suoritinaikaa. Se jätettiin käyntiin, koska se on liittynyt Zigbee-verkkoosi. Jos paneeli tuntuu hitaalta, poista Zigbee-reititin käytöstä ja ota se uudelleen käyttöön kohdassa Määritä → Järjestelmä.",
+      "text": "Zigbee-yhdyskäytävä käyttää paljon suoritinaikaa — se jätettiin käyntiin, koska se on liittynyt Zigbee-verkkoosi. Jos paneeli tuntuu hitaalta, poista Zigbee-reititin käytöstä ja ota se uudelleen käyttöön kohdassa Määritä → Järjestelmä.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -9234,7 +9234,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Valmistajan Zigbee-ohjelmistossa on tunnettu vika, joka voi muutaman tunnin kuluttua hidastaa paneelia tai pysäyttää Zigbeen toiminnan. Panel Assistant ei muuta kyseistä ohjelmistoa. Jos näin käy, käynnistä paneeli uudelleen.",
+      "text": "Valmistajan Zigbee-ohjelmistossa on tunnettu vika — se voi muutaman tunnin kuluttua hidastaa paneelia tai pysäyttää Zigbeen toiminnan. Panel Assistant ei muuta kyseistä ohjelmistoa. Jos näin käy, käynnistä paneeli uudelleen.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -9814,9 +9814,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "Alue, jolla tämä paneeli sijaitsee. Jos valitset tässä toisen alueen, paneelin laite siirtyy kyseiselle alueelle Home Assistant ‑järjestelmässä. Automaattinen lepotila käyttää silloin kyseisen alueen antureita, ellet valitse antureita itse.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "text": "Alue Home Assistantissa",
@@ -10484,9 +10484,9 @@
       "state": "machine-cross-checked"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "Äänenvoim. on sama kuin paneelin mediasoittimella Home Assistant ‑järjestelmässä.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "text": "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel.",
@@ -11364,14 +11364,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Tällä näytöllä ei voi tallentaa tiedostoja. Lataa tiedosto avaamalla paneeli toisen laitteen selaimessa.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Tässä paneelissa ei ole tiedostonvalitsinta. Valitse tiedosto avaamalla paneeli toisen laitteen selaimessa.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "Paneeli ei vahvistanut muutosta. Lataa sivu uudelleen ja tarkista muutos ennen kuin yrität uudelleen.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Jos salasana on vaihtunut, muokkaa tallennettua verkkoa siellä ja anna uusi salasana.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Android on tallentanut tämän verkon. Liity verkkoon avaamalla Android-järjestelmän Wi-Fi-asetukset.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "Wi-Fi-verkkojen haku epäonnistui.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "Hyväksy Android 10 ‑versiossa Wi-Fi-ilmoitus, jos se tulee näkyviin. Android saattaa pysyä nykyisessä verkossa. Vaihda verkkoa valitsemalla uusi verkko Android-järjestelmän Wi-Fi-asetuksista.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

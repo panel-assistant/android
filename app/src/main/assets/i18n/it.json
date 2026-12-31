@@ -94,9 +94,9 @@
       "text": "Nessuna area"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "Da qui puoi cambiare l’area solo se questo pannello è connesso a una versione aggiornata di Panel Assistant.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "sourceHash": "2881db2f92f7c139d4f0856ff75de63b3784b62c7b8c629a23de3943f1b77111",
@@ -2671,7 +2671,7 @@
     "dashboard.banner.webview_old.target": {
       "sourceHash": "d145b2299c214056f667aaa46ed712ccad5275e9e75eb57223bde1ff2ca7b21d",
       "state": "machine-cross-checked",
-      "text": "(versione richiesta: Chromium {version}+)"
+      "text": "(versione di riferimento: Chromium {version}+)"
     },
     "dashboard.banner.webview_old.title": {
       "sourceHash": "32f9602603cf386e8accd721782721ab0c29ff77a86e739370a819d2c2ae5d59",
@@ -6969,7 +6969,7 @@
       "text": "L’importazione modificherà {count} impostazioni:"
     },
     "install.lock.root_required": {
-      "text": "I comandi che richiedono l’accesso al sistema sono disattivati. Panel Assistant non ha rilevato un accesso al sistema funzionante su questo pannello. {detail}",
+      "text": "I comandi che richiedono l’accesso al sistema sono disattivati — Panel Assistant non ha rilevato un accesso al sistema funzionante su questo pannello. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -7019,7 +7019,7 @@
       "state": "machine-cross-checked"
     },
     "install.presentation.backup_restored_selection_staged": {
-      "text": "Catalogo dei profili ripristinato. Selezione predisposta: verrà confermata dopo il riavvio se il profilo funziona.",
+      "text": "Catalogo dei profili ripristinato. Dopo il riavvio, la selezione sarà confermata solo se il controllo di integrità riesce.",
       "sourceHash": "aa91880b368b255aac60bb9778680a5b198e091df54e473a6f0bb3235a54f881",
       "state": "machine-cross-checked"
     },
@@ -8344,7 +8344,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Il router Zigbee è stato disattivato, ma il gateway potrebbe essere ancora in esecuzione e rallentare il pannello. Per riavviare il pannello, premi Riavvia nella scheda Dashboard. All’avvio, Panel Assistant tenterà di nuovo di arrestare il gateway.",
+      "text": "Il router Zigbee è stato disattivato, ma il suo gateway potrebbe essere ancora in esecuzione — questo può rallentare il pannello. Per riavviare il pannello, premi Riavvia nella scheda Dashboard. All’avvio, Panel Assistant tenterà di nuovo di arrestare il gateway.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
@@ -8869,9 +8869,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "L’area in cui si trova questo pannello. Se ne scegli un’altra qui, il dispositivo del pannello viene spostato in quell’area in Home Assistant. La funzione Sospensione automatica usa quindi i sensori di quell’area, a meno che non li scelga tu.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "sourceHash": "df4a2a5c31455ff3f9226ec4e43b6fc965fc5aa1b12539b97c2282ba3174bce1",
@@ -9409,9 +9409,9 @@
       "text": "Volume pannello"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "Lo stesso volume del lettore multimediale di questo pannello in Home Assistant.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "sourceHash": "ea96178486dd71fe16d00dd2e7da3a50219a06af8d23847ff32d962d2b25aa3b",
@@ -10634,14 +10634,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Da questa schermata non puoi salvare file. Apri il pannello in un browser su un altro dispositivo per scaricare il file.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Questo pannello non dispone di un selettore di file. Apri il pannello in un browser su un altro dispositivo per scegliere un file.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "Il pannello non ha confermato la modifica. Ricarica questa pagina e verifica la modifica prima di riprovare.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Se la password è cambiata, modifica lì la rete salvata e inserisci la nuova password.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Questa rete è salvata in Android. Apri le impostazioni Wi-Fi di Android per connetterti.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "Impossibile cercare reti Wi-Fi.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "Su Android 10, approva la notifica Wi-Fi se compare. Android potrebbe mantenere la rete attuale. Per cambiare rete, seleziona quella nuova nelle impostazioni Wi-Fi di Android.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

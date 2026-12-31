@@ -94,9 +94,9 @@
       "state": "machine-cross-checked"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "Der Bereich lässt sich hier nur ändern, wenn dieses Panel mit einer aktuellen Version von Panel Assistant verbunden ist.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "text": "Aktivität des Auto-Ruhemodus",
@@ -1544,7 +1544,7 @@
       "state": "machine-cross-checked"
     },
     "configure.proximity.setup.ready": {
-      "text": "Näherungssensor ist bereit",
+      "text": "Die Näherungserkennung ist bereit",
       "sourceHash": "04c0b7d2c142ac192b0217e7c7581ec1709282a8e6bd5548ff8606c955026d7a",
       "state": "machine-cross-checked"
     },
@@ -6969,7 +6969,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Bedienelemente, die Systemzugriff erfordern, sind deaktiviert. Panel Assistant hat auf diesem Panel keinen funktionierenden Systemzugriff gefunden. {detail}",
+      "text": "Bedienelemente, die Systemzugriff erfordern, sind deaktiviert — Panel Assistant hat auf diesem Panel keinen funktionierenden Systemzugriff gefunden. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -8319,12 +8319,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "Das integrierte Dashboard blieb nicht geöffnet. Das Panel wartet bis zu 10 Minuten, bevor es erneut versucht, das Dashboard zu öffnen. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls das wieder passiert, lade im selben Tab den Diagnosebericht herunter und erstelle ein Issue auf GitHub.",
+      "text": "Das integrierte Dashboard blieb nicht geöffnet — das Panel wartet bis zu 10 Minuten, bevor es erneut versucht, das Dashboard zu öffnen. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls das wieder passiert, lade im selben Tab den Diagnosebericht herunter und erstelle ein Issue auf GitHub.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Die Dashboard-App bleibt nicht geöffnet. Panel Assistant hat sie viermal erneut geöffnet und wartet jetzt 30 Minuten bis zum nächsten Versuch. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls sich die App wieder schließt, aktualisiere sie oder wähle unter „Konfiguration“ → „Dashboard“ eine andere Dashboard-App aus.",
+      "text": "Die Dashboard-App bleibt nicht geöffnet — Panel Assistant hat sie viermal erneut geöffnet und wartet jetzt 30 Minuten bis zum nächsten Versuch. Drücke im Tab „Dashboard“ auf „Neu laden“, um es sofort zu versuchen. Falls sich die App wieder schließt, aktualisiere sie oder wähle unter „Konfiguration“ → „Dashboard“ eine andere Dashboard-App aus.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -8339,17 +8339,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Der Zigbee-Router wurde deaktiviert, weil sein Gateway immer wieder neu startete oder das Panel überlastete. Alle anderen Funktionen des Panels sind weiterhin verfügbar. Aktiviere für einen erneuten Versuch unter „Konfiguration“ → „System“ den Zigbee-Router.",
+      "text": "Der Zigbee-Router wurde deaktiviert — sein Gateway startete immer wieder neu oder überlastete das Panel. Alle anderen Funktionen des Panels sind weiterhin verfügbar. Aktiviere für einen erneuten Versuch unter „Konfiguration“ → „System“ den Zigbee-Router.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Der Zigbee-Router wurde deaktiviert, aber sein Gateway läuft möglicherweise noch. Das kann das Panel verlangsamen. Wähle im Tab „Dashboard“ die Option „Neu starten“, um das Panel neu zu starten. Beim Start versucht Panel Assistant erneut, das Gateway zu stoppen.",
+      "text": "Der Zigbee-Router wurde deaktiviert, aber sein Gateway läuft möglicherweise noch — das kann das Panel verlangsamen. Wähle im Tab „Dashboard“ die Option „Neustart“, um das Panel neu zu starten. Beim Start versucht Panel Assistant erneut, das Gateway zu stoppen.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "Das Zigbee-Gateway beansprucht viel Prozessorzeit. Da es mit deinem Zigbee-Netzwerk verbunden ist, wurde es nicht gestoppt. Falls das Panel langsam reagiert, deaktiviere unter „Konfiguration“ → „System“ den Zigbee-Router und aktiviere ihn wieder.",
+      "text": "Das Zigbee-Gateway beansprucht viel Prozessorzeit — da es mit deinem Zigbee-Netzwerk verbunden ist, wurde es nicht gestoppt. Falls das Panel langsam reagiert, deaktiviere unter „Konfiguration“ → „System“ den Zigbee-Router und aktiviere ihn wieder.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -8359,7 +8359,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Die Zigbee-Software des Herstellers hat einen bekannten Fehler. Nach einigen Stunden kann sie dieses Panel verlangsamen oder Zigbee zum Stillstand bringen. Panel Assistant ändert diese Software nicht. Starte das Panel neu, falls das passiert.",
+      "text": "Die Zigbee-Software des Herstellers hat einen bekannten Fehler — nach einigen Stunden kann sie dieses Panel verlangsamen oder Zigbee zum Stillstand bringen. Panel Assistant ändert diese Software nicht. Starte das Panel neu, falls das passiert.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -8869,9 +8869,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "Der Bereich, in dem sich dieses Panel befindet. Wählst du hier einen anderen Bereich aus, wird das Gerät dieses Panels in Home Assistant dorthin verschoben. Die Funktion „Automatischer Ruhemodus“ nutzt dann die Sensoren dieses Bereichs, sofern du sie nicht selbst auswählst.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "sourceHash": "df4a2a5c31455ff3f9226ec4e43b6fc965fc5aa1b12539b97c2282ba3174bce1",
@@ -9409,9 +9409,9 @@
       "text": "Panel-Lautstärke"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "Dieselbe Lautstärke wie beim Mediaplayer dieses Panels in Home Assistant.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "text": "Aufwecken nach einer kalibrierten Handbewegung: frei → nah → frei. Richte die Näherung auf dem Panel ein.",
@@ -10634,14 +10634,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Auf diesem Bildschirm lassen sich keine Dateien speichern. Öffne das Panel in einem Browser auf einem anderen Gerät, um die Datei herunterzuladen.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Dieses Panel hat keine Dateiauswahl. Öffne das Panel in einem Browser auf einem anderen Gerät, um eine Datei auszuwählen.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "Das Panel hat diese Änderung nicht bestätigt. Lade diese Seite neu und prüfe die Änderung, bevor du es erneut versuchst.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Falls sich das Passwort geändert hat, bearbeite dort das gespeicherte Netzwerk und gib das neue Passwort ein.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Dieses Netzwerk ist in Android gespeichert. Öffne in Android die Einstellungen für Wi-Fi, um dich zu verbinden.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "Suche nach Wi-Fi-Netzwerken fehlgeschlagen.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "Bestätige unter Android 10 die Benachrichtigung für Wi-Fi, falls sie erscheint. Android behält möglicherweise das aktuelle Netzwerk bei. Wähle zum Wechseln in Android das neue Netzwerk in den Einstellungen für Wi-Fi aus.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

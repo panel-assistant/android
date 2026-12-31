@@ -94,9 +94,9 @@
    "state": "machine-cross-checked"
   },
   "configure.area.unavailable": {
-   "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+   "text": "Змінити кімнату тут можна, лише коли панель підключено до останньої версії Panel Assistant.",
    "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.auto_sleep.activity": {
    "text": "Активність для автоматичного сну",
@@ -4029,7 +4029,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.runtime.ha_network_losing_probes": {
-   "text": "втрата перевірок; {evidence}",
+   "text": "частина перевірочних запитів без відповіді; {evidence}",
    "sourceHash": "80879344403c1f1f32cefbcb1eb4604dfd85b99a366f1ac4a49b95d4fc4475ad",
    "state": "machine-cross-checked"
   },
@@ -4164,7 +4164,7 @@
    "state": "machine-cross-checked"
   },
   "dashboard.screenshot.outcome_unknown_capturing": {
-   "text": "Результат натискання невідомий; фіксація поточної панелі…",
+   "text": "Результат натискання невідомий; створюється знімок поточного екрана панелі…",
    "sourceHash": "8a1001c74f3fad950f73b7722ab479b287241bfc9a21e7d0664cd637e1a0a47f",
    "state": "machine-cross-checked"
   },
@@ -5074,7 +5074,7 @@
    "state": "machine-cross-checked"
   },
   "entities.issue.strategy_allowed_note": {
-   "text": "Home Assistant створює цю інформаційну панель за стратегією, а стратегія створює картки лише для сутностей, які вона бачить. Якщо цю перевірку дозволено, будь-яка сутність поза підпискою не отримує тут картки й ніколи не вивчається, тому ця сторінка не може показати, чого бракує. Відкрийте ту саму інформаційну панель у Home Assistant на іншому пристрої та закріпіть сутність за кожною карткою, якої тут бракує.",
+   "text": "Home Assistant створює цю інформаційну панель за стратегією, а стратегія створює картки лише для сутностей, які вона бачить. Якщо цю перевірку дозволено, для сутностей, на оновлення яких немає підписки, тут не створюються картки й система ніколи не дізнається про ці сутності, тому ця сторінка не може показати, чого бракує. Відкрийте ту саму інформаційну панель у Home Assistant на іншому пристрої та для кожної картки, якої тут бракує, закріпіть відповідну сутність.",
    "sourceHash": "70b006b69bb10b22043fbe4f51269ef7cd47586b1e0dfa6f5c02be15f119782b",
    "state": "machine-cross-checked"
   },
@@ -7139,12 +7139,12 @@
    "state": "machine-cross-checked"
   },
   "runtime.renderer_recovery.builtin": {
-   "text": "Вбудована інформаційна панель закривалася, тому пристрій призупинив спроби знову відкрити її на період до 10 хвилин. Щоб спробувати зараз, натисніть «Оновити» на вкладці «Інформаційна панель». Якщо це повториться, завантажте «Дамп діагностики» з тієї ж вкладки й створіть звіт про проблему на GitHub.",
+   "text": "Вбудована інформаційна панель закривалася — пристрій призупинив спроби знову відкрити її на період до 10 хвилин. Щоб спробувати зараз, натисніть «Оновити» на вкладці «Інформаційна панель». Якщо це повториться, завантажте «Дамп діагностики» з тієї ж вкладки й створіть звіт про проблему на GitHub.",
    "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
    "state": "machine-cross-checked"
   },
   "runtime.renderer_recovery.external": {
-   "text": "Застосунок інформаційної панелі постійно закривається. Panel Assistant уже чотири рази відкривав його знову й тепер чекає 30 хвилин до наступної спроби. Щоб спробувати зараз, натисніть «Оновити» на вкладці «Інформаційна панель». Якщо застосунок знову закриється, оновіть його або виберіть інший у полі «Застосунок панелі» в розділі «Налаштування → Інформаційна панель».",
+   "text": "Застосунок інформаційної панелі постійно закривається — Panel Assistant уже чотири рази відкривав його знову й тепер чекає 30 хвилин до наступної спроби. Щоб спробувати зараз, натисніть «Оновити» на вкладці «Інформаційна панель». Якщо застосунок знову закриється, оновіть його або виберіть інший у полі «Застосунок панелі» в розділі «Налаштування → Інформаційна панель».",
    "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
    "state": "machine-cross-checked"
   },
@@ -7164,12 +7164,12 @@
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.containment_failed": {
-   "text": "Маршрутизатор Zigbee вимкнено, але його шлюз, можливо, досі працює й може сповільнювати роботу панелі. Натисніть «Перезавантажити» на вкладці «Інформаційна панель». Під час запуску Panel Assistant знову спробує зупинити шлюз.",
+   "text": "Маршрутизатор Zigbee вимкнено, але його шлюз, можливо, досі працює — це може сповільнювати роботу панелі. Перезавантажте панель, натиснувши «Перезавантажити» на вкладці «Інформаційна панель». Під час запуску Panel Assistant знову спробує зупинити шлюз.",
    "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.degraded_high_cpu": {
-   "text": "Шлюз Zigbee використовує багато процесорного часу. Його залишили ввімкненим, оскільки він під’єднаний до вашої мережі Zigbee. Якщо панель працює повільно, вимкніть і знову ввімкніть маршрутизатор Zigbee в розділі «Налаштування → Система».",
+   "text": "Шлюз Zigbee використовує багато процесорного часу — його залишили ввімкненим, оскільки він під’єднаний до вашої мережі Zigbee. Якщо панель працює повільно, вимкніть і знову ввімкніть маршрутизатор Zigbee в розділі «Налаштування → Система».",
    "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
    "state": "machine-cross-checked"
   },
@@ -7674,9 +7674,9 @@
    "state": "machine-cross-checked"
   },
   "settings.ha_area.help": {
-   "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+   "text": "Кімната, у якій розташована ця панель. Якщо тут вибрати іншу кімнату, пристрій панелі в Home Assistant переміститься до неї. Автоматичний сон тоді використовуватиме датчики цієї кімнати, якщо ви не виберете їх самостійно.",
    "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.ha_area.label": {
    "text": "Приміщення в Home Assistant",
@@ -8214,9 +8214,9 @@
    "state": "machine-cross-checked"
   },
   "settings.volume.summary": {
-   "text": "The same volume as this panel's media player in Home Assistant.",
+   "text": "Гучність така сама, як у медіапрогравача цієї панелі в Home Assistant.",
    "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.wake_on_wave.help": {
    "text": "Пробудження після відкаліброваного помаху «вільно — близько — вільно». Налаштуйте наближення на панелі.",
@@ -10644,14 +10644,14 @@
    "state": "machine-cross-checked"
   },
   "shell.download.on_panel": {
-   "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+   "text": "На цьому екрані неможливо зберігати файли. Щоб завантажити файл, відкрийте панель у браузері на іншому пристрої.",
    "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "shell.file_picker_missing": {
-   "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+   "text": "На цій панелі немає засобу вибору файлів. Щоб вибрати файл, відкрийте панель у браузері на іншому пристрої.",
    "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "shell.form.refused": {
    "text": "Панель не підтвердила цю зміну. Перезавантажте цю сторінку й перевірте зміну, перш ніж повторити спробу.",
@@ -11729,14 +11729,14 @@
    "state": "machine-cross-checked"
   },
   "configure.wifi.error.password_changed": {
-   "text": "If the password changed, edit the saved network there and enter the new password.",
+   "text": "Якщо пароль змінився, відредагуйте там збережену мережу й введіть новий пароль.",
    "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.wifi.error.saved_in_android": {
-   "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+   "text": "Цю мережу збережено в Android. Щоб підключитися до неї, відкрийте налаштування Wi-Fi в Android.",
    "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.wifi.error.scan_failed": {
    "text": "Не вдалося виконати пошук мереж Wi-Fi.",
@@ -11894,9 +11894,9 @@
    "state": "machine-cross-checked"
   },
   "configure.wifi.suggestion": {
-   "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+   "text": "В Android 10 підтвердьте підключення в сповіщенні Wi-Fi, якщо воно з’явиться. Android може й надалі використовувати поточну мережу. Щоб перейти на нову мережу, виберіть її в налаштуваннях Wi-Fi в Android.",
    "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.wifi.title": {
    "text": "Wi-Fi",

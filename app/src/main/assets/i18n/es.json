@@ -94,9 +94,9 @@
       "text": "Sin área"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "Solo puedes cambiar el área aquí si este panel está conectado a una versión actualizada de Panel Assistant.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "sourceHash": "2881db2f92f7c139d4f0856ff75de63b3784b62c7b8c629a23de3943f1b77111",
@@ -2404,7 +2404,7 @@
       "state": "machine-cross-checked"
     },
     "configure.voice.tuning.wake_done": {
-      "text": "Mejor puntuación {peak}, requería {cutoff}; detectada {fired} veces.",
+      "text": "Mejor puntuación {peak}, puntuación necesaria {cutoff}; detecciones {fired}.",
       "sourceHash": "085b78523ecc99ef3015ee6f1091988db0b42748d6f8e941330c3f392232af67",
       "state": "machine-cross-checked"
     },
@@ -6969,7 +6969,7 @@
       "text": "La importación cambiará {count} ajustes:"
     },
     "install.lock.root_required": {
-      "text": "Los controles que requieren acceso al sistema están desactivados porque Panel Assistant no ha podido establecer ese acceso en este panel. {detail}",
+      "text": "Los controles que requieren acceso al sistema están desactivados — Panel Assistant no ha encontrado un acceso al sistema que funcione en este panel. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -7356,17 +7356,17 @@
     "install.presentation.status_storage_critical": {
       "sourceHash": "3ae4ccdb34a6235545356c574a9ebd251971e86b4c07f2069e3debb53ad8496d",
       "state": "machine-cross-checked",
-      "text": "El almacenamiento está casi lleno. Podrían fallar tanto el guardado de los cambios en los ajustes como las actualizaciones. Elimina del panel las aplicaciones que ya no necesites y pulsa «Ejecutar comprobación de estado» en la pestaña «Instalar». Panel Assistant ya elimina sus propios archivos temporales una vez al día."
+      "text": "El almacenamiento está casi lleno — podrían fallar tanto el guardado de los cambios en los ajustes como las actualizaciones. Elimina del panel las aplicaciones que ya no necesites y pulsa «Ejecutar comprobación de estado» en la pestaña «Instalar». Panel Assistant ya elimina sus propios archivos temporales una vez al día."
     },
     "install.presentation.status_storage_database_large": {
       "sourceHash": "41cf4c190a957fb31ed92254c9698cec07b32ece0f43d58f395606a9b8a6bef9",
       "state": "machine-cross-checked",
-      "text": "La base de datos de Panel Assistant ha crecido mucho. El panel sigue funcionando y optimiza la base de datos automáticamente una vez al día. Si este aviso sigue apareciendo dentro de dos días, descarga el «Volcado de diagnósticos» desde la pestaña «Panel de control» y abre una incidencia en GitHub."
+      "text": "La base de datos de Panel Assistant ha crecido mucho — el panel sigue funcionando y optimiza la base de datos automáticamente una vez al día. Si este aviso sigue apareciendo dentro de dos días, descarga el «Volcado de diagnósticos» desde la pestaña «Panel de control» y abre una incidencia en GitHub."
     },
     "install.presentation.status_storage_failure_access": {
       "sourceHash": "9bc4f974483939aefa5d170867b78ca2ee230858dfbd44be7c5755edc9b49592",
       "state": "machine-cross-checked",
-      "text": "El panel tuvo problemas al leer o escribir en su base de datos. Podrían faltar cambios recientes. Descarga una copia de seguridad en «Copia de seguridad y restauración», en la pestaña «Instalar». Si el aviso persiste, descarga el «Volcado de diagnósticos» desde la pestaña «Panel de control» y abre una incidencia en GitHub."
+      "text": "El panel tuvo problemas al leer o escribir en su base de datos — podrían faltar cambios recientes. Descarga una copia de seguridad en «Copia de seguridad y restauración», en la pestaña «Instalar». Si el aviso persiste, descarga el «Volcado de diagnósticos» desde la pestaña «Panel de control» y abre una incidencia en GitHub."
     },
     "install.presentation.status_storage_failure_busy": {
       "sourceHash": "59a33ff30991ae83a711a61c2d66274cfab730ec8143b672d9e1b19668bd96b9",
@@ -7376,12 +7376,12 @@
     "install.presentation.status_storage_failure_corruption": {
       "sourceHash": "0455107e801474712b4ee9530f374ddaedddab9d2f08d0bfd3caf5f514ae2dd0",
       "state": "machine-cross-checked",
-      "text": "La base de datos del panel indica que hay daños. Podrían faltar ajustes o datos del historial, o ser incorrectos. Descarga una copia de seguridad en «Copia de seguridad y restauración», en la pestaña «Instalar». Después, descarga el «Volcado de diagnósticos» desde la pestaña «Panel de control» y abre una incidencia en GitHub."
+      "text": "La base de datos del panel indica que hay daños — podrían faltar ajustes o datos del historial, o ser incorrectos. Descarga una copia de seguridad en «Copia de seguridad y restauración», en la pestaña «Instalar». Después, descarga el «Volcado de diagnósticos» desde la pestaña «Panel de control» y abre una incidencia en GitHub."
     },
     "install.presentation.status_storage_failure_full": {
       "sourceHash": "c8cccddf4bb0acb86b3e13baf0baa0a3fb732f88820deea95bd444cd0bc62ec0",
       "state": "machine-cross-checked",
-      "text": "El panel se quedó sin espacio al guardar. Podrían faltar cambios recientes. Elimina del panel las aplicaciones que ya no necesites y pulsa «Ejecutar comprobación de estado» en la pestaña «Instalar». Después, revisa el último cambio que hiciste en los ajustes."
+      "text": "El panel se quedó sin espacio al guardar — podrían faltar cambios recientes. Elimina del panel las aplicaciones que ya no necesites y pulsa «Ejecutar comprobación de estado» en la pestaña «Instalar». Después, revisa el último cambio que hiciste en los ajustes."
     },
     "install.presentation.status_storage_warning": {
       "sourceHash": "9864c24e85470b6a97c5735e2d0f8f5a0bccfc7c0b29a3033f976781a16327be",
@@ -8319,12 +8319,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "El panel de control integrado no pudo mantenerse abierto. El panel ha suspendido los intentos de volver a abrirlo durante un máximo de 10 minutos. Pulsa Recargar en la pestaña Panel de control para intentarlo ahora. Si vuelve a ocurrir, descarga el Volcado de diagnósticos desde esa misma pestaña y abre una incidencia en GitHub.",
+      "text": "El panel de control integrado no pudo mantenerse abierto — el panel ha suspendido los intentos de volver a abrirlo durante un máximo de 10 minutos. Pulsa Recargar en la pestaña Panel de control para intentarlo ahora. Si vuelve a ocurrir, descarga el Volcado de diagnósticos desde esa misma pestaña y abre una incidencia en GitHub.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "La aplicación del panel de control no se mantiene abierta. Panel Assistant la volvió a abrir cuatro veces y ahora espera 30 minutos antes de volver a intentarlo. Pulsa Recargar en la pestaña Panel de control para intentarlo ahora. Si vuelve a cerrarse, actualiza la aplicación o elige otra en Aplicación del panel de control, en Configurar → Panel de control.",
+      "text": "La aplicación del panel de control no se mantiene abierta — Panel Assistant la volvió a abrir cuatro veces y ahora espera 30 minutos antes de volver a intentarlo. Pulsa Recargar en la pestaña Panel de control para intentarlo ahora. Si vuelve a cerrarse, actualiza la aplicación o elige otra en Aplicación del panel de control, en Configurar → Panel de control.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -8339,17 +8339,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Se desactivó el enrutador Zigbee porque su puerta de enlace se reiniciaba continuamente o sobrecargaba el panel. El resto del panel sigue funcionando. Para volver a intentarlo, activa Enrutador Zigbee en Configurar → Sistema.",
+      "text": "Se desactivó el enrutador Zigbee — su puerta de enlace se reiniciaba continuamente o sobrecargaba el panel. El resto del panel sigue funcionando. Para volver a intentarlo, activa Enrutador Zigbee en Configurar → Sistema.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Se desactivó el router Zigbee, pero es posible que su puerta de enlace siga en ejecución, lo que puede ralentizar el panel. Pulsa Reiniciar en la pestaña Panel de control. Al iniciarse, Panel Assistant volverá a intentar detener la puerta de enlace.",
+      "text": "Se desactivó el enrutador Zigbee, pero es posible que su puerta de enlace siga en ejecución — esto puede ralentizar el panel. Reinicia el panel pulsando Reiniciar en la pestaña Panel de control. Al iniciarse, Panel Assistant volverá a intentar detener la puerta de enlace.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "La puerta de enlace Zigbee consume mucho tiempo de procesador. Se dejó en ejecución porque está conectada a tu red Zigbee. Si notas que el panel va lento, desactiva y vuelve a activar Enrutador Zigbee en Configurar → Sistema.",
+      "text": "La puerta de enlace Zigbee consume mucho tiempo de procesador — se dejó en ejecución porque está conectada a tu red Zigbee. Si notas que el panel va lento, desactiva y vuelve a activar Enrutador Zigbee en Configurar → Sistema.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -8359,7 +8359,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "El software Zigbee del fabricante tiene un fallo conocido que, al cabo de unas horas, puede ralentizar el panel o hacer que Zigbee deje de funcionar. Panel Assistant no modifica ese software. Si ocurre, reinicia el panel.",
+      "text": "El software Zigbee del fabricante tiene un fallo conocido — al cabo de unas horas, puede ralentizar el panel o hacer que Zigbee deje de funcionar. Panel Assistant no modifica ese software. Si ocurre, reinicia el panel.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -8869,9 +8869,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "El área donde está este panel. Si eliges otra aquí, el dispositivo del panel se asignará a esa área en Home Assistant. La opción Suspensión automática usará los sensores de esa área, salvo que los elijas tú.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "sourceHash": "df4a2a5c31455ff3f9226ec4e43b6fc965fc5aa1b12539b97c2282ba3174bce1",
@@ -9409,9 +9409,9 @@
       "text": "Volumen del panel"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "El mismo volumen que el reproductor multimedia de este panel en Home Assistant.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "sourceHash": "ea96178486dd71fe16d00dd2e7da3a50219a06af8d23847ff32d962d2b25aa3b",
@@ -10634,14 +10634,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Esta pantalla no puede guardar archivos. Abre el panel en un navegador de otro dispositivo para descargar el archivo.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Este panel no tiene selector de archivos. Abre el panel en un navegador de otro dispositivo para elegir un archivo.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "El panel no confirmó este cambio. Recarga esta página y comprueba si se aplicó antes de volver a intentarlo.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Si ha cambiado la contraseña, edita allí la red guardada e introduce la nueva contraseña.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Esta red está guardada en Android. Abre los ajustes de Wi-Fi de Android para conectarte.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "No se pudieron buscar redes Wi-Fi.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "En Android 10, acepta la notificación de Wi-Fi si aparece. Es posible que Android mantenga la red actual. Para cambiar de red, selecciona la nueva en los ajustes de Wi-Fi de Android.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

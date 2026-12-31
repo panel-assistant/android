@@ -94,9 +94,9 @@
       "state": "machine-cross-checked"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "Vous ne pouvez modifier la pièce ici que si ce panneau est connecté à une version à jour de Panel Assistant.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "text": "Activité de veille automatique",
@@ -6969,7 +6969,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "Les commandes nécessitant un accès système sont désactivées, car Panel Assistant n’a détecté aucun accès système fonctionnel sur ce panneau. {detail}",
+      "text": "Les commandes nécessitant un accès système sont désactivées — Panel Assistant n’a détecté aucun accès système fonctionnel sur ce panneau. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -8319,12 +8319,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "Le tableau de bord intégré n’a pas pu rester ouvert. Ce panneau a suspendu les tentatives de réouverture pendant 10 minutes au maximum. Appuyez sur « Recharger » dans l’onglet Tableau de bord pour réessayer maintenant. Si le problème se reproduit, téléchargez le « Rapport de diagnostic » depuis le même onglet et signalez le problème sur GitHub.",
+      "text": "Le tableau de bord intégré n’a pas pu rester ouvert — Ce panneau a suspendu les tentatives de réouverture pendant 10 minutes au maximum. Appuyez sur « Recharger » dans l’onglet Tableau de bord pour réessayer maintenant. Si le problème se reproduit, téléchargez le « Rapport de diagnostic » depuis le même onglet et signalez le problème sur GitHub.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "L’application de tableau de bord ne reste pas ouverte. Panel Assistant l’a rouverte quatre fois et attend maintenant 30 minutes avant de réessayer. Appuyez sur « Recharger » dans l’onglet Tableau de bord pour réessayer maintenant. Si elle se ferme à nouveau, mettez-la à jour ou choisissez une autre application sous « Appli du tableau de bord » dans Configurer → Tableau de bord.",
+      "text": "L’application de tableau de bord ne reste pas ouverte — Panel Assistant l’a rouverte quatre fois et attend maintenant 30 minutes avant de réessayer. Appuyez sur « Recharger » dans l’onglet Tableau de bord pour réessayer maintenant. Si elle se ferme à nouveau, mettez-la à jour ou choisissez une autre application sous « Appli du tableau de bord » dans Configurer → Tableau de bord.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -8339,17 +8339,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "Le routeur Zigbee a été désactivé, car sa passerelle redémarrait sans cesse ou surchargeait le panneau. Le reste du panneau fonctionne toujours. Pour réessayer, activez Routeur Zigbee dans Configurer → Système.",
+      "text": "Le routeur Zigbee a été désactivé — Sa passerelle redémarrait sans cesse ou surchargeait le panneau. Le reste du panneau fonctionne toujours. Pour réessayer, activez Routeur Zigbee dans Configurer → Système.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "Le routeur Zigbee a été désactivé, mais sa passerelle fonctionne peut-être encore, ce qui peut ralentir le panneau. Sélectionnez Redémarrer dans l’onglet Tableau de bord. Au démarrage, Panel Assistant tentera à nouveau d’arrêter la passerelle.",
+      "text": "Le routeur Zigbee a été désactivé, mais sa passerelle fonctionne peut-être encore — Cela peut ralentir le panneau. Redémarrez le panneau en sélectionnant Redémarrer dans l’onglet Tableau de bord. Au démarrage, Panel Assistant tentera à nouveau d’arrêter la passerelle.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "La passerelle Zigbee sollicite fortement le processeur. Comme elle a rejoint votre réseau Zigbee, elle a été laissée en marche. Si le panneau vous semble lent, désactivez puis réactivez Routeur Zigbee dans Configurer → Système.",
+      "text": "La passerelle Zigbee sollicite fortement le processeur — Comme elle a rejoint votre réseau Zigbee, elle a été laissée en marche. Si le panneau vous semble lent, désactivez puis réactivez Routeur Zigbee dans Configurer → Système.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -8359,7 +8359,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "Le logiciel Zigbee du fabricant présente un défaut connu. Au bout de quelques heures, il peut ralentir ce panneau ou interrompre le fonctionnement de Zigbee. Panel Assistant ne modifie pas ce logiciel. Si cela se produit, redémarrez le panneau.",
+      "text": "Le logiciel Zigbee du fabricant présente un défaut connu — Au bout de quelques heures, il peut ralentir ce panneau ou interrompre le fonctionnement de Zigbee. Panel Assistant ne modifie pas ce logiciel. Si cela se produit, redémarrez le panneau.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -8869,9 +8869,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "Pièce où se trouve ce panneau. Si vous en choisissez une autre ici, l’appareil associé au panneau sera déplacé dans cette pièce dans Home Assistant. La fonction Veille automatique utilisera alors les capteurs de cette pièce, sauf si vous les choisissez vous-même.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "sourceHash": "df4a2a5c31455ff3f9226ec4e43b6fc965fc5aa1b12539b97c2282ba3174bce1",
@@ -9409,9 +9409,9 @@
       "text": "Volume du panneau"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "Volume audio identique à celui du lecteur multimédia de ce panneau dans Home Assistant.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "text": "Réveil après un geste étalonné : dégagé → proche → dégagé. Configurez la proximité sur le panneau.",
@@ -10549,7 +10549,7 @@
       "state": "machine-cross-checked"
     },
     "install.tame.hand_back.description": {
-      "text": "Réactive les applications des fournisseurs sur ce panneau.",
+      "text": "Réactive les applications du fabricant sur ce panneau.",
       "sourceHash": "e27d15826d370f6cfd6bc1466f8e32e4d3ad4cba7c9cb667272e159113943990",
       "state": "machine-cross-checked"
     },
@@ -10634,14 +10634,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Cet écran ne peut pas enregistrer de fichiers. Ouvrez le panneau dans un navigateur sur un autre appareil pour télécharger le fichier.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Ce panneau ne dispose pas de sélecteur de fichiers. Ouvrez le panneau dans un navigateur sur un autre appareil pour choisir un fichier.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "Le panneau n’a pas confirmé cette modification. Rechargez cette page et vérifiez si la modification a été appliquée avant de réessayer.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Si le mot de passe a changé, modifiez le réseau enregistré dans ces paramètres et saisissez le nouveau mot de passe.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Ce réseau est enregistré dans Android. Ouvrez les paramètres Wi-Fi d’Android pour vous y connecter.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "Recherche de réseaux Wi-Fi impossible.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "Sur Android 10, acceptez la notification Wi-Fi si elle apparaît. Android peut conserver le réseau actuel. Pour en changer, sélectionnez le nouveau réseau dans les paramètres Wi-Fi d’Android.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

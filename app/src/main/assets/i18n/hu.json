@@ -99,9 +99,9 @@
       "state": "machine-cross-checked"
     },
     "configure.area.unavailable": {
-      "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+      "text": "A területet itt csak akkor módosíthatod, ha a panel a Panel Assistant naprakész verziójához csatlakozik.",
       "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.auto_sleep.activity": {
       "text": "Automatikus alvás aktivitása",
@@ -3389,7 +3389,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.banner.zoom.action_suffix": {
-      "text": "így a panel teljes képe éles marad. Ezt állítsd be, majd itt állítsd vissza a nagyítást.",
+      "text": "így a teljes panel mérete megváltozik, miközben a kép éles marad. Ezt állítsd be, majd itt állítsd vissza a nagyítást.",
       "sourceHash": "7220acdb7b7548881a3939db495a9a5117cc8975f49c21d5c5f447c802508074",
       "state": "machine-cross-checked"
     },
@@ -3769,7 +3769,7 @@
       "state": "machine-cross-checked"
     },
     "dashboard.capability.note.android_timeout": {
-      "text": "Android-alvás a képernyő rövid kikapcsolási késleltetésével. A Home Assistant mindig felébresztheti a panelt. Helyi érintés csak akkor ébreszti fel, ha az érintőképernyő platformszintű ébresztési forrás.",
+      "text": "Android-alvás a képernyő rövid kikapcsolási késleltetésével. A Home Assistant mindig felébreszti a panelt. Helyi érintés csak akkor ébreszti fel, ha az érintőképernyő platformszintű ébresztési forrás.",
       "sourceHash": "7589666b9d75687119cb26eea23eb757cf86e84b324701c21e442e26c5743b32",
       "state": "machine-cross-checked"
     },
@@ -5799,7 +5799,7 @@
       "state": "machine-cross-checked"
     },
     "entities.apply.changed": {
-      "text": "Alkalmazva. Az élő előfizetés előtte: {previous}, utána: {current}. Hozzáadva: {added}, eltávolítva: {removed}. Az irányítópult újratöltése kérve.",
+      "text": "Alkalmazva. Az élő feliratkozás előtte: {previous}, utána: {current}. Hozzáadva: {added}, eltávolítva: {removed}. Az irányítópult újratöltése kérve.",
       "sourceHash": "e6663a78ebc94de30783b44a3bbc39da17c8f70ac0d46f813b2d4e4176874fe8",
       "state": "machine-cross-checked"
     },
@@ -5904,7 +5904,7 @@
       "state": "machine-cross-checked"
     },
     "entities.control.reset": {
-      "text": "Tanult adatok visszaállítása",
+      "text": "Tanult adatok törlése",
       "sourceHash": "49dc6d157094fdc2b69f4b58c47990183681beb8c38407c89d5f8b055cfe21e8",
       "state": "machine-cross-checked"
     },
@@ -5919,7 +5919,7 @@
       "state": "machine-cross-checked"
     },
     "entities.control.resetting": {
-      "text": "Visszaállítás…",
+      "text": "Törlés…",
       "sourceHash": "1505f40de62c4f2620f934141fe63916300b6d82ca8701e1f1be53ea22eba6b1",
       "state": "machine-cross-checked"
     },
@@ -6014,7 +6014,7 @@
       "state": "machine-cross-checked"
     },
     "entities.filter.reset": {
-      "text": "Tanult adatok visszaállítása",
+      "text": "Tanult adatok törlése",
       "sourceHash": "49dc6d157094fdc2b69f4b58c47990183681beb8c38407c89d5f8b055cfe21e8",
       "state": "machine-cross-checked"
     },
@@ -6564,17 +6564,17 @@
       "state": "machine-cross-checked"
     },
     "entities.reset.complete_no_scan": {
-      "text": "A visszaállítás befejeződött. A tanult adatokat, a kézi rögzítéseket és kizárásokat és a biztonsági ellenőrzések kihagyásáról hozott döntéseket törölte a rendszer. Az élő előfizetés megmaradt, de az új beolvasás nem indult el. Az újrapróbálkozáshoz válassza ezt: „{scan_action}”.",
+      "text": "A törlés befejeződött. A tanult adatokat, a kézi rögzítéseket és kizárásokat, valamint a biztonsági ellenőrzések kihagyásáról hozott döntéseket törölte a rendszer. Az élő feliratkozás megmaradt, de az új beolvasás nem indult el. Az újrapróbálkozáshoz válassza ezt: „{scan_action}”.",
       "sourceHash": "f0198d70c226424f7a78ff65f1545e155230fd732de12e08ed4474cbaf7451c6",
       "state": "machine-cross-checked"
     },
     "entities.reset.complete_scanning": {
-      "text": "A visszaállítás befejeződött. A tanult adatokat, a kézi rögzítéseket és kizárásokat és a biztonsági ellenőrzések kihagyásáról hozott döntéseket törölte a rendszer. Az új beolvasás folyamatban van. Az élő előfizetés megmarad, amíg a beolvasás sikeresen be nem fejeződik.",
+      "text": "A törlés befejeződött. A tanult adatokat, a kézi rögzítéseket és kizárásokat, valamint a biztonsági ellenőrzések kihagyásáról hozott döntéseket törölte a rendszer. Az új beolvasás folyamatban van. Az élő feliratkozás megmarad, amíg a beolvasás sikeresen be nem fejeződik.",
       "sourceHash": "0c9fed9e1b5fcde6591508c956e73fb8249ada0f34305d203ebe0298b074dfdf",
       "state": "machine-cross-checked"
     },
     "entities.reset.confirm": {
-      "text": "Visszaállítja az összes tanult entitásadatot, a kézi rögzítéseket és kizárásokat, valamint az entitásfelderítési biztonsági ellenőrzések kihagyásáról hozott döntéseket? A művelet nem vonható vissza. Az élő előfizetés megmarad, miközben egy új beolvasás újraépíti a tanult adatokat.",
+      "text": "Törli az összes tanult entitásadatot, a kézi rögzítéseket és kizárásokat, valamint az entitásfelderítési biztonsági ellenőrzések kihagyásáról hozott döntéseket? A művelet nem vonható vissza. Az élő feliratkozás megmarad, miközben egy új beolvasás újraépíti a tanult adatokat.",
       "sourceHash": "af56ee112e5d4353209106117b9426c18de16a6c7cfc2c2e2db39526d56a1db6",
       "state": "machine-cross-checked"
     },
@@ -6584,7 +6584,7 @@
       "state": "machine-cross-checked"
     },
     "entities.reset.resetting": {
-      "text": "A tanult entitásadatok visszaállítása az élő előfizetés megtartásával…",
+      "text": "A tanult entitásadatok törlése a jelenlegi élő feliratkozás megtartásával…",
       "sourceHash": "4245bf2a7c7d1dfb95da35ba88bc5e7dcb1ae69ca3754477666697d1597eca3d",
       "state": "machine-cross-checked"
     },
@@ -7799,7 +7799,7 @@
       "state": "machine-cross-checked"
     },
     "install.lock.root_required": {
-      "text": "A rendszerhozzáférést igénylő vezérlők le vannak tiltva, mert a Panel Assistant nem talált működő rendszerhozzáférést ezen a panelen. {detail}",
+      "text": "A rendszerhozzáférést igénylő vezérlők le vannak tiltva — A Panel Assistant nem talált működő rendszerhozzáférést ezen a panelen. {detail}",
       "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
       "state": "machine-cross-checked"
     },
@@ -9114,7 +9114,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.power_safety.action.review": {
-      "text": "Nézd át az energiavédelmi ellenőrzések eredményét. Az Android külső tápellátás melletti ébren tartásának és Doze-beállításának módosítása közvetlen root hozzáférést igényel. Ezek a műveletek soha nem indítják újra a panelt.",
+      "text": "Nézd át az energiavédelmi ellenőrzések eredményét. Az Android külső tápellátás melletti ébren tartásának és Doze-beállításának módosítása közvetlen root hozzáférést igényel. Az energiavédelmi műveletek soha nem indítják újra a panelt.",
       "sourceHash": "a449f72ec34777c6f2723e91a028c388bdfb91e3b06585275c0d95ad37139dbb",
       "state": "machine-cross-checked"
     },
@@ -9194,12 +9194,12 @@
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.builtin": {
-      "text": "A beépített irányítópult nem maradt nyitva, ezért a panel legfeljebb 10 percig szünetelteti az újbóli megnyitását. Ha most szeretnéd újra megpróbálni, az Irányítópult lapon nyomd meg az Újratöltés gombot. Ha a hiba megismétlődik, töltsd le ugyanerről a lapról a Diagnosztikai jelentést, és jelentsd a hibát a GitHub felületén.",
+      "text": "A beépített irányítópult nem maradt nyitva — A panel legfeljebb 10 percig szünetelteti az újbóli megnyitását. Ha most szeretnéd újra megpróbálni, az Irányítópult lapon nyomd meg az Újratöltés gombot. Ha a hiba megismétlődik, töltsd le ugyanerről a lapról a Diagnosztikai jelentést, és jelentsd a hibát a GitHub felületén.",
       "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
       "state": "machine-cross-checked"
     },
     "runtime.renderer_recovery.external": {
-      "text": "Az irányítópult alkalmazása nem marad nyitva. A Panel Assistant négyszer nyitotta meg újra, és most 30 percet vár a következő próbálkozásig. Ha most szeretnéd újra megpróbálni, az Irányítópult lapon nyomd meg az Újratöltés gombot. Ha ismét bezárul, frissítsd az alkalmazást, vagy a Beállítás → Irányítópult menüben válassz másik alkalmazást az „Irányítópult-alkalmazás” beállításnál.",
+      "text": "Az irányítópult alkalmazása nem marad nyitva — A Panel Assistant négyszer nyitotta meg újra, és most 30 percet vár a következő próbálkozásig. Ha most szeretnéd újra megpróbálni, az Irányítópult lapon nyomd meg az Újratöltés gombot. Ha ismét bezárul, frissítsd az alkalmazást, vagy a Beállítás → Irányítópult menüben válassz másik alkalmazást az „Irányítópult-alkalmazás” beállításnál.",
       "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
       "state": "machine-cross-checked"
     },
@@ -9214,17 +9214,17 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.contained": {
-      "text": "A rendszer kikapcsolta a Zigbee-útválasztót, mert az átjárója folyton újraindult vagy túlterhelte a panelt. A panel többi funkciója továbbra is működik. Az újrapróbálkozáshoz a Beállítások → Rendszer menüben kapcsold be a Zigbee-útválasztót.",
+      "text": "A rendszer kikapcsolta a Zigbee-útválasztót — Az átjárója folyton újraindult vagy túlterhelte a panelt. A panel többi funkciója továbbra is működik. Az újrapróbálkozáshoz a Beállítások → Rendszer menüben kapcsold be a Zigbee-útválasztót.",
       "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.containment_failed": {
-      "text": "A rendszer kikapcsolta a Zigbee-útválasztót, de az átjárója még futhat, ami lassíthatja a panelt. Indítsd újra a panelt az Irányítópult lap Újraindítás gombjával. Induláskor a Panel Assistant újra megpróbálja leállítani az átjárót.",
+      "text": "A rendszer kikapcsolta a Zigbee-útválasztót, de az átjárója még futhat — Ez lassíthatja a panelt. Indítsd újra a panelt az Irányítópult lap Újraindítás gombjával. Induláskor a Panel Assistant újra megpróbálja leállítani az átjárót.",
       "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.degraded_high_cpu": {
-      "text": "A Zigbee-átjáró sok processzoridőt használ. Mivel csatlakozik a Zigbee-hálózatodhoz, a rendszer nem állította le. Ha lassúnak érzed a panelt, a Beállítások → Rendszer menüben kapcsold ki, majd kapcsold be újra a Zigbee-útválasztót.",
+      "text": "A Zigbee-átjáró sok processzoridőt használ — Mivel csatlakozik a Zigbee-hálózatodhoz, a rendszer nem állította le. Ha lassúnak érzed a panelt, a Beállítások → Rendszer menüben kapcsold ki, majd kapcsold be újra a Zigbee-útválasztót.",
       "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
       "state": "machine-cross-checked"
     },
@@ -9234,7 +9234,7 @@
       "state": "machine-cross-checked"
     },
     "runtime.zigbee.warning.legacy_watchdog": {
-      "text": "A gyártó Zigbee-szoftverének ismert hibája, hogy néhány óra elteltével lelassíthatja a panelt vagy leállíthatja a Zigbee működését. A Panel Assistant nem módosítja ezt a szoftvert. Ha a hiba jelentkezik, indítsd újra a panelt.",
+      "text": "A gyártó Zigbee-szoftverének ismert hibája van — Néhány óra elteltével lelassíthatja a panelt vagy leállíthatja a Zigbee működését. A Panel Assistant nem módosítja ezt a szoftvert. Ha a hiba jelentkezik, indítsd újra a panelt.",
       "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
       "state": "machine-cross-checked"
     },
@@ -9814,9 +9814,9 @@
       "state": "machine-cross-checked"
     },
     "settings.ha_area.help": {
-      "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+      "text": "A panel területe. Ha itt másik területet választasz, a panelhez tartozó eszköz átkerül arra a területre a Home Assistant rendszerben. Az Automatikus alvás ezután az adott terület érzékelőit használja, hacsak nem választasz érzékelőket kézzel.",
       "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.ha_area.label": {
       "text": "Terület a Home Assistantban",
@@ -10104,7 +10104,7 @@
       "state": "machine-cross-checked"
     },
     "settings.rest_api.help": {
-      "text": "**Szerepe:** a panel HTTP API-ja, amelyet saját parancsfájlok és eszközök a 8888-as porton érhetnek el. A Panel Assistant a saját Home Assistant-kapcsolatán kezeli a panelt, így erre nincs szüksége.\n\n**Kikapcsolva:** a Panel Assistant beállítása közben még elérhető, majd kikapcsol, amint a Panel Assistant 1.1 vagy újabb verziója kezeli a panelt. Ha saját Home Assistant-fiókjával jelentkezett be, és a Panel Assistant ellenőrizte a kapcsolatot, a panel eltávolítása a Panel Assistant rendszeréből a következő beállításig újra bekapcsolhatja az API-t. A beállítás továbbra is Kikapcsolva állapotot mutat. Felügyelt beállítás esetén az API az eltávolítás után is kikapcsolva marad.\n\n**Bekapcsolva:** a hálózat bármely tagja jelszó nélkül hívhatja meg.",
+      "text": "**Szerepe:** a panel HTTP API-ja saját szkriptekből és eszközökről a 8888-as porton érhető el. A Panel Assistant a saját Home Assistant-kapcsolatán kezeli a panelt, így erre nincs szüksége.\n\n**Kikapcsolva:** amíg a Panel Assistant beállítja a panelt, a felület még elérhető, majd kikapcsol, amint a Panel Assistant 1.1 vagy újabb verziója kezeli a panelt. Ha saját Home Assistant-fiókjával jelentkezett be, és a Panel Assistant ellenőrizte a kapcsolatot, a panel eltávolítása a Panel Assistant rendszeréből a következő beállításig újra bekapcsolhatja az API-t. A beállítás értéke továbbra is Kikapcsolva. Felügyelt beállítás esetén az API az eltávolítás után is kikapcsolva marad.\n\n**Bekapcsolva:** a hálózat bármely tagja jelszó nélkül hívhatja meg.",
       "sourceHash": "d7571eaa6b84a52fa9acb9dc3ba419bcdc04cce622b5d08c671e5bd08557ec44",
       "state": "machine-cross-checked"
     },
@@ -10484,9 +10484,9 @@
       "state": "machine-cross-checked"
     },
     "settings.volume.summary": {
-      "text": "The same volume as this panel's media player in Home Assistant.",
+      "text": "A hangerő megegyezik a panel médialejátszójáéval a Home Assistant rendszerben.",
       "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "settings.wake_on_wave.help": {
       "text": "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel.",
@@ -11364,14 +11364,14 @@
       "state": "machine-cross-checked"
     },
     "shell.download.on_panel": {
-      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "text": "Ezen a képernyőn nem lehet fájlokat menteni. A fájl letöltéséhez nyisd meg a panelt egy másik eszköz böngészőjében.",
       "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.file_picker_missing": {
-      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "text": "Ezen a panelen nincs fájlválasztó. A fájl kiválasztásához nyisd meg a panelt egy másik eszköz böngészőjében.",
       "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "shell.form.refused": {
       "text": "A panel nem erősítette meg a módosítást. Töltsd újra az oldalt, és ellenőrizd a módosítást, mielőtt újra próbálkozol.",
@@ -11729,14 +11729,14 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.error.password_changed": {
-      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "text": "Ha megváltozott a jelszó, szerkeszd ott a mentett hálózatot, és add meg az új jelszót.",
       "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.saved_in_android": {
-      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "text": "Ezt a hálózatot az Android már mentette. A csatlakozáshoz nyisd meg az Android Wi-Fi beállításait.",
       "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.error.scan_failed": {
       "text": "Nem sikerült Wi-Fi-hálózatokat keresni.",
@@ -11894,9 +11894,9 @@
       "state": "machine-cross-checked"
     },
     "configure.wifi.suggestion": {
-      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "text": "Android 10 esetén hagyd jóvá a Wi-Fi kapcsolatról szóló értesítést, ha megjelenik. Előfordulhat, hogy az Android a jelenlegi hálózaton marad. A váltáshoz válaszd ki az új hálózatot az Android Wi-Fi beállításaiban.",
       "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

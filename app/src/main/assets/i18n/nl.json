@@ -94,9 +94,9 @@
    "state": "machine-cross-checked"
   },
   "configure.area.unavailable": {
-   "text": "The area can be changed here only while this panel is connected to an up-to-date Panel Assistant.",
+   "text": "Je kunt de ruimte hier alleen wijzigen als dit paneel verbonden is met een actuele versie van Panel Assistant.",
    "sourceHash": "d9da848cdf02f41368ea350413edbbf83312c585f9c0792e82e835913d4a3109",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.auto_sleep.activity": {
    "text": "Activiteit automatische slaapstand",
@@ -6964,7 +6964,7 @@
    "state": "machine-cross-checked"
   },
   "profiles.result.profile-restart-unavailable": {
-   "text": "De herstart van de paneelservice kon niet worden ingepland. Probeer het nog eens.",
+   "text": "De herstart van het profiel kon niet worden ingepland. Probeer het nog eens.",
    "sourceHash": "c99af13857c3c56eaf384f110113a0ac5e393e44b6d9197b209412f089d1b339",
    "state": "machine-cross-checked"
   },
@@ -7139,12 +7139,12 @@
    "state": "machine-cross-checked"
   },
   "runtime.renderer_recovery.builtin": {
-   "text": "Het ingebouwde dashboard bleef niet open. Dit paneel wacht maximaal 10 minuten voordat het opnieuw probeert het dashboard te openen. Druk op Opnieuw laden op het tabblad Dashboard om het nu te proberen. Gebeurt dit weer, download dan de diagnostische dump op hetzelfde tabblad en maak een issue aan op GitHub.",
+   "text": "Het ingebouwde dashboard bleef niet open — dit paneel wacht maximaal 10 minuten voordat het opnieuw probeert het dashboard te openen. Druk op Opnieuw laden op het tabblad Dashboard om het nu te proberen. Gebeurt dit weer, download dan de diagnostische dump op hetzelfde tabblad en maak een issue aan op GitHub.",
    "sourceHash": "cf953df648c7d0ff8f85a3659f139df021f8febd2aefce630d028f6367356a60",
    "state": "machine-cross-checked"
   },
   "runtime.renderer_recovery.external": {
-   "text": "De dashboardapp blijft niet open. Panel Assistant heeft de app vier keer opnieuw geopend en wacht nu 30 minuten voor de volgende poging. Druk op ‘Opnieuw laden’ op het tabblad Dashboard om het nu te proberen. Sluit de app weer, werk deze dan bij of kies bij ‘Dashboard-app’ onder Configureren → Dashboard een andere app.",
+   "text": "De dashboardapp blijft niet open — Panel Assistant heeft de app vier keer opnieuw geopend en wacht nu 30 minuten voor de volgende poging. Druk op ‘Opnieuw laden’ op het tabblad Dashboard om het nu te proberen. Sluit de app weer, werk deze dan bij of kies bij ‘Dashboard-app’ onder Configureren → Dashboard een andere app.",
    "sourceHash": "7d71733970a2323aff3d05d566ed651cfbd771c115f793e427c8b091e134da3f",
    "state": "machine-cross-checked"
   },
@@ -7159,17 +7159,17 @@
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.contained": {
-   "text": "De Zigbee-router is uitgeschakeld omdat de gateway steeds opnieuw opstartte of het paneel overbelastte. De rest van het paneel werkt nog. Schakel Zigbee-router in onder Configureren → Systeem om het opnieuw te proberen.",
+   "text": "De Zigbee-router is uitgeschakeld — de gateway startte steeds opnieuw op of overbelastte het paneel. De rest van het paneel werkt nog. Schakel Zigbee-router in onder Configureren → Systeem om het opnieuw te proberen.",
    "sourceHash": "395eb49d8cad9ec5692a0d7bec8ce8989469d67b36f1ff2bbb1824146259c932",
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.containment_failed": {
-   "text": "De Zigbee-router is uitgeschakeld, maar de gateway draait mogelijk nog. Dit kan het paneel vertragen. Start het paneel opnieuw op met Opnieuw opstarten op het tabblad Dashboard. Bij het opstarten probeert Panel Assistant de gateway opnieuw te stoppen.",
+   "text": "De Zigbee-router is uitgeschakeld, maar de gateway draait mogelijk nog — dit kan het paneel vertragen. Start het paneel opnieuw op met Opnieuw opstarten op het tabblad Dashboard. Bij het opstarten probeert Panel Assistant de gateway opnieuw te stoppen.",
    "sourceHash": "56cda20635b98d395418dc15743d0e6cd2e5a5a893f026cd180fd50e92d6de22",
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.degraded_high_cpu": {
-   "text": "De Zigbee-gateway gebruikt veel processortijd. Omdat de gateway met je Zigbee-netwerk is verbonden, is deze niet gestopt. Reageert het paneel traag, schakel Zigbee-router dan uit en weer in onder Configureren → Systeem.",
+   "text": "De Zigbee-gateway gebruikt veel processortijd — omdat de gateway met je Zigbee-netwerk is verbonden, is deze niet gestopt. Reageert het paneel traag, schakel Zigbee-router dan uit en weer in onder Configureren → Systeem.",
    "sourceHash": "f8ba5384f14e8b665b66e96794bd144b69d1a7dbd26db0368c88b0474d2c1da4",
    "state": "machine-cross-checked"
   },
@@ -7179,7 +7179,7 @@
    "state": "machine-cross-checked"
   },
   "runtime.zigbee.warning.legacy_watchdog": {
-   "text": "De Zigbee-software van de fabrikant bevat een bekende fout. Na enkele uren kan deze het paneel vertragen of Zigbee stilleggen. Panel Assistant wijzigt die software niet. Start het paneel opnieuw op als dit gebeurt.",
+   "text": "De Zigbee-software van de fabrikant bevat een bekende fout — na enkele uren kan deze het paneel vertragen of Zigbee stilleggen. Panel Assistant wijzigt die software niet. Start het paneel opnieuw op als dit gebeurt.",
    "sourceHash": "d9312ea777ea6091cfe794c015754ab2bb580a2bf80f64d1137727ab40a3b77d",
    "state": "machine-cross-checked"
   },
@@ -7674,9 +7674,9 @@
    "state": "machine-cross-checked"
   },
   "settings.ha_area.help": {
-   "text": "The area this panel is in. Choosing another one here moves the panel's device to that area in Home Assistant. Auto-sleep then uses the sensors in that area, unless you choose them yourself.",
+   "text": "De ruimte waarin dit paneel zich bevindt. Als je hier een andere ruimte kiest, wordt het apparaat van dit paneel in Home Assistant naar die ruimte verplaatst. Automatische slaapstand gebruikt dan de sensoren in die ruimte, tenzij je zelf sensoren kiest.",
    "sourceHash": "2501b937162e6c086c16512c9eea4c512d9f60bf206862de834b673b4aeac99b",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.ha_area.label": {
    "text": "Ruimte in Home Assistant",
@@ -8214,9 +8214,9 @@
    "state": "machine-cross-checked"
   },
   "settings.volume.summary": {
-   "text": "The same volume as this panel's media player in Home Assistant.",
+   "text": "Hetzelfde volume als dat van de mediaspeler van dit paneel in Home Assistant.",
    "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "settings.wake_on_wave.help": {
    "text": "Wekken na een gekalibreerde zwaaibeweging van vrij naar dichtbij naar vrij. Stel nabijheid in op het paneel.",
@@ -9824,7 +9824,7 @@
    "state": "machine-cross-checked"
   },
   "install.lock.root_required": {
-   "text": "Bedieningselementen die systeemtoegang vereisen, zijn uitgeschakeld. Panel Assistant heeft op dit paneel geen werkende systeemtoegang gevonden. {detail}",
+   "text": "Bedieningselementen die systeemtoegang vereisen, zijn uitgeschakeld — Panel Assistant heeft op dit paneel geen werkende systeemtoegang gevonden. {detail}",
    "sourceHash": "73499ecf8ac69b011268396df819cf720bc37b31c14b3e2049213c5a7ad316cc",
    "state": "machine-cross-checked"
   },
@@ -10559,7 +10559,7 @@
    "state": "machine-cross-checked"
   },
   "install.tame.hand_back.title": {
-   "text": "Het startscherm van dit paneel herstellen",
+   "text": "Het eigen startscherm van dit paneel herstellen",
    "sourceHash": "aea932da8de9b14e3d0bd8578a8d6dce0071fe01600cc5ea3369129dbe1f48ab",
    "state": "machine-cross-checked"
   },
@@ -10644,14 +10644,14 @@
    "state": "machine-cross-checked"
   },
   "shell.download.on_panel": {
-   "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+   "text": "Dit scherm kan geen bestanden opslaan. Open het paneel in een browser op een ander apparaat om het bestand te downloaden.",
    "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "shell.file_picker_missing": {
-   "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+   "text": "Dit paneel heeft geen bestandskiezer. Open het paneel in een browser op een ander apparaat om een bestand te kiezen.",
    "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "shell.form.refused": {
    "text": "Het paneel heeft deze wijziging niet bevestigd. Laad deze pagina opnieuw en controleer de wijziging voordat je het opnieuw probeert.",
@@ -11729,14 +11729,14 @@
    "state": "machine-cross-checked"
   },
   "configure.wifi.error.password_changed": {
-   "text": "If the password changed, edit the saved network there and enter the new password.",
+   "text": "Als het wachtwoord is gewijzigd, bewerk dan daar het opgeslagen netwerk en voer het nieuwe wachtwoord in.",
    "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.wifi.error.saved_in_android": {
-   "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+   "text": "Dit netwerk is opgeslagen in Android. Open in Android de instellingen voor Wi-Fi om verbinding te maken.",
    "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.wifi.error.scan_failed": {
    "text": "Zoeken naar Wi-Fi-netwerken mislukt.",
@@ -11894,9 +11894,9 @@
    "state": "machine-cross-checked"
   },
   "configure.wifi.suggestion": {
-   "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+   "text": "Geef op Android 10 toestemming via de melding over Wi-Fi als die verschijnt. Android blijft mogelijk verbonden met het huidige netwerk. Kies in Android het nieuwe netwerk bij de instellingen voor Wi-Fi om over te schakelen.",
    "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
-   "state": "english-fallback"
+   "state": "machine-cross-checked"
   },
   "configure.wifi.title": {
    "text": "Wi-Fi",
