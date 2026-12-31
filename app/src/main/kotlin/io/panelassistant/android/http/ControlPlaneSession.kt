@@ -6,10 +6,12 @@ import io.panelassistant.android.panelassistant.PanelAssistantBlobs
 import io.panelassistant.android.panelassistant.PanelAssistantCommandProcessor
 import io.panelassistant.android.panelassistant.PanelAssistantManageReply
 import io.panelassistant.android.panelassistant.PanelAssistantTransportProtocol
+import io.panelassistant.android.util.InstallProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The update and backup routes Panel Assistant asks for over its session (protocol section 20.3, Epic E
@@ -30,8 +32,33 @@ internal object ControlPlaneSessionOps {
     /** Remove a wake-word model Panel Assistant sent; one the owner added here is kept. */
     const val WAKE_WORD_REMOVE = "voice.wake_words.remove"
 
+    private val requests = AtomicInteger()
+
+    /**
+     * Whether an update, backup or restore is part way: a request here still moves its bytes, an app is arriving or
+     * awaits its install, or an operation runs. A backup a browser downloads from the panel itself is left out: it
+     * needs no session, and nothing limits how long that browser may stall. The order matters: an install starts its
+     * operation before it takes the app from [uploads].
+     */
+    fun operationRunning(uploads: PendingUploadStore): Boolean =
+        requests.get() > 0 || uploads.occupied() || InstallProgress.running
+
     /** Null when [op] is not one of these names. */
     suspend fun request(
+        op: String,
+        args: JSONObject,
+        routes: ControlPlaneRouteDependencies,
+        blobs: PanelAssistantBlobs,
+    ): PanelAssistantManageReply? {
+        requests.incrementAndGet()
+        try {
+            return serve(op, args, routes, blobs)
+        } finally {
+            requests.decrementAndGet()
+        }
+    }
+
+    private suspend fun serve(
         op: String,
         args: JSONObject,
         routes: ControlPlaneRouteDependencies,

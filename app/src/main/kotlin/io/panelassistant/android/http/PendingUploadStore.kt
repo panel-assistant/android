@@ -230,6 +230,13 @@ internal class PendingUploadStore(
         return active?.file?.length() ?: 0L
     }
 
+    /** Whether an upload is arriving or awaits its install; a staged one past its lifetime is deleted here. */
+    @Synchronized
+    fun occupied(): Boolean {
+        expireActive()
+        return receiving != null || active != null
+    }
+
     @Synchronized
     fun clear() {
         stopPanelWork()

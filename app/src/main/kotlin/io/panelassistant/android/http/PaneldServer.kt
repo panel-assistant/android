@@ -359,6 +359,8 @@ class PaneldServer internal constructor(
     private val clearStorageGate = GenerationSingleFlight()
     private val pendingApks = PendingUploadStore()
 
+    internal fun operationRunning(): Boolean = ControlPlaneSessionOps.operationRunning(pendingApks)
+
     /** The control-route dependencies, the same for the HTTP routes and the Panel Assistant session. */
     private fun controlPlane() = controlPlaneDependencies(
         appContext, config, scope, pendingApks,
