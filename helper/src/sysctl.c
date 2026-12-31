@@ -1421,6 +1421,12 @@ static void install_stream(conn_ctx *ctx, const char *args, int upgrade_only, in
         return;
     }
 
+    int stale_dir = open_install_dir();
+    if (stale_dir >= 0) {
+        (void)unlinkat(stale_dir, INSTALL_APK_NAME, 0);
+        close(stale_dir);
+    }
+
     struct statvfs space;
     const char *result = NULL;
     if (statvfs(INSTALL_STAGE_PARENT, &space) != 0 || space.f_frsize == 0) {

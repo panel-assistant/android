@@ -164,7 +164,7 @@ static int wait_child(pid_t pid) {
     return status;
 }
 
-static pid_t spawn_argv(const char *path, const char *const argv[], int quiet, int parent_death) {
+static pid_t spawn_argv(const char *path, const char *const argv[], int quiet) {
     if (!path || path[0] != '/' || !argv || !argv[0]) return -1;
 
     int null_fd = -1;
@@ -178,8 +178,7 @@ static pid_t spawn_argv(const char *path, const char *const argv[], int quiet, i
     pid_t parent = getpid();
     pid_t pid = fork_owned_child();
     if (pid == 0) {
-        if (parent_death &&
-            (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent)) _exit(127);
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent) _exit(127);
         // Own process group, so that killing an expired actuator kills everything it forked: several
         // /system/bin actuators are wrappers that spawn their real worker, and signalling only the
         // direct child would leave that worker running unowned past its deadline.
@@ -204,7 +203,7 @@ static pid_t spawn_argv(const char *path, const char *const argv[], int quiet, i
 }
 
 int sysexec_run_argv(const char *path, const char *const argv[], int quiet) {
-    pid_t pid = spawn_argv(path, argv, quiet, 0);
+    pid_t pid = spawn_argv(path, argv, quiet);
     if (pid < 0) return -1;
     return wait_child(pid);
 }
@@ -283,7 +282,7 @@ static int terminate_child_bounded(pid_t pid, int *status) {
 int sysexec_run_argv_deadline(const char *path, const char *const argv[], int quiet,
                               unsigned deadline_ms, unsigned *elapsed_ms) {
     unsigned elapsed = 0;
-    pid_t pid = spawn_argv(path, argv, quiet, 0);
+    pid_t pid = spawn_argv(path, argv, quiet);
     if (pid < 0) {
         if (elapsed_ms) *elapsed_ms = 0;
         return -1;
@@ -319,7 +318,7 @@ int sysexec_run_argv_timeout(const char *path, const char *const argv[], int qui
                              unsigned timeout_ms, int *timed_out) {
     if (timed_out) *timed_out = 0;
     if (!path || path[0] != '/' || !argv || !argv[0] || timeout_ms == 0) return -1;
-    pid_t pid = spawn_argv(path, argv, quiet, 1);
+    pid_t pid = spawn_argv(path, argv, quiet);
     if (pid < 0) return -1;
     unsigned long long start;
     if (monotonic_millis(&start) != 0 || start > (~0ULL) - timeout_ms) {

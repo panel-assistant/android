@@ -361,6 +361,10 @@ static int open_main_listener(int may_retire_replaced) {
     return sfd;
 }
 
+/* Set by run_lifecycle when supervised startup enters Guard hold; inherited across
+ * worker forks/respawns so a worker cannot clear hold while the parent skips Guard ticks. */
+static int guard_startup_hold;
+
 static int run_daemon(
         int argc,
         char **argv,
@@ -368,7 +372,7 @@ static int run_daemon(
         int listener) {
     int sfd = listener;
     signal(SIGPIPE, SIG_IGN);   // a dead subscriber's socket must not kill the daemon
-    if (!replacement_nonce && guard_maintenance_init() != 0)
+    if (!replacement_nonce && !guard_startup_hold && guard_maintenance_init() != 0)
         fprintf(stderr, "hapaneld-helper guard maintenance recovery is in fail-closed hold\n");
     input_init();
     gpio_init();
@@ -475,10 +479,18 @@ static void lifecycle_idle(int recovery) {
 static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, int supervised, int secondary) {
     if (geteuid() != 0) return 1;
     sysexec_set_lifecycle_owner(1);
-    if (supervised && !replacement_nonce && guard_maintenance_init() != 0) return 1;
+    guard_startup_hold = 0;
+    if (supervised && !replacement_nonce) {
+        int guard_init = guard_maintenance_init();
+        if (guard_init < 0) return 1;
+        if (guard_init > 0) {
+            guard_startup_hold = 1;
+            fprintf(stderr, "hapaneld-helper guard maintenance recovery is in fail-closed hold\n");
+        }
+    }
     if (supervised) guard_maintenance_set_supervisor_owner();
     int may_retire_replaced = !secondary && supervised && replacement_nonce == NULL &&
-        guard_maintenance_replacement_safe() == 0;
+        !guard_startup_hold && guard_maintenance_replacement_safe() == 0;
 #ifdef HAPANELD_TEST_ALLOW_STALE_OWNER_RETIREMENT
     if (!secondary) may_retire_replaced = 1;
 #endif
@@ -528,10 +540,14 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
         (void)sysexec_reap_pending();
         long long now = monotonic_millis();
         if (now < 0) return 1;
-        if (supervised && executor <= 1 && pending_work == GUARD_WORK_NONE && now >= retirement_after_ms &&
-            helper_app_data_absent()) {
-            if (zigbee_supervisor_drain() || sysexec_reap_pending() ||
-                (recovery && adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL))) {
+        if ((supervised || secondary) && executor <= 1 && pending_work == GUARD_WORK_NONE &&
+            now >= retirement_after_ms && helper_app_data_absent()) {
+            if (zigbee_supervisor_drain() || sysexec_reap_pending()) {
+                lifecycle_idle(recovery);
+                continue;
+            }
+            if (recovery && adb_recovery_owner_drain(ADB_RECOVERY_DRAIN_UNINSTALL)) {
+                retirement_after_ms = now + 1000;
                 lifecycle_idle(recovery);
                 continue;
             }
@@ -545,7 +561,15 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
                 zigbee_supervisor_worker_lost();
                 if (recovery) worker_reset = WORKER_LOST;
             }
-            if (guard_maintenance_retire_uninstalled() == 0) return 0;
+            if (supervised) {
+                if (guard_maintenance_retire_uninstalled() == 0) {
+                    (void)adb_recovery_owner_retire_files();
+                    return 0;
+                }
+            } else if (adb_recovery_owner_retire_files() == 0) {
+                return 0;
+            }
+            if (recovery) adb_recovery_owner_cancel_drain();
             // A reinstall, active Guard plan, lease or Companion restore retains the supervisor.
             // Give its socket worker time to serve recovery/status between refused cleanup attempts.
             retirement_after_ms = now + 1000;
@@ -600,15 +624,12 @@ static int run_lifecycle(int argc, char **argv, const char *replacement_nonce, i
             continue;
         }
         zigbee_supervisor_resume();
-        if (worker_reset != WORKER_READY) {
-            if (adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST,
+        if (worker_reset != WORKER_READY &&
+            !adb_recovery_owner_reset_worker(worker_reset == WORKER_LOST,
                 worker_reset == WORKER_RETIRED_PRESERVING_ADB)) {
-                adb_recovery_owner_poll(50);
-                continue;
-            }
             worker_reset = WORKER_READY;
         }
-        if (worker <= 1 && now >= worker_after_ms) {
+        if (worker_reset == WORKER_READY && worker <= 1 && now >= worker_after_ms) {
             if (retirement) atomic_store(retirement, 0);
             worker = spawn_socket_worker(argc, argv, supervised, replacement_nonce, listener, retirement);
             if (worker < 0) worker_after_ms = now + 1000;

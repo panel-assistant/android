@@ -321,7 +321,11 @@ static int settle_failed_capture_at(int dir, guard_capture *capture) {
 int guard_maintenance_supervisor_tick(void) {
     if (!guard_maintenance_supervisor_authoritative() || !guard_initialized) return -1;
     pthread_mutex_lock(&guard_lock);
-    int dir = open_guard_dir();
+    int dir = open_guard_dir_try();
+    if (dir < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) {
+        pthread_mutex_unlock(&guard_lock);
+        return GUARD_WORK_NONE;
+    }
     guard_plan plan;
     guard_journal journal;
     int retirement = dir >= 0 ? reconcile_terminal_retirement_mode(dir, 0) : -1;
@@ -1510,6 +1514,7 @@ int guard_maintenance_retire_uninstalled(void) {
         } else if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 ||
                    unlinkat(parent, remnants[i], 0) != 0) exact = 0;
     }
+    if (exact) sweep_app_helper_stage_uploads(parent);
     const char *guard_parent = GUARD_PARENT;
 #ifdef HAPANELD_TEST
     const char *test_parent = getenv("HAPANELD_GUARD_TEST_PARENT");

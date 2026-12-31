@@ -393,6 +393,230 @@ static void test_adopted_supervisor_ticks_guard_after_adoption(void) {
     stop_supervisor(supervisor);
 }
 
+static pid_t spawn_supervisor(int drop_runtime_in_child) {
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid < 0) abort();
+    if (pid == 0) {
+        (void)setpgid(0, 0);
+        if (drop_runtime_in_child) guard_test_drop_runtime();
+        char *argv[] = { (char *)"hapaneld-helper", (char *)"--supervise", NULL };
+        _exit(helper_main(2, argv));
+    }
+    (void)setpgid(pid, pid);
+    return pid;
+}
+
+static void test_supervisor_starts_in_guard_hold_after_reboot_with_draft(void) {
+    static const char changed_boot[] = "223e4567-e89b-12d3-a456-426614174000";
+    setup();
+    prepare();
+    write_file_mode(BOOT_FILE, changed_boot, sizeof changed_boot - 1, 0600);
+    guard_test_drop_runtime();
+
+    pid_t supervisor = spawn_supervisor(0);
+    int alive = wait_for_pong(2500) == 0;
+    CHECK(alive,
+        "rebooted --supervise helper serves @%s despite prior-boot Guard draft\n", SOCK_NAME);
+    if (alive) {
+        char cmd[512], reply[512];
+        CHECK(send_cmd("GUARDSTATUS", reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD record\n") == 0,
+            "rebooted --supervise reports Guard HOLD for prior-boot draft (got %s)\n", reply);
+        prepare_command(cmd);
+        CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD startup\n") == 0,
+            "rebooted --supervise refuses Guard mutations while in hold (got %s)\n", reply);
+
+        pid_t worker_before = find_socket_worker_pid(supervisor);
+        CHECK(worker_before > 1 && kill(worker_before, SIGKILL) == 0 &&
+              wait_for_pid_exit(worker_before, 2000) == 0,
+            "socket worker killed during Guard hold exits cleanly (pid=%ld)\n",
+            (long)worker_before);
+        CHECK(wait_for_pong(3500) == 0,
+            "supervisor respawns socket worker while Guard stays in hold\n");
+        pid_t worker_after = find_socket_worker_pid(supervisor);
+        CHECK(worker_after > 1 && worker_after != worker_before,
+            "distinct socket worker serves after respawn in Guard hold (before=%ld after=%ld)\n",
+            (long)worker_before, (long)worker_after);
+        CHECK(send_cmd("GUARDSTATUS", reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD record\n") == 0,
+            "respawned worker keeps prior-boot draft in HOLD (got %s)\n", reply);
+    }
+    stop_supervisor(supervisor);
+}
+
+static void test_supervisor_starts_in_guard_hold_after_reboot_with_armed_manifest(void) {
+    static const char changed_boot[] = "323e4567-e89b-12d3-a456-426614174000";
+    char a_sha[65], b_sha[65];
+    reach_prepared_at(100000, a_sha, b_sha);
+    guard_test_set_now_ms(0);
+    write_file_mode(BOOT_FILE, changed_boot, sizeof changed_boot - 1, 0600);
+    guard_test_drop_runtime();
+
+    pid_t supervisor = spawn_supervisor(0);
+    int alive = wait_for_pong(2500) == 0;
+    CHECK(alive,
+        "rebooted --supervise helper serves @%s despite prior-boot armed Guard manifest\n",
+        SOCK_NAME);
+    if (alive) {
+        char cmd[512], reply[512];
+        CHECK(send_cmd("GUARDSTATUS", reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD record\n") == 0,
+            "rebooted --supervise reports Guard HOLD for prior-boot manifest (got %s)\n", reply);
+        snprintf(cmd, sizeof cmd, "GUARDACTION %s 7 FINALIZE", SESSION);
+        CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD startup\n") == 0,
+            "rebooted --supervise refuses Guard actions while in hold (got %s)\n", reply);
+        /* Let several 50 ms supervisor ticks pass: prior-boot manifest must remain untouched. */
+        usleep(300000);
+        CHECK(send_cmd("GUARDSTATUS", reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD record\n") == 0 &&
+              access(CUSTODY "/manifest.v1", F_OK) == 0 &&
+              access(CUSTODY "/journal.v1", F_OK) == 0 &&
+              access(CUSTODY "/baseline.db", F_OK) == 0 &&
+              access(CUSTODY "/a.apk", F_OK) != 0 &&
+              access(CUSTODY "/b.apk", F_OK) != 0,
+            "prior-boot armed Guard custody preserves baseline.db/records and reclaims resumeless APKs (got %s)\n",
+            reply);
+    }
+    stop_supervisor(supervisor);
+}
+
+static void test_unreadable_boot_id_preserves_apks_and_worker_hold(void) {
+    static const char same_boot[] = "123e4567-e89b-12d3-a456-426614174000";
+    /* Part A: an unreadable boot_id during startup hold must NOT delete same-boot APKs. */
+    char a_sha[65], b_sha[65];
+    reach_prepared_at(100000, a_sha, b_sha);
+    guard_test_set_now_ms(0);
+    (void)unlink(BOOT_FILE);
+    guard_test_drop_runtime();
+
+    pid_t supervisor = spawn_supervisor(0);
+    int alive = wait_for_pong(2500) == 0;
+    CHECK(alive,
+        "supervised helper starts in hold when boot_id is unreadable\n");
+    if (alive) {
+        char cmd[512], reply[512];
+        CHECK(send_cmd("GUARDSTATUS", reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD record\n") == 0,
+            "unreadable boot_id reports Guard HOLD record (got %s)\n", reply);
+        CHECK(access(CUSTODY "/a.apk", F_OK) == 0 && access(CUSTODY "/b.apk", F_OK) == 0,
+            "failed boot_id read does not delete same-boot Guard APKs\n");
+        /* Restore original same-boot ID and respawn worker: inherited parent hold must stay. */
+        write_file_mode(BOOT_FILE, same_boot, sizeof same_boot - 1, 0600);
+        pid_t worker_before = find_socket_worker_pid(supervisor);
+        CHECK(worker_before > 1 && kill(worker_before, SIGKILL) == 0 &&
+              wait_for_pid_exit(worker_before, 2000) == 0,
+            "worker killed before boot_id recovery exits cleanly (pid=%ld)\n",
+            (long)worker_before);
+        CHECK(wait_for_pong(3500) == 0,
+            "supervisor respawns worker after boot_id becomes readable\n");
+        snprintf(cmd, sizeof cmd, "GUARDACTION %s 7 FINALIZE", SESSION);
+        CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD startup\n") == 0,
+            "respawned worker preserves parent Guard hold on manifest after boot_id recovery (got %s)\n",
+            reply);
+    }
+    stop_supervisor(supervisor);
+
+    /* Part B: same-boot draft where boot_id recovers before worker respawn must stay held. */
+    setup();
+    prepare();
+    (void)unlink(BOOT_FILE);
+    guard_test_drop_runtime();
+
+    supervisor = spawn_supervisor(0);
+    alive = wait_for_pong(2500) == 0;
+    CHECK(alive, "supervised helper starts in hold for draft with unreadable boot_id\n");
+    if (alive) {
+        char cmd[512], reply[512];
+        write_file_mode(BOOT_FILE, same_boot, sizeof same_boot - 1, 0600);
+        pid_t worker_before = find_socket_worker_pid(supervisor);
+        CHECK(worker_before > 1 && kill(worker_before, SIGKILL) == 0 &&
+              wait_for_pid_exit(worker_before, 2000) == 0,
+            "draft worker killed before boot_id recovery exits cleanly (pid=%ld)\n",
+            (long)worker_before);
+        CHECK(wait_for_pong(3500) == 0,
+            "supervisor respawns draft worker after boot_id becomes readable\n");
+        snprintf(cmd, sizeof cmd, "GUARDCANCEL %s 1", SESSION);
+        CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "ERR HOLD startup\n") == 0,
+            "respawned worker preserves parent Guard hold on draft after boot_id recovery (got %s)\n",
+            reply);
+    }
+    stop_supervisor(supervisor);
+}
+
+static void test_supervisor_still_exits_on_owner_lock_contention(void) {
+    setup();
+    pid_t contender = spawn_supervisor(1);
+    int status = 0;
+    long long deadline = monotonic_millis() + 2000;
+    pid_t reaped = 0;
+    while (monotonic_millis() < deadline) {
+        reaped = waitpid(contender, &status, WNOHANG);
+        if (reaped == contender) break;
+        usleep(20000);
+    }
+    if (reaped != contender) stop_supervisor(contender);
+    CHECK(reaped == contender && WIFEXITED(status) && WEXITSTATUS(status) == 1,
+        "contended --supervise exits 1 when .owner.lock is already held (reaped=%ld status=%d)\n",
+        (long)reaped, status);
+    char reply[128] = {0};
+    CHECK(send_cmd("PING", reply, sizeof reply, 200) != 0,
+        "contended --supervise does not bind @%s\n", SOCK_NAME);
+}
+
+static void test_guardstream_does_not_hold_custody_flock_during_upload(void) {
+    setup();
+    guard_test_drop_runtime();
+
+    pid_t supervisor = spawn_supervisor(0);
+    CHECK(wait_for_pong(2500) == 0, "supervisor starts for GUARDSTREAM flock check\n");
+
+    char cmd[512], reply[512], a_sha[65];
+    hash_bytes(A_PAYLOAD, sizeof A_PAYLOAD - 1, a_sha);
+    prepare_command(cmd);
+    CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+          strcmp(reply, "OK GUARDPREPARE 1 STAGING\n") == 0,
+        "GUARDPREPARE succeeds before GUARDSTREAM check (got %s)\n", reply);
+    snprintf(cmd, sizeof cmd, "GUARDDEFINE %s 1 A %zu %s 568 11 14 14",
+        SESSION, sizeof A_PAYLOAD - 1, a_sha);
+    CHECK(send_cmd(cmd, reply, sizeof reply, 1500) == 0 &&
+          strcmp(reply, "OK GUARDDEFINE 2 STAGING\n") == 0,
+        "GUARDDEFINE A succeeds before GUARDSTREAM check (got %s)\n", reply);
+
+    int sfd = connect_helper(1500);
+    CHECK(sfd >= 0, "connect for open GUARDSTREAM\n");
+    if (sfd >= 0) {
+        char line[512], ready[128] = {0};
+        snprintf(line, sizeof line, "GUARDSTREAM %s 2 A %zu %s\n",
+            SESSION, sizeof A_PAYLOAD - 1, a_sha);
+        CHECK(write_all(sfd, line, strlen(line)) == 0 &&
+              read_reply_timeout(sfd, ready, sizeof ready, 1500) == 0 &&
+              strcmp(ready, "READY\n") == 0,
+            "GUARDSTREAM replies READY before payload (got %s)\n", ready);
+        /* Send partial payload and keep the upload open: custody dir flock must NOT be held,
+         * so run_lifecycle's supervisor tick never freezes during a slow upload. */
+        CHECK(write_all(sfd, A_PAYLOAD, 4) == 0, "send partial GUARDSTREAM payload\n");
+        usleep(100000);
+        int dir = open(CUSTODY, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        int unlocked = dir >= 0 && flock(dir, LOCK_EX | LOCK_NB) == 0;
+        if (dir >= 0) close(dir);
+        CHECK(unlocked,
+            "open GUARDSTREAM upload does not hold custody directory flock across streaming\n");
+        /* Finish streaming the remaining bytes and confirm normal completion. */
+        CHECK(write_all(sfd, A_PAYLOAD + 4, (sizeof A_PAYLOAD - 1) - 4) == 0 &&
+              shutdown(sfd, SHUT_WR) == 0 &&
+              read_reply_timeout(sfd, reply, sizeof reply, 1500) == 0 &&
+              strcmp(reply, "OK GUARDSTREAM 3 STAGING\n") == 0,
+            "GUARDSTREAM finishes cleanly after releasing custody dir flock (got %s)\n", reply);
+        close(sfd);
+    }
+    stop_supervisor(supervisor);
+}
+
 int main(void) {
     if (geteuid() != 0) {
         fprintf(stderr, "post-replacement-supervisor requires root\n");
@@ -402,6 +626,11 @@ int main(void) {
     if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0) abort();
     test_adopted_supervisor_worker_respawn_with_guard_draft();
     test_adopted_supervisor_ticks_guard_after_adoption();
+    test_supervisor_starts_in_guard_hold_after_reboot_with_draft();
+    test_supervisor_starts_in_guard_hold_after_reboot_with_armed_manifest();
+    test_unreadable_boot_id_preserves_apks_and_worker_hold();
+    test_supervisor_still_exits_on_owner_lock_contention();
+    test_guardstream_does_not_hold_custody_flock_during_upload();
     guard_test_reset();
     (void)unlink(BOOT_FILE);
     puts(failures ? "post replacement supervisor FAILED" : "post replacement supervisor PASS");

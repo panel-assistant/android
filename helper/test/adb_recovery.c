@@ -203,6 +203,7 @@ int fixture_props_get(const char *name, char *out, size_t capacity) {
 int fixture_props_set(const char *name, const char *value) {
     FILE *log = fopen(fixture_path("props.writes"), "a");
     if (!log || fprintf(log, "%s=%s\n", name, value) < 0 || fclose(log)) abort();
+    if (access(fixture_path("fail-setprop"), F_OK) == 0) return -1;
     if (!strcmp(name, "ctl.stop")) {
         fixture_put("init.svc.adbd", "stopped"); fixture_put("tcp", "");
         DIR *members = opendir(getenv("HAPANELD_ADB_FIXTURE")); struct dirent *entry;
@@ -244,6 +245,7 @@ int fixture_props_set(const char *name, const char *value) {
 #define ADB_RECOVERY_FENCE_PARENT fixture_path("no_backup")
 #define ADB_RECOVERY_SOCKET fixture_socket
 #define ADB_RECOVERY_DIRECTORY fixture_path("helper")
+#define ADB_RECOVERY_BOOT_ID fixture_path("boot_id")
 #define ADB_RECOVERY_MAIN_SOCKET fixture_main_socket
 static unsigned fixture_lease_ms=600;
 #define ADB_RECOVERY_LEASE_MS fixture_lease_ms
@@ -1573,6 +1575,10 @@ static void *canonical_standin_serve(void *arg) {
             if (n > 0) (void)write_all(fd, out, (size_t)n);
         } else if (!strcmp(line, "STATUS")) {
             if (st->upgraded) {
+                int dir = open(ADB_RECOVERY_DIRECTORY, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                int unlocked = dir >= 0 && flock(dir, LOCK_EX | LOCK_NB) == 0;
+                if (dir >= 0) close(dir);
+                if (unlocked) put("recovery-dir-unlocked", "yes");
                 char out[128];
                 int n = snprintf(out, sizeof out, "READY 1 %s 0 0 0\n", st->new_build);
                 if (n > 0) (void)write_all(fd, out, (size_t)n);
@@ -1783,7 +1789,16 @@ static void bootstrap_upgrades_canonical_helper_test(void) {
         put("tcp6", "");
         unlink(fixture_path("retire-sent"));
         unlink(fixture_path("reconciled-ticket"));
+        unlink(fixture_path("recovery-dir-unlocked"));
         unlink(fixture_path("close-adb-when-staged"));
+        static const char orphan_stage[] =
+            GUARD_APP_HELPER_PARENT "/.hapaneld-helper.app-stage-"
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+        unlink(orphan_stage);
+        if (!strcmp(cases[i].mode, "released-open")) {
+            int ofd = open(orphan_stage, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0700);
+            if (ofd < 0 || close(ofd) != 0) abort();
+        }
         if (!strcmp(cases[i].mode, "released-closed-mid-stage"))
             put("close-adb-when-staged", GUARD_APP_HELPER_PARENT "/" GUARD_APP_HELPER_STAGE);
         if (cases[i].foreign_journal) {
@@ -1814,12 +1829,299 @@ static void bootstrap_upgrades_canonical_helper_test(void) {
         if (cases[i].expect_rc == 0) {
             CHECK(main_answers("BUILDID\n", "BUILDID aaaa", 1000),
                   "upgraded canonical helper serves the new build id");
+            CHECK(access(fixture_path("recovery-dir-unlocked"), F_OK) == 0,
+                  "bootstrap releases recovery directory flock before upgraded canonical helper settles");
+            if (!strcmp(cases[i].mode, "released-open")) {
+                CHECK(access(orphan_stage, F_OK) != 0,
+                      "bootstrap_stage_self sweeps abandoned app-stage uploads from other builds");
+            }
         }
+        unlink(orphan_stage);
         kill_lifecycle(&incumbent);
     }
     clean_canonical_helper_fixture();
     unlink(fixture_path("retire-sent"));
     unlink(fixture_path("reconciled-ticket"));
+    prepare();
+}
+static void shell_client_io_no_recovery_test(void) {
+    fixture_lease_ms = 60000;
+    start(); arm();
+    unlink(fixture_path("restart.calls"));
+    char reply[160];
+
+    int fd = connect_owner();
+    CHECK(fd >= 0, "truncated SHELL client connects");
+    if (fd >= 0) {
+        (void)write_all(fd, "SHELL 1000 10\nabc", 17);
+        close(fd);
+    }
+    usleep(200000);
+    CHECK(network_is("stopped") && !line_count("restart.calls") &&
+          !request("STATUS\n", reply, sizeof reply) && strstr(reply, " 1 0 0"),
+          "truncated SHELL body does not trigger ADB recovery");
+
+    fd = connect_owner();
+    CHECK(fd >= 0, "NUL SHELL client connects");
+    if (fd >= 0) {
+        static const unsigned char bad[] = "SHELL 1000 4\na\0bc";
+        (void)write_all(fd, bad, sizeof bad - 1);
+        close(fd);
+    }
+    usleep(200000);
+    CHECK(network_is("stopped") && !line_count("restart.calls") &&
+          !request("STATUS\n", reply, sizeof reply) && strstr(reply, " 1 0 0"),
+          "NUL byte in SHELL body does not trigger ADB recovery");
+
+    fd = connect_owner();
+    CHECK(fd >= 0, "disconnecting SHELL client connects");
+    if (fd >= 0) {
+        const char *program = "sleep 0.1; printf out";
+        char frame[128];
+        int len = snprintf(frame, sizeof frame, "SHELL 1000 %zu\n%s", strlen(program), program);
+        (void)write_all(fd, frame, (size_t)len);
+        close(fd);
+    }
+    usleep(350000);
+    CHECK(network_is("stopped") && !line_count("restart.calls") &&
+          !request("STATUS\n", reply, sizeof reply) && strstr(reply, " 1 0 0"),
+          "client disconnect before SHELL RESULT does not trigger ADB recovery");
+
+    stop();
+    fixture_lease_ms = 600;
+}
+static void guardian_death_mid_recovery_clears_recovering_test(void) {
+    fixture_lease_ms = 200;
+    start();
+    put("pause-restart", "yes");
+    arm();
+    recovery_lease *shared = fixture_lease_region;
+    long long until = now_ms() + 3000;
+    while (!atomic_load(&shared->recovering) && now_ms() < until) usleep(10000);
+    CHECK(atomic_load(&shared->recovering) == 1,
+          "guardian sets lease->recovering while expiry recovery is paused");
+    CHECK(fixture_guardian > 1 && !kill(fixture_guardian, SIGKILL),
+          "kill guardian while lease->recovering is set");
+    if (fixture_guardian > 1) {
+        while (waitpid(fixture_guardian, NULL, 0) < 0 && errno == EINTR) {}
+        fixture_guardian = -1;
+    }
+    unlink(fixture_path("pause-restart"));
+    CHECK(wait_network("running"), "owner direct recovery reopens ADB after mid-recovery guardian death");
+    char arm_cmd[96], reply[160];
+    snprintf(arm_cmd, sizeof arm_cmd, "ARM %s\n", fixture_nonce);
+    int rearmed = 0;
+    until = now_ms() + 2500;
+    while (now_ms() < until) {
+        if (!request(arm_cmd, reply, sizeof reply) && !strcmp(reply, "OK")) { rearmed = 1; break; }
+        usleep(20000);
+    }
+    CHECK(rearmed && network_is("stopped"),
+          "owner direct recovery clears lease->recovering so ARM succeeds after guardian respawn");
+    stop();
+
+    /* Also exercise RECOVER succeeding while guardian is dead and lease->recovering == 1. */
+    start();
+    arm();
+    put("fail-setprop", "yes");
+    shared = fixture_lease_region;
+    until = now_ms() + 3000;
+    while (!atomic_load(&shared->recovering) && now_ms() < until) usleep(10000);
+    CHECK(atomic_load(&shared->recovering) == 1,
+          "guardian sets lease->recovering before RECOVER dead-guardian check");
+    CHECK(fixture_guardian > 1 && !kill(fixture_guardian, SIGKILL),
+          "kill guardian while setprop fails for RECOVER dead-guardian check");
+    fixture_guardian = -1;
+    usleep(120000);
+    CHECK(atomic_load(&shared->recovering) == 1 && network_is("stopped"),
+          "lease->recovering stays 1 while owner_tick recovery retry fails");
+    int writes_before = line_count("props.writes");
+    until = now_ms() + 2000;
+    while (line_count("props.writes") <= writes_before && now_ms() < until) usleep(1000);
+    unlink(fixture_path("fail-setprop"));
+    static const char next_nonce[] = "2222222222222222222222222222222222222222222222222222222222222222";
+    char recover_cmd[96];
+    snprintf(recover_cmd, sizeof recover_cmd, "RECOVER %s\n", fixture_nonce);
+    CHECK(!request(recover_cmd, reply, sizeof reply) && !strcmp(reply, "OK"),
+          "RECOVER succeeds directly after dead-guardian retry failure");
+    CHECK(atomic_load(&shared->recovering) == 0,
+          "RECOVER clears lease->recovering when guardian is dead");
+    snprintf(arm_cmd, sizeof arm_cmd, "ARM %s\n", next_nonce);
+    rearmed = 0;
+    until = now_ms() + 2500;
+    while (now_ms() < until) {
+        if (!request(arm_cmd, reply, sizeof reply) && !strcmp(reply, "OK")) { rearmed = 1; break; }
+        usleep(20000);
+    }
+    CHECK(rearmed && network_is("stopped"),
+          "ARM with new session nonce succeeds after RECOVER clears lease->recovering");
+    stop();
+    fixture_lease_ms = 600;
+}
+static void retiring_receipt_prior_boot_and_self_test(void) {
+    prepare();
+    struct stat self_exe;
+    CHECK(stat("/proc/self/exe", &self_exe) == 0, "stat self executable for retiring check");
+    CHECK(stale_processes(&self_exe) == 0, "stale_processes excludes getpid()");
+
+    char receipt[160];
+    int len = snprintf(receipt, sizeof receipt,
+        "RETIRING 2 999e4567-e89b-12d3-a456-426614174000 %ju %ju\n",
+        (uintmax_t)self_exe.st_dev, (uintmax_t)self_exe.st_ino);
+    int rfd = open(fixture_path("helper/.replacement-retiring"), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (rfd < 0 || write(rfd, receipt, (size_t)len) != len || close(rfd)) abort();
+
+    pid_t child = fork();
+    if (!child) {
+        int rc = adb_recovery_owner_init();
+        if (guardian > 0) (void)kill(guardian, SIGKILL);
+        _exit(rc == 0 ? 0 : 1);
+    }
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+          access(fixture_path("helper/.replacement-retiring"), F_OK) != 0,
+          "prior-boot RETIRING 2 receipt is retired instead of blocking owner_init");
+    unlink(fixture_path("helper/.replacement-retiring"));
+    reap_all_children();
+    prepare();
+}
+static void secondary_uninstall_retirement_and_backoff_test(void) {
+    prepare();
+    unlink(fixture_path("props.writes"));
+    unlink(fixture_path("fail-setprop"));
+    pid_t secondary = fork();
+    if (!secondary) {
+        char *arguments[] = { "hapaneld-helper", "--adb-recovery", NULL };
+        _exit(lifecycle_fixture_main(2, arguments));
+    }
+    CHECK(main_answers("STATUS\n", "READY 1 ", 3000),
+          "secondary --adb-recovery lifecycle serves READY");
+    CHECK(access(fixture_path("helper/.lease-owner.lock"), F_OK) == 0,
+          "secondary --adb-recovery holds .lease-owner.lock");
+
+    put("init.svc.adbd", "stopped");
+    put("tcp", "");
+    put("fail-setprop", "yes");
+    unlink(fixture_path("props.writes"));
+    CHECK(!rmdir(APP_DATA) && !rmdir(APP_USER_DATA), "remove app data for secondary uninstall test");
+    usleep(1200000);
+    int writes = line_count("props.writes");
+    CHECK(writes >= 1 && writes <= 3,
+          "failed uninstall drain backs off 1 s instead of retrying every 50 ms");
+
+    unlink(fixture_path("fail-setprop"));
+    int status = 0;
+    pid_t done = 0;
+    long long until = now_ms() + 4000;
+    while (now_ms() < until) {
+        done = waitpid(secondary, &status, WNOHANG);
+        if (done == secondary) break;
+        usleep(20000);
+    }
+    if (done != secondary) kill_lifecycle(&secondary);
+    CHECK(done == secondary && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "secondary --adb-recovery retires cleanly with exit 0 when app data disappears");
+    CHECK(access(fixture_path("helper"), F_OK) != 0,
+          "uninstall retirement removes helper binary, .lease-owner.lock, and recovery directory");
+    reap_all_children();
+    if (mkdir(APP_DATA, 0700) && errno != EEXIST) abort();
+    if (mkdir(APP_USER_DATA, 0700) && errno != EEXIST) abort();
+    prepare();
+}
+static void worker_loss_does_not_starve_supervisor_loop_test(void) {
+    prepare();
+    char guard_parent[640], guard_dir[700];
+    snprintf(guard_parent, sizeof guard_parent, "%s/guard-parent-worker-reset", getenv("HAPANELD_ADB_FIXTURE"));
+    snprintf(guard_dir, sizeof guard_dir, "%s/%s", guard_parent, GUARD_DIR_NAME);
+    if (mkdir(guard_parent, 0700) && errno != EEXIST) abort();
+    if (setenv("HAPANELD_GUARD_TEST_PARENT", guard_parent, 1)) abort();
+
+    fixture_custody = 1; fixture_migrated = FIXTURE_ALL; fixture_magic = 0;
+    fixture_lease_ms = 60000;
+    pid_t sup = fork();
+    if (!sup) {
+        char *arguments[] = { "hapaneld-helper", "--supervise", NULL };
+        _exit(lifecycle_fixture_main(2, arguments));
+    }
+    CHECK(main_answers("STATUS\n", "READY 1 ", 3000) && main_answers("PING\n", "OK", 2000),
+          "supervised fixture starts with recovery custody for worker-reset tick check");
+
+    char children_path[128];
+    snprintf(children_path, sizeof children_path, "/proc/%ld/task/%ld/children", (long)sup, (long)sup);
+    pid_t sup_worker = -1;
+    long long until = now_ms() + 2000;
+    while (sup_worker <= 1 && now_ms() < until) {
+        FILE *f = fopen(children_path, "r");
+        long a = -1, b = -1;
+        if (f) {
+            if (fscanf(f, "%ld %ld", &a, &b) == 2) sup_worker = (pid_t)b;
+            fclose(f);
+        }
+        usleep(10000);
+    }
+    CHECK(sup_worker > 1, "located supervised socket worker for worker-reset tick check");
+
+    recovery_lease *shared = fixture_lease_region;
+    atomic_store(&shared->actuator, 2);
+    if (sup_worker > 1) (void)kill(sup_worker, SIGKILL);
+    usleep(150000);
+    CHECK(chmod(guard_dir, 0755) == 0, "loosen guard_dir mode while worker_reset is blocked");
+    int restored_mode = 0;
+    until = now_ms() + 1000;
+    while (now_ms() < until) {
+        struct stat st;
+        if (stat(guard_dir, &st) == 0 && (st.st_mode & 07777) == 0700) { restored_mode = 1; break; }
+        usleep(20000);
+    }
+    CHECK(restored_mode,
+          "worker_reset failure does not starve guard_maintenance_supervisor_tick()");
+    atomic_store(&shared->actuator, 0);
+    CHECK(main_answers("PING\n", "OK", 3000),
+          "socket worker respawns once recovery reset succeeds");
+
+    kill_lifecycle(&sup);
+    unsetenv("HAPANELD_GUARD_TEST_PARENT");
+    char rm_cmd[768];
+    snprintf(rm_cmd, sizeof rm_cmd, "rm -rf -- '%s'", guard_parent);
+    if (system(rm_cmd) != 0) failures++;
+    fixture_custody = fixture_migrated = 0; fixture_magic = 0x63677270;
+    fixture_lease_ms = 600;
+    prepare();
+}
+static void abandoned_recovery_stages_swept_test(void) {
+    prepare();
+    put("helper/.ensure-99999-1", "abandoned-ensure");
+    if (mkdir(fixture_path("helper/.retiring-99999-1"), 0700)) abort();
+    put("helper/.retiring-99999-1/helper", "abandoned-retiring");
+    const char *stale_dir = fixture_path("helper/.stage-0123456789abcdef0123456789abcdef");
+    if (mkdir(stale_dir, 0700)) abort();
+    put("helper/.stage-0123456789abcdef0123456789abcdef/helper", "stale-stage");
+    struct timespec old_ts[2];
+    clock_gettime(CLOCK_REALTIME, &old_ts[0]);
+    old_ts[0].tv_sec -= 180;
+    old_ts[1] = old_ts[0];
+    if (utimensat(AT_FDCWD, stale_dir, old_ts, 0) != 0) abort();
+    const char *fresh_dir = fixture_path("helper/.stage-fedcba9876543210fedcba9876543210");
+    if (mkdir(fresh_dir, 0700)) abort();
+    put("helper/.stage-fedcba9876543210fedcba9876543210/helper", "fresh-stage");
+    put("helper/.stage-foreign", "keep");
+
+    start();
+    CHECK(access(fixture_path("helper/.ensure-99999-1"), F_OK) != 0,
+          "owner_init sweeps abandoned .ensure-* stage files");
+    CHECK(access(fixture_path("helper/.retiring-99999-1"), F_OK) != 0,
+          "owner_init sweeps abandoned .retiring-* directories from dead PIDs");
+    CHECK(access(stale_dir, F_OK) != 0,
+          "owner_init sweeps stale .stage-<32hex> directories");
+    CHECK(access(fresh_dir, F_OK) == 0,
+          "owner_init preserves fresh in-progress .stage-<32hex> directories");
+    CHECK(access(fixture_path("helper/.stage-foreign"), F_OK) == 0,
+          "owner_init preserves unrelated .stage-foreign files");
+    stop();
+    unlink(fixture_path("helper/.stage-fedcba9876543210fedcba9876543210/helper"));
+    rmdir(fresh_dir);
+    unlink(fixture_path("helper/.stage-foreign"));
     prepare();
 }
 /* Minimal pre-1.0.9 main socket stand-in: answers VERSION/BUILDID/STATUS(ERR) as 1.0.7 did without custody. */
@@ -1923,6 +2225,7 @@ int main(int argc,char **argv) {
     if(fixture_lease_region==MAP_FAILED)abort();
     if (mkdir(fixture_path("no_backup"),0700)) abort();
     if (mkdir(APP_DATA,0700) || mkdir(APP_USER_DATA,0700)) abort();
+    put("boot_id", "123e4567-e89b-12d3-a456-426614174000\n");
     if (serve) {
         fixture_lease_ms = 60000;
         /* Serve as an owner already in the root cgroup, as after a panel's migration, so the
@@ -1977,7 +2280,14 @@ int main(int argc,char **argv) {
     ipc_peer_test(); occupied_main_test(); main_worker_loss_test(); guardian_drain_exec_test(); failed_uninstall_drain_clears_draining_test(); preserving_drain_after_guardian_recovery_test(); successor_guardian_test();
     custody_tests(); steady_beat_tests(); heartbeat_tests(); passive_renewal_tests();
     reopen_diagnostic_tests(); absent_data_test(); managed_absent_trigger_test();
-    start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();start();arm();
+    start();unauthorized_test();combined_frame_test();shell_tests();malformed_request_tests();worker_death_test();stop();
+    shell_client_io_no_recovery_test();
+    guardian_death_mid_recovery_clears_recovering_test();
+    retiring_receipt_prior_boot_and_self_test();
+    secondary_uninstall_retirement_and_backoff_test();
+    worker_loss_does_not_starve_supervisor_loop_test();
+    abandoned_recovery_stages_swept_test();
+    start();arm();
     int slow=connect_owner();write_all(slow,"S",1);
     CHECK(wait_network("running"),"guardian expires a lease while request framing is blocked");close(slow);
     char rearm[100],rearm_reply[160];int rearmed=0;

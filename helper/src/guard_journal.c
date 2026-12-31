@@ -58,7 +58,7 @@ void guard_empty_sync_clear_durable(void) {
     atomic_store(guard_empty_sync_slot(), 0);
 }
 
-int open_guard_dir(void) {
+static int open_guard_dir_mode(int nonblock) {
     const char *parent_path = GUARD_PARENT;
 #ifdef HAPANELD_TEST
     const char *test_parent = getenv("HAPANELD_GUARD_TEST_PARENT");
@@ -89,8 +89,10 @@ int open_guard_dir(void) {
         if (dir >= 0) close(dir);
         return -1;
     }
-    if (flock(dir, LOCK_EX) != 0) {
+    if (flock(dir, nonblock ? (LOCK_EX | LOCK_NB) : LOCK_EX) != 0) {
+        int err = errno;
         close(dir);
+        errno = err;
         return -1;
     }
     if (fstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
@@ -108,6 +110,10 @@ int open_guard_dir(void) {
     }
     return dir;
 }
+
+int open_guard_dir(void) { return open_guard_dir_mode(0); }
+
+int open_guard_dir_try(void) { return open_guard_dir_mode(1); }
 
 int remove_fixed_nondir(int dir, const char *name) {
     struct stat st;
@@ -1586,6 +1592,40 @@ int acquire_owner_lock(int dir) {
     return 0;
 }
 
+/* A Guard session from a prior boot can never resume across boot_id changes. Reclaim its
+ * resumeless APK copies, uploads and staging temps while preserving baseline.db, premigrate.db,
+ * b-primary.db, settings.v2, and the plan/journal records so Guard stays in fail-closed hold. */
+static void reclaim_prior_boot_artifacts_at(int dir) {
+    if (!namespace_has_only_known_names(dir)) return;
+    char boot[65];
+    if (current_boot_nonce(boot) != 0) return;
+    guard_plan plan;
+    int raw_manifest = load_plan_at(dir, GUARD_MANIFEST, &plan);
+    int prior_boot = raw_manifest == 1 && strcmp(plan.boot, boot) != 0;
+    if (!prior_boot && raw_manifest == 0) {
+        int raw_draft = load_plan_at(dir, GUARD_DRAFT, &plan);
+        prior_boot = raw_draft == 1 && strcmp(plan.boot, boot) != 0;
+    }
+    if (!prior_boot) return;
+    static const char *const resumeless[] = {
+        GUARD_A_APK, GUARD_B_APK, GUARD_A_UPLOAD, GUARD_B_UPLOAD,
+        GUARD_SETTINGS_UPLOAD, GUARD_HEALTH_COPY, GUARD_HEALTH_COPY_TMP,
+        GUARD_DRAFT_TMP, GUARD_MANIFEST_TMP, GUARD_JOURNAL_TMP,
+        GUARD_CAPTURE_TMP, GUARD_BASELINE_TMP, GUARD_PREMIGRATE_TMP,
+        GUARD_B_PRIMARY_TMP,
+    };
+    int removed = 0;
+    for (size_t i = 0; i < sizeof resumeless / sizeof resumeless[0]; i++) {
+        struct stat st;
+        if (fstatat(dir, resumeless[i], &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 &&
+            unlinkat(dir, resumeless[i], 0) == 0) {
+            removed = 1;
+        }
+    }
+    if (removed) (void)fsync(dir);
+}
+
 int guard_maintenance_init(void) {
     pthread_mutex_lock(&guard_lock);
     if (guard_empty_sync_ensure_shared() != 0) {
@@ -1611,10 +1651,11 @@ int guard_maintenance_init(void) {
         capture_state >= 0 && (capture_state != 1 || capture_matches_draft(&capture, &plan)) &&
         (manifest == 1 || draft == 1 ||
          (retirement_owner_lock_exact(dir) && empty_inventory_safe(dir)));
+    if (!safe) reclaim_prior_boot_artifacts_at(dir);
     guard_initialized = safe;
     close(dir);
     pthread_mutex_unlock(&guard_lock);
-    return safe ? 0 : -1;
+    return safe ? 0 : 1;
 }
 
 int guard_maintenance_replacement_safe(void) {

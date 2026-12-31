@@ -408,6 +408,7 @@ static enum response owner_request(struct request request, unsigned now) {
     switch (request.operation) {
     case STATUS:
         if (custody) {
+            if (atomic_load(&custody->intent) != RUN) return ERROR;
             int phase = atomic_load(&custody->phase);
             return phase == MANAGING ? ACTIVE : phase == STARTING ? READY : ERROR;
         }

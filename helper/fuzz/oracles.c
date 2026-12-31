@@ -248,6 +248,20 @@ int __wrap_sysexec_capture_argv_io_len(const char *p, const char *const a[], cha
                                        unsigned t, int *x, int stdin_fd, int merge_stderr, size_t *used) {
     check_argv(p, a); return __real_sysexec_capture_argv_io_len(p, a, o, n, t, x, stdin_fd, merge_stderr, used);
 }
+int __real_sysexec_capture_apk_verifier(const char *, const char *, const char *, char *, size_t, unsigned, size_t *);
+int __wrap_sysexec_capture_apk_verifier(const char *verifier_path, const char *sdk,
+                                        const char *apk_path, char *output, size_t capacity,
+                                        unsigned timeout_ms, size_t *used) {
+    static const char expected_verifier[] = HAPANELD_TEST_TMP "/.hapaneld-helper-test/apk-verifier.jar";
+    if (!verifier_path || strcmp(verifier_path, expected_verifier) != 0 || !sdk || !apk_path)
+        violation("caller-shell");
+    const char *const argv[] = {
+        "app_process", "/system/bin",
+        "io.panelassistant.android.helper.VerifyApk", sdk, apk_path, NULL
+    };
+    check_argv("/system/bin/app_process", argv);
+    return __real_sysexec_capture_apk_verifier(verifier_path, sdk, apk_path, output, capacity, timeout_ms, used);
+}
 int __real_sysexec_start_argv(const char *, const char *const [], int, pid_t *);
 int __wrap_sysexec_start_argv(const char *p, const char *const a[], int q, pid_t *pid) {
     check_argv(p, a); return __real_sysexec_start_argv(p, a, q, pid);

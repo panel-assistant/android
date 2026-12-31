@@ -148,6 +148,21 @@ put('interactive-zigbeecontain-tpa10-symlink', b'\x01\x02\x09')
 put('interactive-zigbeecontain-termux', b'\x01\x02\x06')
 put('interactive-zigbeecontain-legacy', b'\x01\x02\x00')
 put('interactive-zigbeecontain-extra-arg', b'\x01\x02\x10extra')
+# Interactive INSTALLSTREAM* fixtures reach verify_install_stage -> sysexec_capture_apk_verifier and pm_install_failure.
+put('interactive-installstream-allow', b'\x01\x03\x02PK\x03\x04dummy-apk')
+put('interactive-installstream-companion-downgrade', b'\x01\x03\x04PK\x03\x04dummy-apk')
+put('interactive-installstream-upgrade-reject', b'\x01\x03\x0bPK\x03\x04dummy-apk')
+pm_nospace = b'Error: failed to write; Failed to allocate 4096 because only 1024 allocatable\n'
+put('interactive-installstream-pm-nospace', b'\x01\x03\x12' + bytes([len(pm_nospace)]) + pm_nospace + b'PK\x03\x04apk')
+pm_sig = b'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]\n'
+put('interactive-installstream-pm-sig', b'\x01\x03\x13' + bytes([len(pm_sig)]) + pm_sig + b'PK\x03\x04apk')
+# Interactive ZIGBEECRASHES fixtures reach recent_aborts -> gateway_abort and dropbox count_field.
+zgateway_tomb = b'*** *** ***\npid: 421, tid: 425, name: zgateway  >>> /vendor/bin/siliconlabs_host/zgateway <<<\nsignal 6 (SIGABRT), code -1\n'
+other_tomb = b'pid: 99, tid: 99, name: other  >>> /system/bin/other <<<\nsignal 11 (SIGSEGV)\n'
+dropbox_ok = b'Drop box contents: 14 entries\nMax entries: 1000\n'
+put('interactive-zigbeecrashes-abort', b'\x01\x04\x05' + bytes([len(zgateway_tomb)]) + zgateway_tomb + bytes([len(other_tomb)]) + other_tomb + dropbox_ok)
+put('interactive-zigbeecrashes-symlink-and-nul', b'\x01\x04\x03\x06a\x00bcdeDrop box contents: 9999999999999999999999 entries\nMax entries: 0\n')
+put('interactive-zigbeecrashes-empty', b'\x01\x04\x00Drop box contents: 0 entries\nMax entries: 500\n')
 (out.parent / 'corpus-summary.tsv').write_text('\n'.join(summary) + '\n')
 # libFuzzer's dictionary keeps structured tokens reachable while mutation optimizes branches.
 with (out.parent / 'commands.dict').open('w') as dictionary:

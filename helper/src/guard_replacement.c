@@ -734,6 +734,28 @@ static int bootstrap_foreign_journals_absent(int parent, int guard_dir) {
     return 1;
 }
 
+void sweep_app_helper_stage_uploads(int parent) {
+    int dupfd = openat(parent, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (dupfd < 0) return;
+    DIR *stream = fdopendir(dupfd);
+    if (!stream) { close(dupfd); return; }
+    static const char prefix[] = ".hapaneld-helper.app-stage-";
+    const size_t prefix_len = sizeof prefix - 1;
+    int removed = 0;
+    struct dirent *entry;
+    while ((entry = readdir(stream)) != NULL) {
+        if (strncmp(entry->d_name, prefix, prefix_len) != 0 ||
+            !lower_hex_64(entry->d_name + prefix_len)) continue;
+        struct stat st;
+        if (fstatat(parent, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_nlink == 1 &&
+            unlinkat(parent, entry->d_name, 0) == 0)
+            removed = 1;
+    }
+    closedir(stream);
+    if (removed) (void)fsync(parent);
+}
+
 static int bootstrap_stage_self(int parent, uint64_t self_bytes, const char self_sha[65]) {
     helper_transaction_lock lock;
     if (acquire_helper_transaction_lock(&lock) != HELPER_TRANSACTION_LOCK_ACQUIRED) return -1;
@@ -743,6 +765,7 @@ static int bootstrap_stage_self(int parent, uint64_t self_bytes, const char self
         (void)release_helper_transaction_lock(&lock);
         return -1;
     }
+    sweep_app_helper_stage_uploads(parent);
     char upload_name[128];
     snprintf(upload_name, sizeof upload_name, ".hapaneld-helper.app-stage-%s", self_sha);
     if (remove_fixed_nondir(parent, upload_name) != 0) {

@@ -101,6 +101,29 @@ class GuardDbMaintenanceServerRoutesTest {
         )
     }
 
+    @Test fun `cancel accepts helper ERR INDETERMINATE cancel reply as indeterminate and settles on EMPTY`() = testApplication {
+        val fixture = fixture(GuardDbSentinelState.BASELINE_READY)
+        assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))
+        assertTrue(fixture.sentinelStore.promoteBaselineReady(fixture.session))
+        assertTrue(fixture.preparedStore.write(fixture.prepared))
+        install(fixture)
+        val body = generationBody(fixture.session, 7L)
+        suspend fun cancel() = client.post("/api/v1/guard-db/cancel") {
+            header(TEST_PEER_HEADER, DIRECT_PEER)
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        fixture.transport.currentStatus = fixture.staging().replace(" 1 STAGING ", " 7 STAGING ")
+        assertEquals(HttpStatusCode.Accepted, cancel().status)
+        assertTrue(fixture.broker.approve(fixture.broker.pending().single().id))
+        fixture.transport.longResult = DaemonLongResult.Reply("ERR INDETERMINATE cancel")
+        val held = cancel()
+        assertEquals(HttpStatusCode.Accepted, held.status)
+        assertTrue(held.bodyAsText().contains("cancel-indeterminate-poll-status"))
+        assertTrue(fixture.preparedStore.load() is GuardDbPreparedArmLoad.Valid)
+        assertEquals(0, fixture.restartCalls)
+    }
+
     @Test fun `cancel restarts once even when the settled reply fails`() = testApplication {
         val fixture = fixture(GuardDbSentinelState.BASELINE_READY).apply { readStoredProof = true }
         assertTrue(fixture.sentinelStore.write(fixture.sentinel.copy(state = GuardDbSentinelState.INTENT)))

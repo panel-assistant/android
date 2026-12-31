@@ -47,6 +47,7 @@ static int relaunch_count(void) {
 static int rename_calls;
 static int fail_rename_call;
 static int fail_rollback_call;
+static int mutate_db_before_rename;
 static int fail_stage_write_active;
 static size_t fail_stage_write_remaining;
 ssize_t __real_write(int fd, const void *buf, size_t count);
@@ -71,6 +72,16 @@ int __wrap_renameat(int olddirfd, const char *oldpath, int newdirfd, const char 
     if (strcmp(oldpath, ".companion-restore.marker.tmp") == 0 ||
         strcmp(oldpath, ".companion-restore.prepared") == 0)
         return __real_renameat(olddirfd, oldpath, newdirfd, newpath);
+    if (mutate_db_before_rename && strcmp(oldpath, "HomeAssistantDB") == 0 &&
+        strcmp(newpath, ".HomeAssistantDB.hapaneld-rollback") == 0) {
+        mutate_db_before_rename = 0;
+        int fd = openat(olddirfd, oldpath, O_WRONLY | O_TRUNC | O_NOFOLLOW | O_CLOEXEC);
+        if (fd >= 0) {
+            static const char mutated[] = "mutated!";
+            if (write(fd, mutated, sizeof mutated - 1) != (ssize_t)(sizeof mutated - 1)) abort();
+            close(fd);
+        }
+    }
     rename_calls++;
     if (rename_calls == fail_rename_call || rename_calls == fail_rollback_call) {
         errno = EIO;
@@ -148,6 +159,7 @@ static void setup_fixture(void) {
     sysexec_stub_reset();
     companion_test_set_fault(COMPANION_TEST_FAULT_NONE);
     rename_calls = fail_rename_call = fail_rollback_call = 0;
+    mutate_db_before_rename = 0;
     fail_stage_write_active = 0;
     fail_stage_write_remaining = 0;
 }
@@ -420,6 +432,20 @@ static void test_restore_expect_refuses_a_database_written_after_capture(void) {
     setup_fixture();
     dispatch_once("COMPANIONRESTORE " PKG " 5 - - EXPECT nothex -", line, sizeof line);
     CHECK(strcmp(line, "STREAMERR\n") == 0, "a malformed expectation is refused before READY (got %s)\n", line);
+
+    /* DB modified between initial live_matches_capture and live->rollback move
+     * must be detected on the frozen rollback file before committing the restore. */
+    setup_fixture();
+    mutate_db_before_rename = 1;
+    restore_expecting("database", "wal", line, sizeof line);
+    CHECK(strcmp(line, "CHANGED\n") == 0,
+          "a DB modified after initial EXPECT check refuses commit and returns CHANGED (got %s)\n",
+          line);
+    CHECK(strcmp(slurp(DB, content, sizeof content), "mutated!") == 0,
+          "rolled-back concurrent DB write is preserved instead of overwritten\n");
+    CHECK(strcmp(slurp(WAL, content, sizeof content), "wal") == 0,
+          "WAL is restored alongside the concurrently written DB\n");
+    CHECK(relaunch_count() == 1, "Companion is relaunched after post-move EXPECT mismatch\n");
 }
 
 static void test_restore_commits_exact_payload_and_drops_db_sidecars(void) {

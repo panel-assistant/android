@@ -740,6 +740,65 @@ def pause_gateway_fallback(fixture):
              seconds=1.5)
 
 
+def status_during_pending_off(fixture):
+    # Case 1: OFF while custody is still STARTING (delayed guard exit keeps phase == STARTING).
+    fixture.begin_delayed_takeover()
+    assert fixture.app_request("OFF") == zigbee("ACTIVE"), "OFF settled before delayed guard exit"
+    other_app = fixture.start_peer(APP_UID)
+    assert fixture.app_request("STATUS", other_app) == zigbee("ERROR"), (
+        "STATUS must report ERROR while OFF is pending in STARTING"
+    )
+    assert fixture.root_request("STATUS") == zigbee("ERROR"), (
+        "root STATUS must report ERROR while OFF is pending in STARTING"
+    )
+    wait_for(lambda: fixture.app_request("OFF") == zigbee("IDLE"),
+             "OFF during STARTING did not settle to IDLE")
+    assert not fixture.roles_running()["guard"] and fixture.starts("guard") == 1, (
+        "OFF during STARTING relaunched the guard"
+    )
+
+
+def status_during_pending_transition(fixture):
+    # Case 2: OFF while custody is MANAGING and the custodian has not yet entered handback.
+    fixture.takeover()
+    custodian = wait_for(fixture.custodian, "could not identify the independent custodian")
+    other_app = fixture.start_peer(APP_UID)
+    signal_process(custodian, signal.SIGSTOP)
+    wait_for(lambda: process_state(custodian) == "T", "custodian did not stop")
+    try:
+        assert fixture.app_request("OFF") == zigbee("ACTIVE"), "OFF settled while custodian stopped"
+        assert fixture.app_request("STATUS", other_app) == zigbee("ERROR"), (
+            "STATUS must report ERROR immediately after OFF in MANAGING"
+        )
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+    wait_for(lambda: fixture.app_request("OFF") == zigbee("IDLE"),
+             "OFF after MANAGING did not settle to IDLE")
+    assert not fixture.roles_running()["guard"] and fixture.starts("guard") == 1, (
+        "OFF after MANAGING relaunched the guard"
+    )
+
+
+def status_during_pending_release(fixture):
+    # Case 3: RELEASE while custody is MANAGING and the custodian has not yet entered handback.
+    fixture.takeover()
+    custodian = wait_for(fixture.custodian, "could not identify the independent custodian")
+    other_app = fixture.start_peer(APP_UID)
+    signal_process(custodian, signal.SIGSTOP)
+    wait_for(lambda: process_state(custodian) == "T", "custodian did not stop")
+    try:
+        assert fixture.app_request("RELEASE") == zigbee("ACTIVE"), "RELEASE settled while custodian stopped"
+        assert fixture.app_request("STATUS", other_app) == zigbee("ERROR"), (
+            "STATUS must report ERROR immediately after RELEASE in MANAGING"
+        )
+    finally:
+        signal_process(custodian, signal.SIGCONT)
+    restored = fixture.assert_handback()
+    wait_for(lambda: fixture.app_request("RELEASE") == zigbee("IDLE"),
+             "RELEASE did not settle to IDLE")
+    assert restored(), "RELEASE did not restore the stock guard"
+
+
 def main():
     if sys.argv[1] == "--peer":
         peer(sys.argv[2])
@@ -749,12 +808,13 @@ def main():
     root = Path(root).resolve()
     binary = Path(binary).resolve()
     delayed_guard_cases = (delayed_guard_takeover, delayed_guard_release, delayed_guard_custodian_exit,
-                           delayed_guard_off_during_handback)
+                           delayed_guard_off_during_handback, status_during_pending_off)
     # A slow TERM handler makes an early IDLE response observable during OFF.
     deferred_term_cases = (*delayed_guard_cases, pause_router_off)
     cases = (unknown_layout, socket_authentication, release, router_off, off_during_handback, lease_expiry,
              app_renewal, service_recovery, app_exit, worker_exit, lifecycle_exit,
-             custodian_exit, custodian_stall, app_uninstall, *delayed_guard_cases)
+             custodian_exit, custodian_stall, app_uninstall, status_during_pending_transition,
+             status_during_pending_release, *delayed_guard_cases)
     if selected:
         pause_cases = (pause_release, pause_lease_expiry, pause_holder_exit, pause_custody_exit,
                        pause_router_off, pause_broker_recovery, pause_app_uninstall, pause_gateway_fallback)
