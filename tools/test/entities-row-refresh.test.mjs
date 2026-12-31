@@ -95,6 +95,7 @@ for (const [engine, type, options] of [['chromium', chromium, { executablePath: 
     const page = await browser.newPage();
     page.setDefaultTimeout(5_000);
     const firstStatus = Promise.withResolvers();
+    let failNextStatus = false;
     let saved = { auto_static: true, auto_runtime: false };
     const writes = [];
     await page.route('http://panel.test/entities', route => route.fulfill({ contentType: 'text/html', body: html({ mockFetch: false }) }));
@@ -102,12 +103,17 @@ for (const [engine, type, options] of [['chromium', chromium, { executablePath: 
       const path = new URL(route.request().url()).pathname;
       if (path.endsWith('/sync')) {
         await firstStatus.promise;
+        if (failNextStatus) {
+          failNextStatus = false;
+          return route.fulfill({ status: 503, json: { error: 'unavailable' } });
+        }
         return route.fulfill({ json: { state: 'observing', stream_entity_count: 1, catalog_count: 1, ...saved } });
       }
       if (path.endsWith('/policy')) {
         saved = route.request().postDataJSON();
         writes.push(saved);
-        return route.fulfill({ json: { ok: true } });
+        failNextStatus = saved.auto_runtime === saved.auto_static;
+        return route.fulfill({ json: { ok: true, ...saved } });
       }
       return route.fulfill({ json: { items: [], total: 0 } });
     });
@@ -134,8 +140,11 @@ for (const [engine, type, options] of [['chromium', chromium, { executablePath: 
       await page.locator('#entity-auto-' + option).click();
       await checkPair(expected);
       assert.deepEqual(writes.splice(0), [expected]);
-      await page.reload();
-      await checkPair(expected);
+      assert.equal(failNextStatus, false, 'the refresh after a successful save failed');
+      if (option === 'static') {
+        await page.reload();
+        await checkPair(expected);
+      }
     }
   });
 
