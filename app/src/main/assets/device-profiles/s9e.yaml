@@ -1,6 +1,6 @@
 schema: 2
 id: s9e
-version: 2.3.4
+version: 2.3.5
 display_name: Smatek S9E
 soc_class: rk3566
 soc:
@@ -66,7 +66,7 @@ match:
           op: equals
           values:
             - s9
-    # S9E images report generic Rockchip board identifiers; match on S9_Android_* firmware and
+    # S9E images report generic Rockchip board identifiers; match on S9_Android_* or S9_AndroidPOE_* firmware and
     # Smatek's persist.smatek.show.navigationbar property rather than the generic board name.
     - priority: 935
       all:
@@ -74,6 +74,7 @@ match:
           op: starts_with
           values:
             - s9_android_
+            - s9_androidpoe_
         - field: smatek_show_navigationbar
           op: equals
           values:
@@ -85,6 +86,7 @@ match:
           op: starts_with
           values:
             - s9_android_
+            - s9_androidpoe_
 platform:
   # Normal-app su access is reported working by an owner on S9_Android_1.1.0.
   su_form: android

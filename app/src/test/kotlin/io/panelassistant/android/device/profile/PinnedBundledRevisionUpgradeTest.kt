@@ -74,7 +74,7 @@ class PinnedBundledRevisionUpgradeTest {
         val current = BundledProfileFixtures.rawByName()
         val s9eAsset = "s9e.yaml"
         val previousYaml = current.getValue(s9eAsset)
-            .replace("version: 2.3.4", "version: 2.3.3")
+            .replace("version: 2.3.5", "version: 2.3.3")
             .replace("  relay_count: 2\n", "")
         val previous = current + (s9eAsset to previousYaml)
         val oldPin = ProfileSelection.Pinned(ProfileRef("s9e", ProfileYaml.sha256(previousYaml)))
@@ -100,7 +100,7 @@ class PinnedBundledRevisionUpgradeTest {
         val s9eAsset = "s9e.yaml"
         // Simulate pre-2.3.4 s9e.yaml (omitted hardware.relay_count, so non-S9E panels could pin it).
         val previousYaml = current.getValue(s9eAsset)
-            .replace("version: 2.3.4", "version: 2.3.3")
+            .replace("version: 2.3.5", "version: 2.3.3")
             .replace("  relay_count: 2\n", "")
         assertFalse(previousYaml.contains("relay_count:"))
         val previous = current + (s9eAsset to previousYaml)
