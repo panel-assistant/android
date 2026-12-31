@@ -283,22 +283,6 @@ class EntityLearningContextReadsTest {
         assertEquals(output, 0, code)
     }
 
-    @Test fun subscriptionsSentRoundAgainForANewProviderAreNotWrappedTwice() {
-        Node.assumeAvailable()
-        val script = EntityLearningProtocol.documentStartScript("https://ha.example")
-        val (code, output) = Node.run(stdin = """
-            $setup
-            vm.runInContext(${JSONObject.quote(script)},context);
-            // What the provider kept is its own wrapping of ours, so it is a function the collector has not seen.
-            const ours=request('states',()=>{}),kept=value=>ours(value),announcement={context:'states',eventPhase:1};
-            for(const [type,fn] of listeners)if(type==='context-provider')fn(announcement);
-            assert.equal(request('states',kept),kept);
-            announcement.eventPhase=0;
-            const later=()=>{};assert.notEqual(request('states',later),later,'a card that asks afterwards is learned as before');
-        """.trimIndent())
-        assertEquals(output, 0, code)
-    }
-
     @Test fun aMissingEntityAskedForWithHasOwnPropertyIsLearned() {
         Node.assumeAvailable()
         val script = EntityLearningProtocol.documentStartScript("https://ha.example")

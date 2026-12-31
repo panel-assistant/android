@@ -580,15 +580,10 @@ object EntityLearningProtocol {
               return proxy;
             }catch(e){return value}
           }
-          // A provider that joins the page sends the subscriptions of the one above it round again, already wrapped.
-          // Wrapping those once more would hand the old provider new ones without end.
-          // That happens while its announcement is under way, which the announcement's eventPhase tells.
-          let joining=null;
-          if(typeof window.addEventListener==='function')window.addEventListener('context-provider',event=>{joining=event},true);
           if(typeof window.addEventListener==='function')window.addEventListener('context-request',event=>{
             try{
               const make=event&&contextKinds.get(event.context);
-              if(!make||(joining&&joining.eventPhase)||typeof event.callback!=='function')return;
+              if(!make||typeof event.callback!=='function')return;
               const callback=event.callback;
               let wrapper=contextCallbacks.get(callback);
               if(!wrapper){
