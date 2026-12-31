@@ -1227,7 +1227,7 @@ class EntityLearningManager(
                     val edited = ids.toSet()
                     when (override) {
                         "forced_exclude" -> previousFilter.filterNot(edited::contains)
-                        "pinned" -> (previousFilter + desired.filter(edited::contains)).distinct().sorted()
+                        "pinned" -> EntityFilterProtocol.normalize(previousFilter + desired.filter(edited::contains))
                         else -> previousFilter
                     }
                 } else desired
