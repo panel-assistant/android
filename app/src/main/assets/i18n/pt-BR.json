@@ -10633,6 +10633,16 @@
       "sourceHash": "c0031d75d7a80aea35e0f1f71643dc33bbffb9635643050960085bc3ccce4898",
       "state": "machine-cross-checked"
     },
+    "shell.download.on_panel": {
+      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
+      "state": "english-fallback"
+    },
+    "shell.file_picker_missing": {
+      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
+      "state": "english-fallback"
+    },
     "shell.form.refused": {
       "text": "O painel não confirmou a alteração. Recarregue esta página e verifique se a alteração foi aplicada antes de tentar de novo.",
       "sourceHash": "36e5c358f625f8f55371e38480a8455542043b47e8bf862f955c2c6b52caa3b5",
@@ -11718,6 +11728,16 @@
       "sourceHash": "dc98926a38f72e6a68859603a57e17df4175078d3dfbcacfebb144fe09ad70e4",
       "state": "machine-cross-checked"
     },
+    "configure.wifi.error.password_changed": {
+      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
+      "state": "english-fallback"
+    },
+    "configure.wifi.error.saved_in_android": {
+      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
+      "state": "english-fallback"
+    },
     "configure.wifi.error.scan_failed": {
       "text": "Não foi possível buscar redes Wi-Fi.",
       "sourceHash": "b677c437d145d3164ac581156172d2bb12d8dccf427c91d2327a148fff3adb4a",
@@ -11872,6 +11892,11 @@
       "text": "Erro ao ler o status do Wi-Fi.",
       "sourceHash": "035faab6d7dabfb6d7ed19889b0f764b5f717f280c8a7cb4bc2c6c0eb6047f08",
       "state": "machine-cross-checked"
+    },
+    "configure.wifi.suggestion": {
+      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
+      "state": "english-fallback"
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",

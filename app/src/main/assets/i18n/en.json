@@ -8424,6 +8424,33 @@
       "softMaxChars": 47,
       "hardMaxChars": 68
     },
+    "configure.wifi.error.password_changed": {
+      "text": "If the password changed, edit the saved network there and enter the new password.",
+      "sourceHash": "89d2cf38217361cea7a240b055c0919d1c2d6f840d75b5b1f98457d7a0c8dcdc",
+      "surface": "configure",
+      "context": "Additional guidance for a protected network saved in Android. The app cannot check the stored password.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 113,
+      "hardMaxChars": 162
+    },
+    "configure.wifi.error.saved_in_android": {
+      "text": "This network is saved in Android. Open Android’s Wi-Fi settings to join it.",
+      "sourceHash": "7adc2fdec31fc8de0547a7f1da1bf17a00b1905522bc8b5360935ed4a45d507c",
+      "surface": "configure",
+      "context": "On a panel where Android refused to update an existing Wi-Fi entry.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Android",
+        "Wi-Fi"
+      ],
+      "softMaxChars": 105,
+      "hardMaxChars": 150
+    },
     "configure.wifi.error.scan_failed": {
       "text": "Could not scan for Wi-Fi networks.",
       "sourceHash": "b677c437d145d3164ac581156172d2bb12d8dccf427c91d2327a148fff3adb4a",
@@ -8838,6 +8865,21 @@
       ],
       "softMaxChars": 39,
       "hardMaxChars": 56
+    },
+    "configure.wifi.suggestion": {
+      "text": "On Android 10, approve the Wi-Fi notification if it appears. Android may keep the current network. To switch, select the new network in Android’s Wi-Fi settings.",
+      "sourceHash": "412215cd149aa5b1dc026f93673d400f429c764f6eab3346a34be75816d1765d",
+      "surface": "configure",
+      "context": "After a Wi-Fi suggestion on Android 10, including when no switch was confirmed.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [
+        "Android",
+        "Wi-Fi"
+      ],
+      "softMaxChars": 225,
+      "hardMaxChars": 322
     },
     "configure.wifi.title": {
       "text": "Wi-Fi",
@@ -34280,6 +34322,30 @@
       "frozen": [],
       "softMaxChars": 56,
       "hardMaxChars": 81
+    },
+    "shell.download.on_panel": {
+      "text": "This screen cannot save files. Open the panel in a browser on another device to download the file.",
+      "sourceHash": "63f9e1ede47a76d718e543fba31a5159ad2a7233e10387abd48f9fe2b19b3b67",
+      "surface": "shell",
+      "context": "On-panel settings cannot save downloads, including backups and configuration exports.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 137,
+      "hardMaxChars": 196
+    },
+    "shell.file_picker_missing": {
+      "text": "This panel has no file picker. Open the panel in a browser on another device to choose a file.",
+      "sourceHash": "cae73139c23753f38800cb57b1db6bc9101870d5d9c4c39c14cb2a5829606481",
+      "surface": "shell",
+      "context": "Shown when Android cannot open a file picker for a settings page.",
+      "risk": "ordinary",
+      "siblings": [],
+      "placeholders": [],
+      "frozen": [],
+      "softMaxChars": 132,
+      "hardMaxChars": 188
     },
     "shell.form.refused": {
       "text": "The panel did not confirm this change. Reload this page and check it before you try again.",

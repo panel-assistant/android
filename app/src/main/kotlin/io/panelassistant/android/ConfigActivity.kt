@@ -1,11 +1,15 @@
 package io.panelassistant.android
 
-import android.content.res.Configuration
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.Button
 import android.widget.LinearLayout
@@ -43,6 +47,27 @@ class ConfigActivity : AppCompatActivity() {
 
     private val maintenanceFence = GuardDbActivityMaintenanceFence()
     private lateinit var web: WebView
+    // The external picker stops this Activity, so it needs its own kiosk owner until the result.
+    private val pickerOwner = Any()
+    private var pendingFile: ValueCallback<Array<Uri>>? = null
+
+    private fun finishPicker(uri: Uri?) {
+        val callback = pendingFile
+        pendingFile = null
+        KioskAdminUi.setVisible(pickerOwner, false)
+        callback?.onReceiveValue(uri?.takeIf { it.scheme == "content" }?.let { arrayOf(it) })
+    }
+
+    @Deprecated("Activity result for the WebView file input")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == PICK_FILE) finishPicker(if (resultCode == RESULT_OK) data?.data else null)
+        else super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private companion object {
+        const val PICK_FILE = 1
+    }
+
     private lateinit var readinessPanel: LinearLayout
     private lateinit var readinessMessage: TextView
     private lateinit var readinessProgress: ProgressBar
@@ -102,6 +127,28 @@ class ConfigActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.allowContentAccess = false
             settings.allowFileAccess = false
+            settings.userAgentString += " PanelAssistantSettings"
+            // WebChromeClient supplies Android's standard alert and confirmation dialogs.
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(view: WebView, file: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                    if (pendingFile != null) return false
+                    pendingFile = file
+                    KioskAdminUi.setVisible(pickerOwner, true)
+                    try {
+                        // Backups and APKs can have vendor-specific or missing MIME types.
+                        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                        startActivityForResult(pick, PICK_FILE)
+                    } catch (failure: RuntimeException) {
+                        finishPicker(null)
+                        if (failure !is ActivityNotFoundException && failure !is SecurityException) throw failure
+                        view.evaluateJavascript("alert(HaI18n.t('shell.file_picker_missing'))", null)
+                    }
+                    return true
+                }
+            }
+            setDownloadListener { _, _, _, _, _ ->
+                evaluateJavascript("alert(HaI18n.t('shell.download.on_panel'))", null)
+            }
             webViewClient = SettingsPageClient(
                 shown = { NativeLocale.apply(Config(this@ConfigActivity).uiLanguage) },
                 close = { finish() },
@@ -254,6 +301,7 @@ class ConfigActivity : AppCompatActivity() {
         KioskAdminUi.setVisible(this, false)
         readinessJob?.cancel()
         activityScope.cancel()
+        finishPicker(null)
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
     }

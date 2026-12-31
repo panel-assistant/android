@@ -805,7 +805,14 @@
     throw lost(reply) ? new Error('no answer') : { refusal: replyBody(reply) };
   }
 
+  function panelDownloadNotice() {
+    return navigator.userAgent.includes('PanelAssistantSettings') &&
+      t('shell.download.on_panel', 'This screen cannot save files. Open the panel in a browser on another device to download the file.');
+  }
+
   window.doBackup = function (btn) {
+    var notice = panelDownloadNotice();
+    if (notice) return bkMsg(notice);
     var pw = (document.getElementById('bk-pw') || {}).value || '';
     var plain = !!((document.getElementById('bk-plain') || {}).checked);
     var comp = document.getElementById('bk-comp');
@@ -840,6 +847,8 @@
 
   window.configExport = function (includeSecrets, btn) {
     var out = document.getElementById('cfg-export-result');
+    var notice = panelDownloadNotice();
+    if (notice) return show(out, notice);
     if (btn) btn.disabled = true;
     if (out) out.textContent = includeSecrets ? t('install.backup.dynamic.export_requesting_secrets', 'Requesting credential-inclusive export…') : t('install.backup.dynamic.export_building', 'Building configuration export…');
     transport.request('config.export', includeSecrets ? { include_secrets: 1 } : {}).then(function (r) {
