@@ -87,6 +87,17 @@ interface Daemon {
         sendBytes(cmd)?.takeIf { it.size.toLong() <= maxBytes }
 }
 
+/**
+ * Opt-in transport seam for [Daemon] implementations that distinguish "never reached the daemon"
+ * ([DaemonLongResult.NotSubmitted]) from "submitted, reply lost" ([DaemonLongResult.Indeterminate])
+ * and run [beforeSubmit] only after opening and admitting the helper session, before writing [cmd].
+ * Kept separate from [Daemon] so Kotlin `by`-delegated wrappers overriding [Daemon.send] never
+ * silently bypass their own override.
+ */
+interface CheckedDaemon {
+    fun sendChecked(cmd: String, beforeSubmit: () -> Boolean = { true }): DaemonLongResult
+}
+
 sealed interface DaemonLongResult {
     /** The daemon returned a terminal reply for this command. */
     data class Reply(val value: String) : DaemonLongResult

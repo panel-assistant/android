@@ -4,8 +4,12 @@ import android.util.Log
 import io.panelassistant.android.device.ScreenOff
 import io.panelassistant.android.input.PanelAccessibilityService
 import io.panelassistant.android.platform.AccessibilityActions
+import io.panelassistant.android.platform.CheckedDaemon
+import io.panelassistant.android.platform.CheckedRootShell
 import io.panelassistant.android.platform.Daemon
+import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.NoWakeTap
+import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.platform.NoVendorScreen
 import io.panelassistant.android.platform.ScreenPower
@@ -59,6 +63,14 @@ interface DisplacedScreenTimeout {
 
     /** Durably record [level] together with whether a refused-off floor dim displaced it. */
     fun recordDisplacedOnLevel(level: Int, fromFloor: Boolean): Boolean = recordDisplacedOnLevel(level)
+
+    /** True while a process may have left `bl_power` powered off (4). Durable across process replacement
+     *  so a restarted process without the helper still refuses unproven wakes, while an unrooted panel
+     *  that has never powered `bl_power` off works through brightness-zero cleanly. */
+    val displacedBlPowerOff: Boolean get() = false
+
+    /** Durably record whether `bl_power` may be powered off; false when the write did not commit. */
+    fun recordDisplacedBlPowerOff(off: Boolean): Boolean = true
 }
 
 /** Process-local [DisplacedScreenTimeout] for tests and callers with no durable store. */
@@ -67,11 +79,16 @@ class InMemoryDisplacedScreenTimeout(
     override var displacedStayOnMask: Int = -1,
     override var displacedOnLevel: Int = -1,
     override var displacedOnLevelFromFloor: Boolean = false,
+    override var displacedBlPowerOff: Boolean = false,
 ) : DisplacedScreenTimeout {
     override fun recordDisplacedOnLevel(level: Int): Boolean = recordDisplacedOnLevel(level, fromFloor = false)
     override fun recordDisplacedOnLevel(level: Int, fromFloor: Boolean): Boolean {
         displacedOnLevel = level
         displacedOnLevelFromFloor = level in 1..255 && fromFloor
+        return true
+    }
+    override fun recordDisplacedBlPowerOff(off: Boolean): Boolean {
+        displacedBlPowerOff = off
         return true
     }
 }
@@ -88,9 +105,11 @@ class ConfigDisplacedScreenTimeout(private val config: io.panelassistant.android
 
     override val displacedOnLevel: Int get() = config.displacedScreenOnLevel
     override val displacedOnLevelFromFloor: Boolean get() = config.displacedScreenOnFromFloor
+    override val displacedBlPowerOff: Boolean get() = config.displacedBlPowerOff
     override fun recordDisplacedOnLevel(level: Int): Boolean = config.recordDisplacedScreenOnLevel(level)
     override fun recordDisplacedOnLevel(level: Int, fromFloor: Boolean): Boolean =
         config.recordDisplacedScreenOnLevel(level, fromFloor)
+    override fun recordDisplacedBlPowerOff(off: Boolean): Boolean = config.recordDisplacedBlPowerOff(off)
 }
 
 /**
@@ -220,6 +239,15 @@ class ScreenController(
     // Vendor-rpc only: a profile may name a vendor service beside another off route, whose dark is its own.
     @Volatile private var inheritedOff = route == ScreenOff.VENDOR_RPC && rememberedLevel != null
 
+    // True when this process or a replaced process may have left bl_power powered off (4). Cleared only when
+    // bl_power is positively confirmed on (SCREEN ON == OK, su bl_power 0, or BLPOWER == 0). Keeps lost-reply
+    // and post-restart bl_power=4 states safe while letting unrooted panels that never touched bl_power work
+    // cleanly through lit brightness changes and degraded brightness-zero off/wake cycles.
+    @Volatile private var blPowerMayBeOff = route.isBlPower() && displacedTimeout.displacedBlPowerOff
+    // True once a privileged bl_power transport answered or ran in this process, distinguishing a panel whose
+    // helper vanished mid-session from an unrooted panel that never had one.
+    @Volatile private var privilegedTransportObserved = false
+
     /** The level an off starting at [reading] should restore: the reading, unless it is this app's own floor
      *  still standing. A newer positive setting, made while the panel was held there, is the owner's level.
      *  The hold itself lasts until the off ends, so a second refused off cannot take its own floor. */
@@ -303,6 +331,25 @@ class ScreenController(
         runCatching { displacedTimeout.recordDisplacedOnLevel(savedLevel, fromFloor) }
             .onFailure { Log.w(TAG, "could not record the on level", it) }
             .getOrDefault(false)
+
+    /** Durably record whether `bl_power` may be powered off; false when it did not commit. Under this monitor. */
+    private fun recordBlPowerOff(off: Boolean): Boolean =
+        runCatching { displacedTimeout.recordDisplacedBlPowerOff(off) }
+            .onFailure { Log.w(TAG, "could not record bl_power off state", it) }
+            .getOrDefault(false)
+
+    private fun noteBlPowerMayBeOff() {
+        privilegedTransportObserved = true
+        blPowerMayBeOff = true
+        if (!displacedTimeout.displacedBlPowerOff) recordBlPowerOff(true)
+    }
+
+    private fun clearBlPowerOffRecord() {
+        blPowerMayBeOff = false
+        if (displacedTimeout.displacedBlPowerOff) {
+            recordBlPowerOff(false)
+        }
+    }
 
     /** Invoked after a LOCAL touch-wake. A non-null epoch proves that this exact physical tap woke the
      * automatic OFF generation; null means it woke a manual OFF and must never train auto-sleep. */
@@ -464,11 +511,11 @@ class ScreenController(
         }
         return when (observationRoute()) {
             // Without a bl_power reading, a zero level is still dark; a positive one proves nothing while
-            // this controller holds the backlight powered down or awaits wake confirmation, so it is
-            // unknown rather than lit. Treating it as lit would let the state tick adopt a false wake
-            // and disarm the touch wake on a dark panel.
+            // this controller or a replaced process may hold the backlight powered down or awaits wake
+            // confirmation, so it is unknown rather than lit. Treating it as lit would let the state tick
+            // adopt a false wake and disarm the touch wake on a dark panel.
             ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER -> observedBlPower()?.let(::fromPower)
-                ?: effective().takeUnless { it == false && (holdsBlPowerOff() || hasPendingWake()) }
+                ?: effective().takeUnless { it == false && (holdsBlPowerOff() || hasPendingWake() || blPowerMayBeOff) }
             // Android's own interactivity IS this route's screen state; there is no backlight node to
             // read and no third "unknown" answer to give.
             ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK ->
@@ -501,7 +548,10 @@ class ScreenController(
     // reconcile, and repeated root reads never use su (maintainer rule, 2026-11-05). No answer is unknown.
     private fun observedBlPower(): Int? = when (route) {
         ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER ->
-            daemon.send("BLPOWER")?.trim()?.toIntOrNull()?.takeIf { it in 0..4 }
+            daemon.send("BLPOWER")?.trim()?.toIntOrNull()?.takeIf { it in 0..4 }?.also {
+                privilegedTransportObserved = true
+                if (it != 0) blPowerMayBeOff = true
+            }
         ScreenOff.KEYEVENT, ScreenOff.SCREEN_TIMEOUT, ScreenOff.DEVICE_ADMIN, ScreenOff.ACCESSIBILITY_LOCK,
         ScreenOff.BRIGHTNESS_ZERO, ScreenOff.VENDOR_RPC -> null
     }
@@ -513,7 +563,14 @@ class ScreenController(
         if (observedBlPower() == null && !startupSuBlPowerReadUsed) {
             startupSuBlPowerReadUsed = true
             val power = root.runOutput(blPowerRead())?.trim()?.toIntOrNull()?.takeIf { it in 0..4 }
-            if (power != null && power != 0) return true
+            if (power != null) {
+                if (power != 0) {
+                    noteBlPowerMayBeOff()
+                    return true
+                }
+                privilegedTransportObserved = true
+                clearBlPowerOffRecord()
+            }
         }
         return observedDark() == true
     }
@@ -526,6 +583,17 @@ class ScreenController(
 
     private fun hasPendingWake(): Boolean =
         intendedOff && pendingWakeGeneration != 0L && pendingWakeGeneration == intendedOffGeneration
+
+    /** Whether an unreadable bl_power reading must block already-lit short-circuiting and wake
+     *  completion: true whenever this process or a replaced process may hold bl_power=4, or when a
+     *  previously observed privileged transport vanished outside an owned brightness-zero off. */
+    private fun requiresBlPowerProof(): Boolean =
+        route.isBlPower() && (
+            holdsBlPowerOff() ||
+            blPowerMayBeOff ||
+            hasPendingWake() ||
+            (privilegedTransportObserved && !(intendedOff && appliedOffRoute == ScreenOff.BRIGHTNESS_ZERO && brightnessZeroOff))
+        )
 
     /** Whether the current off degraded to the visible never-blank floor rather than a dark-capable off. */
     private fun isVisibleFloorDim(): Boolean =
@@ -769,16 +837,61 @@ class ScreenController(
         val poweredOff = when (route) {
             // Both bl_power routes ask the helper first and use su only when no helper answers at all.
             // A helper that answered and refused is not overridden by su: it degrades to the floor below.
-            ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER -> when (daemon.send("SCREEN OFF")) {
-                "OK" -> ScreenOff.DAEMON_BLPOWER to
-                    if (route == ScreenOff.DAEMON_BLPOWER) REASON_DECLARED else REASON_HELPER_BEFORE_SU
-                null -> if (root.run(blPower(false))) {
-                    ScreenOff.SU_BLPOWER to
-                        if (route == ScreenOff.SU_BLPOWER) REASON_DECLARED else
-                            "the declared helper daemon route was unavailable; fell back to su bl_power"
-                } else null
-                else -> { helperRefusedOff = true; null }
-            }.also { backlight.invalidateCache() }
+            ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER -> {
+                val priorBlPowerMayBeOff = blPowerMayBeOff
+                var offStateSaveFailed = false
+                fun persistBeforeBlPowerOff(): Boolean {
+                    if (priorBlPowerRoute != null || blPowerMayBeOff) return true
+                    return recordBlPowerOff(true).also { if (!it) offStateSaveFailed = true }
+                }
+                fun refuseUnsavedBlPowerOff(): SleepOutcome {
+                    val blPower = observedBlPower()
+                    if (blPower != null && blPower != 0) {
+                        blPowerMayBeOff = true
+                        return keepEarlierBlPowerOff(route, "the off state could not be saved")
+                    }
+                    val outcome = dimToFloor("the off state could not be saved")
+                    if (blPower == 0 && backlight.getCommanded() > 0 && backlight.getFreshBrightness() > 0) {
+                        wakeTap.disarm()
+                    }
+                    return outcome
+                }
+                val daemonOutcome = sendDaemonChecked("SCREEN OFF", ::persistBeforeBlPowerOff)
+                if (offStateSaveFailed) return refuseUnsavedBlPowerOff()
+                when (daemonOutcome) {
+                    is DaemonLongResult.Reply -> if (daemonOutcome.value == "OK") {
+                        noteBlPowerMayBeOff()
+                        ScreenOff.DAEMON_BLPOWER to
+                            if (route == ScreenOff.DAEMON_BLPOWER) REASON_DECLARED else REASON_HELPER_BEFORE_SU
+                    } else {
+                        privilegedTransportObserved = true
+                        helperRefusedOff = true
+                        if (!priorBlPowerMayBeOff) clearBlPowerOffRecord()
+                        null
+                    }
+                    DaemonLongResult.Indeterminate, DaemonLongResult.NotSubmitted -> {
+                        if (daemonOutcome == DaemonLongResult.Indeterminate) noteBlPowerMayBeOff()
+                        val rootOutcome = runRootChecked(blPower(false), ::persistBeforeBlPowerOff)
+                        if (offStateSaveFailed) return refuseUnsavedBlPowerOff()
+                        when (rootOutcome) {
+                            RootRunOutcome.RAN_OK -> {
+                                noteBlPowerMayBeOff()
+                                ScreenOff.SU_BLPOWER to
+                                    if (route == ScreenOff.SU_BLPOWER) REASON_DECLARED else
+                                        "the declared helper daemon route was unavailable; fell back to su bl_power"
+                            }
+                            RootRunOutcome.RAN_FAILED -> {
+                                noteBlPowerMayBeOff()
+                                null
+                            }
+                            RootRunOutcome.NO_LAUNCH -> {
+                                if (!priorBlPowerMayBeOff && !blPowerMayBeOff) clearBlPowerOffRecord()
+                                null
+                            }
+                        }
+                    }
+                }.also { backlight.invalidateCache() }
+            }
             ScreenOff.KEYEVENT -> if (sleepByKeyevent()) ScreenOff.KEYEVENT to REASON_DECLARED else null
             ScreenOff.SCREEN_TIMEOUT -> when (val slept = sleepAndroid(REASON_DECLARED)) {
                 AndroidSleep.Touched -> return cancelOffByTouch()
@@ -1383,12 +1496,16 @@ class ScreenController(
         pendingExplicitVendorLevel = null
         accessibility.endDream { Log.i(TAG, it) }
         val initialVendorLevel = if (!intendedOff && observationRoute() == ScreenOff.VENDOR_RPC) vendor.level() else null
-        val alreadyLit = if (observationRoute() == ScreenOff.VENDOR_RPC) {
-            !inheritedOff && initialVendorLevel != null && initialVendorLevel > 0 && power.isInteractive()
-        } else {
-            power.isInteractive() && observedLit() == true
+        val alreadyLit = when {
+            observationRoute() == ScreenOff.VENDOR_RPC ->
+                !inheritedOff && initialVendorLevel != null && initialVendorLevel > 0 && power.isInteractive()
+            route.isBlPower() && !requiresBlPowerProof() ->
+                power.isInteractive() && observedDark() == false
+            else ->
+                power.isInteractive() && observedLit() == true
         }
         if (!intendedOff && alreadyLit) {
+            if (route.isBlPower() && blPowerMayBeOff) clearBlPowerOffRecord()
             if (targetLevel != null && route == ScreenOff.VENDOR_RPC) pendingExplicitVendorLevel = initialVendorLevel
             return WakeOutcome.ALREADY_ON
         }
@@ -1424,6 +1541,7 @@ class ScreenController(
                 }
                 backlight.invalidateCache()
                 if (poweredOn != null) {
+                    privilegedTransportObserved = true
                     return completeWake(
                         "screen -> on ($poweredOn)",
                         blPowerConfirmed = true,
@@ -1439,9 +1557,10 @@ class ScreenController(
                     Log.w(TAG, "bl_power wake unconfirmed while holding bl_power off; keeping OFF and touch wake")
                     return false
                 }
-                // Mark pending before the fallback brightness write so neither a mid-restore sync
-                // read nor a noninteractive early return in completeWake loses the pending relight.
-                if (intendedOff) pendingWakeGeneration = intendedOffGeneration
+                // Mark pending before the fallback brightness write only when bl_power may actually
+                // be off, so an unconfirmed wake over lost-reply or inherited bl_power=4 keeps touch
+                // armed while a pure brightness-zero off on an unrooted panel wakes cleanly.
+                if (intendedOff && requiresBlPowerProof()) pendingWakeGeneration = intendedOffGeneration
             }
             ScreenOff.KEYEVENT -> {
                 // The wakelock pulse inside completeWake is what actually guarantees this wake, and
@@ -1816,6 +1935,7 @@ class ScreenController(
             return true
         }
         if ((appliedOffRoute == ScreenOff.VENDOR_RPC || hasPossibleVendorOverlay()) && !dismissAndRestoreVendorLit()) return false
+        if (route.isBlPower() && blPowerMayBeOff) clearBlPowerOffRecord()
         finishObservedLitReconciliation()
         return true
     }
@@ -1962,11 +2082,14 @@ class ScreenController(
             }
         } else {
             val lit = observedLit()
-            val unprovenBlPower = route.isBlPower() && !blPowerConfirmed && lit != true
-            if (lit == false || unprovenBlPower || observedDark() == true) {
+            val dark = observedDark()
+            val unprovenBlPower = route.isBlPower() && !blPowerConfirmed && lit != true &&
+                (requiresBlPowerProof() || dark != false)
+            if (lit == false || unprovenBlPower || dark == true) {
                 Log.w(TAG, "screen wake was not confirmed")
                 return false
             }
+            if (route.isBlPower() && (blPowerConfirmed || lit == true)) clearBlPowerOffRecord()
         }
         if (restoreFloor) restoreLoweredBrightness()
         stateGeneration.incrementAndGet()
@@ -2023,6 +2146,24 @@ class ScreenController(
         // readback has vanished. This can remain physically dark after an earlier bl_power=4 write.
         return power.isInteractive() && backlight.getBrightness() > 0
     }
+
+    private fun sendDaemonChecked(cmd: String, beforeSubmit: () -> Boolean): DaemonLongResult =
+        when (daemon) {
+            is CheckedDaemon -> daemon.sendChecked(cmd, beforeSubmit)
+            else -> {
+                if (!daemon.available() || !beforeSubmit()) DaemonLongResult.NotSubmitted
+                else daemon.send(cmd)?.let(DaemonLongResult::Reply) ?: DaemonLongResult.Indeterminate
+            }
+        }
+
+    private fun runRootChecked(cmd: String, beforeSubmit: () -> Boolean): RootRunOutcome =
+        when (root) {
+            is CheckedRootShell -> root.runChecked(cmd, beforeSubmit)
+            else -> {
+                if (!root.observedUsable() || !beforeSubmit()) RootRunOutcome.NO_LAUNCH
+                else if (root.run(cmd)) RootRunOutcome.RAN_OK else RootRunOutcome.RAN_FAILED
+            }
+        }
 
     // Write FB_BLANK to the first backlight device's bl_power (0=on, 4=off). Fails (exit!=0, so the
     // caller falls through) if there's no backlight node — never silently "succeeds" doing nothing.

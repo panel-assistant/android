@@ -139,94 +139,6 @@ internal class PanelRehearsalTest : PanelRuntimeRig() {
 
     @Test fun unownedSznanerPx30() = rehearseModel("sznaner-px30")
 
-    // ---- Known production fault surfaced by Stage 4 (kept like ScreenSequenceKnownFaultsTest) ----
-
-    /**
-     * Real fault surfaced by Stage 4 on all 7 `bl_power` profiles (`tpa10`, `smt1019`,
-     * `sunworld-p76s01`, `nspanel-pro`, `s9e`, `smatek-t6e-s6e`, `sznaner-px30`), introduced by
-     * commit `df18229750` in `ScreenController.kt`.
-     *
-     * When a `daemon-blpower` or `su-blpower` panel runs without the root helper and without `su`
-     * (the stock out-of-the-box unrooted state of `tpa10`, `smt1019`, and `sunworld-p76s01`, or a
-     * helperless `su-blpower` panel whose `bl_power` sysfs node is missing), `observedLit()` returns
-     * `null` (no helper `BLPOWER` answer) and `completeWake()` rejects `unprovenBlPower`:
-     * 1) Even on a freshly booted lit panel, Home Assistant brightness commands call `ensureOn(level)`,
-     *    which treats `observedLit() == null` as not-lit, calls `wakeInternal()`, and fails with
-     *    `ACTUATION_FAILED` before `setBrightness(level)` ever runs.
-     * 2) `ScreenController.sleep()` degrades cleanly to `appliedOffRoute = BRIGHTNESS_ZERO`
-     *    (`bl_power` never touched) and returns `Applied`, freezing `BuiltinDashboard` and arming
-     *    `WakeTap`. On wake — via Home Assistant `screen ON` or tapping `WakeTap` — `wakeInternal()`
-     *    raises brightness > 0 then `completeWake()` rejects `unprovenBlPower`, leaving the lit panel
-     *    untouchable (`WakeTap` armed), dashboard-frozen, and reporting `Failed`.
-     *
-     * This test fails once the fault is fixed in `ScreenController.kt`: remove it and switch the
-     * known-fault helpers below to assert normal `Applied` brightness and wake completion.
-     */
-    @Test fun knownFaultBlPowerDegradedWakeWedgesWithoutHelper() {
-        val spec = loadSpec("tpa10")
-        val profile = resolveProfile(spec.facts)
-        SystemClock.beginSensorTest()
-        val panel = PretendPanel(spec, profile, rootAllowed = false, helperAllowed = false)
-        val reporter = panel.buildSensorReporter()
-        val rig = panel.buildRig(reporter)
-        try {
-            rig.config.attachProfile(profile)
-            rig.start()
-            assertTrue(runBlocking { rig.core.observeForNativeHello { true } })
-
-            // Fault part 1: even before any off, HA brightness through ScreenController.ensureOn fails.
-            assertBlPowerHelperlessBrightnessKnownFault(spec.id, rig, panel, spec.expect.brightnessRequest)
-
-            // Off degrades cleanly to brightness-zero (never touches bl_power).
-            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
-            barrier(rig, "screen")
-            assertEquals("brightness-zero", rig.screen.routeSelection().selected?.yamlName)
-            assertEquals(0, panel.brightnessSetting.read())
-            assertTrue(panel.wakeTap.armed)
-            assertFalse(BuiltinDashboard.screenAwakeNow)
-
-            // Fault part 2: both HA ON and a local WakeTap raise brightness > 0 yet fail to finish wake.
-            assertBlPowerDegradedWakeKnownFault(spec.id, rig, panel)
-            panel.wakeTap.fireTap()
-            assertTrue(
-                "Known fault BLPOWER_DEGRADED_WAKE_WEDGES_WITHOUT_HELPER did not reproduce on tap — remove this test and assert normal wake",
-                rig.screen.isIntendedOff() && panel.wakeTap.armed && !BuiltinDashboard.screenAwakeNow,
-            )
-        } finally {
-            runCatching { reporter.stop().get(5, TimeUnit.SECONDS) }
-            rig.close()
-            panel.close()
-            SystemClock.endSensorTest()
-        }
-    }
-
-    private fun assertBlPowerHelperlessBrightnessKnownFault(
-        modelId: String,
-        rig: Rig,
-        panel: PretendPanel,
-        brightness: Int,
-    ) {
-        val before = panel.brightnessSetting.read()
-        val res = submitNative(rig, "screen", CommandValue.Light(on = true, brightness = brightness))
-        barrier(rig, "screen")
-        val hint = "Known fault BLPOWER_DEGRADED_WAKE_WEDGES_WITHOUT_HELPER (brightness on lit helperless panel) " +
-            "no longer reproduces on $modelId — remove this known-fault check and assert Applied."
-        assertEquals(hint, PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_FAILED), res)
-        assertEquals(hint, before, panel.brightnessSetting.read())
-    }
-
-    private fun assertBlPowerDegradedWakeKnownFault(modelId: String, rig: Rig, panel: PretendPanel) {
-        val wakeResult = submitNative(rig, "screen", CommandValue.Light(on = true))
-        barrier(rig, "screen")
-        val hint = "Known fault BLPOWER_DEGRADED_WAKE_WEDGES_WITHOUT_HELPER no longer reproduces on $modelId — " +
-            "remove this known-fault check and assert Applied + wakeTap disarmed + dashboard awake."
-        assertEquals(hint, PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_FAILED), wakeResult)
-        assertTrue("$hint (brightness should still have been raised before completeWake rejected it)", (panel.brightnessSetting.read() ?: 0) > 0)
-        assertTrue(hint, rig.screen.isIntendedOff())
-        assertTrue(hint, panel.wakeTap.armed)
-        assertFalse(hint, BuiltinDashboard.screenAwakeNow)
-    }
-
     // ---- Core shared rehearsal ----
 
     protected fun rehearseModel(modelId: String) {
@@ -498,30 +410,35 @@ internal class PanelRehearsalTest : PanelRuntimeRig() {
                     assertTrue("${spec.id} [missing-file]: Android climate reports null c", reporter.valuesJson().contains("\"c\":null"))
             }
 
-            // Panel stays usable: brightness, screen-off (degraded if bl_power missing), and wake still succeed.
-            val helperlessBlPower = profile.screenOff in setOf(ScreenOff.SU_BLPOWER, ScreenOff.DAEMON_BLPOWER) && !panel.helperAllowed
-            if (helperlessBlPower) {
-                assertBlPowerHelperlessBrightnessKnownFault("${spec.id} [missing-file]", rig, panel, spec.expect.brightnessRequest)
-                assertTrue("${spec.id} [missing-file]: BrightnessController itself stays writable", panel.brightnessController.trySetBrightness(spec.expect.brightnessRequest))
-                assertEquals(spec.expect.brightnessSettingWritten, panel.brightnessSetting.read())
-            } else {
-                assertEquals(
-                    PanelAssistantCommandResult.Applied,
-                    submitNative(rig, "screen", CommandValue.Light(on = true, brightness = spec.expect.brightnessRequest)),
-                )
-                barrier(rig, "screen")
-                assertEquals(spec.expect.brightnessSettingWritten, panel.brightnessSetting.read())
-            }
+            // Panel stays usable: brightness and screen-off (degraded if bl_power missing) still succeed;
+            // if su ran bl_power=4 with RAN_FAILED and no helper BLPOWER readback exists, wake stays fail-closed.
+            assertEquals(
+                PanelAssistantCommandResult.Applied,
+                submitNative(rig, "screen", CommandValue.Light(on = true, brightness = spec.expect.brightnessRequest)),
+            )
+            barrier(rig, "screen")
+            assertEquals(spec.expect.brightnessSettingWritten, panel.brightnessSetting.read())
             SystemClock.advanceSensorTest(5_000)
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
             barrier(rig, "screen")
-            if (helperlessBlPower) {
-                assertBlPowerDegradedWakeKnownFault("${spec.id} [missing-file]", rig, panel)
+            val uncertainSuBlPowerOff = profile.screenOff in setOf(ScreenOff.SU_BLPOWER, ScreenOff.DAEMON_BLPOWER) &&
+                panel.rootAllowed && !panel.helperAllowed
+            if (uncertainSuBlPowerOff) {
+                assertEquals(
+                    "${spec.id} [missing-file]: uncertain su bl_power off must refuse unproven wake",
+                    PanelAssistantCommandResult.Failed(PanelAssistantCommandProcessor.CODE_FAILED),
+                    submitNative(rig, "screen", CommandValue.Light(on = true)),
+                )
+                barrier(rig, "screen")
+                assertTrue("${spec.id} [missing-file]: intendedOff kept on uncertain bl_power", rig.screen.isIntendedOff())
+                assertTrue("${spec.id} [missing-file]: WakeTap kept armed on uncertain bl_power", panel.wakeTap.armed)
+                assertFalse("${spec.id} [missing-file]: dashboard stays frozen on uncertain bl_power", BuiltinDashboard.screenAwakeNow)
             } else {
                 assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = true)))
                 barrier(rig, "screen")
             }
         } finally {
+            BuiltinDashboard.onScreenAwake(true)
             runCatching { reporter.stop().get(5, TimeUnit.SECONDS) }
             rig.close()
             panel.close()
@@ -565,23 +482,17 @@ internal class PanelRehearsalTest : PanelRuntimeRig() {
             SystemClock.advanceSensorTest(0)
             assertTrue("${spec.id} [no-root]: hello observed", runBlocking { rig.core.observeForNativeHello { true } })
 
-            // Panel stays usable rootless: brightness control works before screen-off (except known bl_power fault).
+            // Panel stays usable rootless: brightness control works before screen-off on every route.
             val isBlPower = profile.screenOff in setOf(ScreenOff.SU_BLPOWER, ScreenOff.DAEMON_BLPOWER)
-            if (isBlPower) {
-                assertBlPowerHelperlessBrightnessKnownFault("${spec.id} [no-root]", rig, panel, spec.expect.brightnessRequest)
-                assertTrue("${spec.id} [no-root]: BrightnessController itself works rootless", panel.brightnessController.trySetBrightness(spec.expect.brightnessRequest))
-                assertEquals(spec.expect.brightnessSettingWritten, panel.brightnessSetting.read())
-            } else {
-                assertEquals(
-                    PanelAssistantCommandResult.Applied,
-                    submitNative(rig, "screen", CommandValue.Light(on = true, brightness = spec.expect.brightnessRequest)),
-                )
-                barrier(rig, "screen")
-                assertEquals(spec.expect.brightnessSettingWritten, panel.brightnessSetting.read())
-            }
+            assertEquals(
+                PanelAssistantCommandResult.Applied,
+                submitNative(rig, "screen", CommandValue.Light(on = true, brightness = spec.expect.brightnessRequest)),
+            )
+            barrier(rig, "screen")
+            assertEquals(spec.expect.brightnessSettingWritten, panel.brightnessSetting.read())
             SystemClock.advanceSensorTest(5_000)
 
-            // Screen-off degrades cleanly to the expected rootless route.
+            // Screen-off degrades cleanly to the expected rootless route and wakes cleanly without helper or root.
             assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
             barrier(rig, "screen")
             assertEquals(
@@ -590,14 +501,26 @@ internal class PanelRehearsalTest : PanelRuntimeRig() {
                 rig.screen.routeSelection().selected?.yamlName,
             )
             assertEquals("${spec.id} [no-root]: bl_power untouched without root/helper", 0, panel.blPower)
+            assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = true)))
+            barrier(rig, "screen")
+            assertFalse("${spec.id} [no-root]: intendedOff cleared on wake", rig.screen.isIntendedOff())
+            assertFalse("${spec.id} [no-root]: WakeTap disarmed on wake", panel.wakeTap.armed)
+            assertTrue("${spec.id} [no-root]: dashboard awake on wake", BuiltinDashboard.screenAwakeNow)
+            rig.core.reconcile("screen")
+            assertEquals(true, latestObservation(native, seq, "screen").getJSONObject("value").getBoolean("on"))
+
             if (isBlPower) {
-                // Known production fault: degraded brightness-zero off on bl_power routes wedges wake without helper.
-                assertBlPowerDegradedWakeKnownFault("${spec.id} [no-root]", rig, panel)
-            } else {
-                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = true)))
+                // Local WakeTap also wakes degraded brightness-zero off cleanly on unrooted bl_power panels.
+                SystemClock.advanceSensorTest(5_000)
+                assertEquals(PanelAssistantCommandResult.Applied, submitNative(rig, "screen", CommandValue.Light(on = false)))
                 barrier(rig, "screen")
-                rig.core.reconcile("screen")
-                assertEquals(true, latestObservation(native, seq, "screen").getJSONObject("value").getBoolean("on"))
+                assertTrue("${spec.id} [no-root]: WakeTap armed on degraded off", panel.wakeTap.armed)
+                assertFalse("${spec.id} [no-root]: dashboard frozen on degraded off", BuiltinDashboard.screenAwakeNow)
+                panel.wakeTap.fireTap()
+                assertFalse("${spec.id} [no-root]: tap wake clears intendedOff", rig.screen.isIntendedOff())
+                assertFalse("${spec.id} [no-root]: tap wake disarms WakeTap", panel.wakeTap.armed)
+                assertTrue("${spec.id} [no-root]: tap wake restores dashboard", BuiltinDashboard.screenAwakeNow)
+                assertTrue("${spec.id} [no-root]: tap wake restores brightness", (panel.brightnessSetting.read() ?: 0) > 0)
             }
 
             // Relays: privileged-write relays refuse writes (or fail closed when root-only); rootless relays keep working.
@@ -1411,7 +1334,7 @@ internal class PanelRehearsalTest : PanelRuntimeRig() {
             runResult = rootAllowed && !refuseWrites && !missingFiles,
             onRun = { cmd ->
                 rootLog += cmd
-                if (rootAllowed && !refuseWrites) {
+                if (rootAllowed && !refuseWrites && !missingFiles) {
                     when {
                         "bl_power" in cmd && "echo 4" in cmd -> blPower = 4
                         "bl_power" in cmd && "echo 0" in cmd -> blPower = 0

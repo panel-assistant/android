@@ -24,6 +24,8 @@ internal data class PanelTraits(
     val touchWakesAndroid: Boolean = true,
     /** The app may use `su` on this panel. */
     val hasRoot: Boolean = true,
+    /** The root helper daemon is installed and reachable on this panel. */
+    val hasHelper: Boolean = true,
     /** The lowest level the backlight really goes to when asked for 0; above 0 the panel cannot go dark by level. */
     val lowestLevel: Int = 0,
     /** The level Android itself leaves the backlight at when its brightness setting is 0; the root helper can go lower. */
@@ -159,7 +161,10 @@ internal data class Conditions(
 )
 
 /** Everything a panel of this kind can offer, working. */
-internal fun PanelTraits.allWorking() = Conditions(root = if (hasRoot) Root.WORKS else Root.DENIED)
+internal fun PanelTraits.allWorking() = Conditions(
+    helper = if (hasHelper) Helper.WORKS else Helper.GONE,
+    root = if (hasRoot) Root.WORKS else Root.DENIED,
+)
 
 /** How one step ended. */
 internal data class StepResult(

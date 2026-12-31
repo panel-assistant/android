@@ -2238,7 +2238,7 @@ class ScreenControllerTest {
         }
         val sc = ScreenController(
             FakeBacklight(level = 150), FakeScreenPower(), FakeRootShell(available = false, runResult = false),
-            daemon, FakeWakeTap(), ScreenOff.DAEMON_BLPOWER,
+            daemon, FakeWakeTap(), ScreenOff.DAEMON_BLPOWER, displacedTimeout = InMemoryDisplacedScreenTimeout(displacedBlPowerOff = true),
         )
         assertEquals(WakeOutcome.ACTUATION_FAILED, sc.ensureOn())
         assertEquals(4, blPower)

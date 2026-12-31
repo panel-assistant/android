@@ -6,6 +6,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import io.panelassistant.android.BuildConfig
+import io.panelassistant.android.platform.CheckedDaemon
 import io.panelassistant.android.platform.Daemon
 import io.panelassistant.android.platform.DaemonLongResult
 import io.panelassistant.android.platform.DaemonStreamResult
@@ -340,7 +341,7 @@ internal class IdentityAdmittingHelperClient(
     private val bootstrapTimeoutMs: Long = HELPER_BOOTSTRAP_TIMEOUT_MS,
     private val expectedBuildId: String = BuildConfig.HELPER_BUILD_ID,
     private val identities: HelperIdentities = HelperIdentities.process,
-) : Daemon {
+) : Daemon, CheckedDaemon {
     init {
         require(bootstrapTimeoutMs in 1..Int.MAX_VALUE.toLong())
     }
@@ -670,6 +671,9 @@ internal class IdentityAdmittingHelperClient(
 
     override fun send(cmd: String): String? = execute(null) { it.send(cmd) }
 
+    override fun sendChecked(cmd: String, beforeSubmit: () -> Boolean): DaemonLongResult =
+        sendLong(cmd, HELPER_SHORT_TIMEOUT_MS, beforeSubmit)
+
     override fun sendLong(cmd: String, timeoutMs: Long): DaemonLongResult =
         execute(DaemonLongResult.NotSubmitted) { it.sendLong(cmd, timeoutMs) }
 
@@ -773,7 +777,7 @@ internal class IdentityAdmittingHelperClient(
  * unauthenticated `127.0.0.1:8889` TCP. Used by the sysfs LED + screen controllers (and others).
  * Calls are blocking socket I/O with verb-appropriate bounds — invoke off the main thread.
  */
-object HelperClient : Daemon by admittedHelperClient {
+object HelperClient : Daemon by admittedHelperClient, CheckedDaemon by admittedHelperClient {
 
     /** Opens a closeable raw system log stream on the authenticated helper socket. */
     internal fun openLogcat(): HelperLogcatOpenResult = admittedHelperClient.openLogcat()
@@ -882,7 +886,7 @@ private class LocalSocketHelperSession(
         exchangeHelperBootstrap(command, input, output, { socket.soTimeout = it }, deadline)
 
     override fun send(cmd: String): String? = try {
-        socket.soTimeout = SHORT_TIMEOUT_MS
+        socket.soTimeout = HELPER_SHORT_TIMEOUT_MS.toInt()
         HelperSocketProtocol.sendLine(cmd, input, output).also { reachability.succeeded() }
     } catch (e: Exception) {
         reachability.failed(e.message)
@@ -1034,10 +1038,11 @@ private class LocalSocketHelperSession(
     private fun Long.asSocketTimeout(): Int = coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 
     private companion object {
-        const val SHORT_TIMEOUT_MS = 500
         const val BYTE_TIMEOUT_MS = 5_000
     }
 }
+
+private const val HELPER_SHORT_TIMEOUT_MS = 500L
 
 private const val COMPANION_CAPABILITY_VERSION = "COMPANIONCAPS 1 BACKUP RESTORE STATUS JOURNAL"
 private const val MAX_LOGCAT_LINE_BYTES = 8192

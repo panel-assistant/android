@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import io.panelassistant.android.kernelBootIdentity
 import io.panelassistant.android.panelBootIdentity
+import io.panelassistant.android.platform.CheckedRootShell
 import io.panelassistant.android.platform.RootRunOutcome
 import io.panelassistant.android.platform.RootShell
 import io.panelassistant.android.util.BoundedStreams
@@ -40,15 +41,19 @@ internal enum class SuExecFailure {
  *
  * [launchCreatedNoProcess] covers every launch-level refusal, not only a missing file — see
  * [SuExecFailureCache] for which of those are decidable enough to latch. [rootKnownUnusable] is that
- * latch's verdict from an earlier call. A command that ran and exited non-zero is a root manager saying
- * no, which can change on the next attempt and must stay retryable.
+ * latch's verdict from an earlier call. [commandSubmitted] is true once the requested command was
+ * handed to a live persistent shell or launched in a one-shot process; a later retry refusal cannot
+ * turn an already-submitted command back into [RootRunOutcome.NO_LAUNCH]. A command that ran and exited
+ * non-zero is a root manager saying no, which can change on the next attempt and must stay retryable.
  */
 internal fun classifyRootRun(
     ran: Boolean,
     launchCreatedNoProcess: Boolean,
     rootKnownUnusable: Boolean,
+    commandSubmitted: Boolean = false,
 ): RootRunOutcome = when {
     ran -> RootRunOutcome.RAN_OK
+    commandSubmitted -> RootRunOutcome.RAN_FAILED
     launchCreatedNoProcess || rootKnownUnusable -> RootRunOutcome.NO_LAUNCH
     else -> RootRunOutcome.RAN_FAILED
 }
@@ -275,7 +280,7 @@ private fun errorNumber(error: Exception): String? =
  * [runWindowed] (e.g. `reboot`) and the form probe always use one-shot execs — a `reboot` must not be
  * fed into the shared shell, and the probe is what discovers/caches the form the shell is opened with.
  */
-object Su : RootShell by productionSu {
+object Su : RootShell by productionSu, CheckedRootShell by productionSu {
     fun availableIsolated(timeoutMs: Long = CMD_TIMEOUT_MS): Boolean = productionSu.availableIsolated(timeoutMs)
     fun availableCachedIsolated(): Boolean = productionSu.availableCachedIsolated()
     fun rootKnownUnusable(): Boolean = productionSu.rootKnownUnusable()
@@ -311,7 +316,7 @@ internal class SuShell(
     private val launch: (Array<String>) -> Process = { Runtime.getRuntime().exec(it) },
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val sleepMs: (Long) -> Unit = { Thread.sleep(it) },
-) : RootShell {
+) : RootShell, CheckedRootShell {
 
     // A successful dialect is sticky. NONE_LAST_PROBE records diagnostics only; it must not suppress
     // later one-shot probes because root-manager readiness can change during the process lifetime.
@@ -323,6 +328,9 @@ internal class SuShell(
     /** Set by any launch in the current [runClassified] call that started no child process. Reset per
      *  call and never latched, so a refusal this boot cannot disable root for the process lifetime. */
     @Volatile private var launchCreatedNoProcess = false
+    /** Set once the requested command in the current [runClassified] call was submitted to a live
+     *  persistent shell or launched as a one-shot child process (never set by internal `true` probes). */
+    @Volatile private var commandSubmitted = false
     private val oneShotLaunchGate = BoundedLaunchGate()
 
     private class ShellHandle(
@@ -369,7 +377,7 @@ internal class SuShell(
     override fun run(cmd: String): Boolean {
         if (!rootAnswering()) return false
         piped(cmd)?.let { return it.second == 0 }
-        return oneShotRun(cmd)
+        return oneShotRun(cmd, markSubmitted = true)
     }
 
     /** Resolve the harmless su dialect first, then execute the side-effecting command exactly once. */
@@ -430,12 +438,25 @@ internal class SuShell(
     @Synchronized
     override fun runClassified(cmd: String): RootRunOutcome {
         launchCreatedNoProcess = false
+        commandSubmitted = false
         val ran = run(cmd)
         return classifyRootRun(
             ran = ran,
             launchCreatedNoProcess = launchCreatedNoProcess,
             rootKnownUnusable = execFailureCache.shouldSkipExec(),
+            commandSubmitted = commandSubmitted,
         )
+    }
+
+    @Synchronized
+    override fun runChecked(cmd: String, beforeSubmit: () -> Boolean): RootRunOutcome {
+        if (execFailureCache.shouldSkipExec()) {
+            noteSkippedExec()
+            return RootRunOutcome.NO_LAUNCH
+        }
+        if (!rootAnswering()) return RootRunOutcome.NO_LAUNCH
+        if (!beforeSubmit()) return RootRunOutcome.NO_LAUNCH
+        return runClassified(cmd)
     }
 
     /** Always a one-shot — a `reboot` must never be sent into the shared persistent shell (it would take
@@ -601,6 +622,7 @@ internal class SuShell(
     private fun piped(cmd: String): Pair<String, Int>? {
         if (formState.current() == SuFormPolicy.NONE_LAST_PROBE) return null
         val sh = ensureShell() ?: return null
+        commandSubmitted = true
         return try {
             sh.io.submit(Callable { transact(sh, cmd) }).get(CMD_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .also { if (it.second == 0) noteAnswering(true) }
@@ -681,6 +703,7 @@ internal class SuShell(
         label: String,
         deadline: MonotonicDeadline,
         argv: () -> Array<String>?,
+        onLaunched: () -> Unit = {},
         reader: (Process) -> T,
     ): T? {
         if (execFailureCache.shouldSkipExec()) {
@@ -696,7 +719,7 @@ internal class SuShell(
                 val args = argv() ?: return@launchProcess null
                 if (deadline.remainingMs() <= 0L) return@launchProcess null
                 try {
-                    launch(args)
+                    launch(args).also { onLaunched() }
                 } catch (error: Exception) {
                     logExecFailure("$label exec failed: ${args.joinToString(" ")}", error)
                     null
@@ -739,8 +762,15 @@ internal class SuShell(
         }
     }
 
-    private fun oneShotRun(cmd: String): Boolean =
-        overForms { f -> runBounded("run", argvOneShot(f, cmd)) { it.waitFor() }?.takeIf { it == 0 } } != null
+    private fun oneShotRun(cmd: String, markSubmitted: Boolean = false): Boolean =
+        overForms { f ->
+            runBounded(
+                label = "run",
+                deadline = MonotonicDeadline(CMD_TIMEOUT_MS),
+                argv = { argvOneShot(f, cmd) },
+                onLaunched = { if (markSubmitted) commandSubmitted = true },
+            ) { it.waitFor() }?.takeIf { it == 0 }
+        } != null
 
     /** Long-running one-shot su [cmd] (exit 0 → true), bounded to [timeoutMs]. Always a one-shot — a
      *  minutes-long op (e.g. staging + installing a large APK) must NOT occupy the shared persistent

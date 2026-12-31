@@ -94,3 +94,13 @@ interface RootShell {
     private fun safeSysfsPath(path: String): Boolean =
         path.startsWith("/sys/") && path.length <= 256 && path.matches(Regex("/[A-Za-z0-9_./-]+"))
 }
+
+/**
+ * Opt-in execution seam for [RootShell] implementations that prove root launchable and run
+ * [beforeSubmit] before launching [cmd], returning [RootRunOutcome.NO_LAUNCH] when no root process
+ * was started or [beforeSubmit] refused. Kept separate from [RootShell] so Kotlin `by`-delegated
+ * wrappers overriding [RootShell.run] never silently bypass their own override.
+ */
+interface CheckedRootShell {
+    fun runChecked(cmd: String, beforeSubmit: () -> Boolean = { true }): RootRunOutcome
+}

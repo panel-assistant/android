@@ -52,6 +52,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
     var savedStayOnMask = -1
     var savedOnLevel = -1
     var savedOnLevelFromFloor = false
+    var savedBlPowerOff = false
 
     /** The off in force as the app sees it, which it reads the moment an outside brightness arrives. */
     var offGeneration: () -> Long? = { null }
@@ -447,6 +448,7 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                 set(value) { call(); stayOnMask = value; store() }
             override val displacedOnLevel: Int get() { call(); return savedOnLevel }
             override val displacedOnLevelFromFloor: Boolean get() { call(); return savedOnLevelFromFloor }
+            override val displacedBlPowerOff: Boolean get() { call(); return savedBlPowerOff }
             override fun recordDisplacedOnLevel(level: Int): Boolean = recordDisplacedOnLevel(level, fromFloor = false)
             override fun recordDisplacedOnLevel(level: Int, fromFloor: Boolean): Boolean {
                 call()
@@ -455,6 +457,12 @@ internal class SimulatedPanel(val traits: PanelTraits) {
                         savedOnLevel = level
                         savedOnLevelFromFloor = level in 1..255 && fromFloor
                     }
+                }
+            }
+            override fun recordDisplacedBlPowerOff(off: Boolean): Boolean {
+                call()
+                return store().also {
+                    if (it) savedBlPowerOff = off
                 }
             }
         }

@@ -1428,6 +1428,15 @@ class Config private constructor(
             putBoolean("displaced_screen_on_from_floor", v in 1..255 && fromFloor)
         }
 
+    /** True while a process may have left `bl_power` powered off (4). Durable across process replacement
+     *  so a restarted process without the helper still refuses unproven wakes, while an unrooted panel
+     *  that has never powered `bl_power` off works through brightness-zero cleanly. */
+    val displacedBlPowerOff: Boolean get() = prefs.getBoolean("displaced_bl_power_off", false)
+
+    /** Durably record whether `bl_power` may be powered off; false when the write did not commit. */
+    fun recordDisplacedBlPowerOff(off: Boolean): Boolean =
+        durableCommit { putBoolean("displaced_bl_power_off", off) }
+
     // Silence the firmware startup chime by zeroing the ring/notification volume via Settings.System.
     // Default on: fresh panels should reboot silently; an explicit saved choice remains authoritative.
     val silenceBootChime: Boolean get() = boolPref("silence_boot_chime")

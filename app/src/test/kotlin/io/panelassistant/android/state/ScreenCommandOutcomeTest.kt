@@ -128,8 +128,8 @@ internal class ScreenCommandOutcomeTest : PanelRuntimeRig() {
             screenOff = route,
             screenBacklight = backlight,
             screenWakeTap = wakeTap,
-            screenRoot = FakeRootShell(runResult = false),
-            screenDaemon = if (route == ScreenOff.DAEMON_BLPOWER) FakeDaemon(mapOf("BLPOWER" to "0")) else FakeDaemon(),
+            screenRoot = FakeRootShell(available = false, runResult = false),
+            screenDaemon = FakeDaemon(available = false),
         )
         var tapWakes = 0
         rig.screen.onWakeByTap = { tapWakes++ }

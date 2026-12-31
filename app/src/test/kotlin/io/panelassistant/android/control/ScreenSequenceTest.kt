@@ -89,6 +89,67 @@ class ScreenSequenceTest {
         if (runCase(positiveOutsideRamp) != null) fail(describe(positiveOutsideRamp, 0L))
     }
 
+    /** Unrooted/helperless bl_power panels accept lit HA brightness and wake cleanly from degraded brightness-zero off. */
+    @Test fun helperlessUnrootedBlPowerAcceptsLitBrightnessAndWakesFromBrightnessZeroOff() {
+        for (route in listOf(ScreenOff.DAEMON_BLPOWER, ScreenOff.SU_BLPOWER)) {
+            for (wakeStep in listOf(Step.Happens(Happening.Touch), Step.On)) {
+                val ownerView = OwnerView()
+                val observed = mutableListOf<Triple<Step, Seen, StepResult>>()
+                val watch = object : ScreenSequenceRules {
+                    override fun begin(traits: PanelTraits, seen: Seen) = ownerView.begin(traits, seen)
+                    override fun check(phase: Phase, step: Step, before: Seen, after: Seen, result: StepResult): Broken? {
+                        if (phase == Phase.STEPS) observed += Triple(step, after, result)
+                        return ownerView.check(phase, step, before, after, result)
+                    }
+                    override fun phaseEnded(phase: Phase, seen: Seen): Broken? = ownerView.phaseEnded(phase, seen)
+                }
+                val steps = listOf(
+                    Step.OnAt(180),
+                    Step.Off,
+                    wakeStep,
+                    Step.OnAt(120),
+                    Step.On,
+                )
+                val case = SequenceCase(PanelTraits(route, hasRoot = false, hasHelper = false, androidLowest = 0), steps)
+                val failure = ScreenSequenceRun(case, watch).run()
+                if (failure != null) fail(describe(case, 0L))
+
+                val ctx = "$route wake=$wakeStep"
+                val (_, litAfterOnAt, onAtResult) = observed[0]
+                assertEquals("$ctx: lit OnAt(180) must be accepted without helper/root", true, onAtResult.accepted)
+                assertEquals("$ctx: lit OnAt(180) must raise brightness", 180, litAfterOnAt.level)
+                assertEquals("$ctx: lit OnAt(180) keeps dashboard touchable", TouchDoes.REACHES_DASHBOARD, litAfterOnAt.touch)
+                assertEquals("$ctx: lit OnAt(180) keeps dashboard running", true, litAfterOnAt.dashboardRuns)
+
+                val (_, afterOff, offResult) = observed[1]
+                assertEquals("$ctx: degraded brightness-zero Off must apply", true, offResult.accepted)
+                assertEquals("$ctx: degraded Off darkens backlight", false, afterOff.lit)
+                assertEquals("$ctx: degraded Off zeroes setting", 0, afterOff.setting)
+                assertEquals("$ctx: degraded Off arms touch wake", TouchDoes.WAKES_THROUGH_APP, afterOff.touch)
+                assertEquals("$ctx: degraded Off freezes dashboard", false, afterOff.dashboardRuns)
+
+                val (_, afterWake, wakeResult) = observed[2]
+                if (wakeStep == Step.On) {
+                    assertEquals("$ctx: On after degraded Off must be accepted", true, wakeResult.accepted)
+                }
+                assertEquals("$ctx: wake must relight backlight", true, afterWake.lit)
+                assertEquals("$ctx: wake must restore saved brightness", 180, afterWake.level)
+                assertEquals("$ctx: wake must disarm touch overlay", TouchDoes.REACHES_DASHBOARD, afterWake.touch)
+                assertEquals("$ctx: wake must resume dashboard", true, afterWake.dashboardRuns)
+
+                val (_, afterSecondOnAt, secondOnAtResult) = observed[3]
+                assertEquals("$ctx: post-wake OnAt(120) must be accepted", true, secondOnAtResult.accepted)
+                assertEquals("$ctx: post-wake OnAt(120) sets brightness", 120, afterSecondOnAt.level)
+
+                val (_, afterBareOn, bareOnResult) = observed[4]
+                assertEquals("$ctx: post-wake bare On must be accepted", true, bareOnResult.accepted)
+                assertEquals("$ctx: post-wake bare On keeps brightness", 120, afterBareOn.level)
+                assertEquals("$ctx: post-wake bare On keeps touchable", TouchDoes.REACHES_DASHBOARD, afterBareOn.touch)
+                assertEquals("$ctx: post-wake bare On keeps dashboard running", true, afterBareOn.dashboardRuns)
+            }
+        }
+    }
+
     private fun explore(route: ScreenOff) {
         val count = sequenceCount(usual = 2_000)
         val found = linkedMapOf<String, String>()
