@@ -31355,30 +31355,14 @@
       "softMaxChars": 70,
       "hardMaxChars": 90
     },
-    "settings.volume.help": {
-      "text": "Current panel media volume reported on its native 0–100 percent scale.",
-      "sourceHash": "b3940799e32ad4927181340553f34418c4093c7aeea2bf1c6d21e8c401c3f657",
-      "surface": "settings",
-      "context": "Configure > Sensors > Panel volume: supporting help for the volume setting.",
-      "risk": "ordinary",
-      "siblings": [
-        "settings.volume.label"
-      ],
-      "placeholders": [],
-      "frozen": [
-        "0–100"
-      ],
-      "softMaxChars": 160,
-      "hardMaxChars": 160
-    },
     "settings.volume.label": {
       "text": "Panel volume",
       "sourceHash": "3169f38cc19fe300136470c6f970c8ddd36116f6935957ab67f3918624b3bf3c",
       "surface": "settings",
-      "context": "Configure > Sensors: label for the volume setting.",
+      "context": "Configure > Behaviour: label for the live media volume slider.",
       "risk": "ordinary",
       "siblings": [
-        "settings.volume.help"
+        "settings.volume.summary"
       ],
       "placeholders": [],
       "frozen": [],
@@ -31386,17 +31370,18 @@
       "hardMaxChars": 32
     },
     "settings.volume.summary": {
-      "text": "Panel media volume.",
-      "sourceHash": "49e5264db4cd107fb5245caa45d7007829d46e17465bda5b3099e115ecfda28f",
+      "text": "The same volume as this panel's media player in Home Assistant.",
+      "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
       "surface": "settings",
-      "context": "Configure > Sensors: one-line summary shown under the volume setting's label; the full help opens behind an info button. Plain text, one line.",
+      "context": "Configure > Behaviour: summary below the slider for this panel's Android media stream.",
       "risk": "ordinary",
       "siblings": [
-        "settings.volume.label",
-        "settings.volume.help"
+        "settings.volume.label"
       ],
       "placeholders": [],
-      "frozen": [],
+      "frozen": [
+        "Home Assistant"
+      ],
       "softMaxChars": 70,
       "hardMaxChars": 90
     },

@@ -492,9 +492,8 @@ object SettingsRegistry {
         ),
         SettingSpec(
             key = "volume", type = SettingType.INT, group = "Behaviour",
-            tier = Tier.BASIC, summary = "Panel media volume.",
+            tier = Tier.BASIC, summary = "The same volume as this panel's media player in Home Assistant.",
             label = "Panel volume", default = "",
-            help = "Current panel media volume reported on its native 0–100 percent scale.",
             haExposedByDefault = true,
             picker = "media_volume",
             availableWhen = { it.hasSpeaker && !it.volumeFixed },

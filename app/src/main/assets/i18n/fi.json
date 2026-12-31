@@ -10488,20 +10488,15 @@
       "sourceHash": "d1d5a37611625d7925ca3e794540612919d66f7a7e37a748fa1f6c235a8e75ff",
       "state": "machine-cross-checked"
     },
-    "settings.volume.help": {
-      "text": "Paneelin median nykyinen äänenvoimakkuus alkuperäisellä prosenttiasteikolla 0–100.",
-      "sourceHash": "b3940799e32ad4927181340553f34418c4093c7aeea2bf1c6d21e8c401c3f657",
-      "state": "machine-cross-checked"
-    },
     "settings.volume.label": {
       "text": "Paneelin äänenvoimakkuus",
       "sourceHash": "3169f38cc19fe300136470c6f970c8ddd36116f6935957ab67f3918624b3bf3c",
       "state": "machine-cross-checked"
     },
     "settings.volume.summary": {
-      "text": "Paneelin median äänenvoimakkuus.",
-      "sourceHash": "49e5264db4cd107fb5245caa45d7007829d46e17465bda5b3099e115ecfda28f",
-      "state": "machine-cross-checked"
+      "text": "The same volume as this panel's media player in Home Assistant.",
+      "sourceHash": "20c96594c9db47a89920220bc22ed7d53d0acc78bcab3ace64435ce4041b1c45",
+      "state": "english-fallback"
     },
     "settings.wake_on_wave.help": {
       "text": "Wake after a calibrated clear-to-near-to-clear wave. Set up proximity on the panel.",
