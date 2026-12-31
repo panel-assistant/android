@@ -336,6 +336,7 @@ class CameraChurnTest {
         cameras: CameraManager = bare(),
         overlayHeld: () -> Boolean = { false },
         switchedOn: () -> Boolean = { enabled },
+        cameraOwnLight: Boolean = false,
     ): CameraSessionOwner {
         val windows = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(WindowManager::class.java)) { _, _, _ -> null }
         val context = object : ContextWrapper(null) {
@@ -355,7 +356,7 @@ class CameraChurnTest {
             defaultResolution = { CameraResolution.P480 }, defaultFps = { 15 }, defaultKbps = { 1_000 },
             indicator = CameraIndicator(
                 context, LedEffectController(led), restoreLed = {}, screenOff = { dark },
-                clock = { 0L }, overlayHeld = overlayHeld,
+                cameraOwnLight = cameraOwnLight, clock = { 0L }, overlayHeld = overlayHeld,
             ),
             foreground = object : CameraForegroundGate {
                 override fun promote(owner: Long, timeoutMs: Long): Boolean {
@@ -630,6 +631,14 @@ class CameraChurnTest {
     }
 
     @Test fun theLightAndTheStandingStayWhileALateOpenMayStillHoldTheCamera() {
+        assertLateOpenHoldsLightAndStanding(cameraOwnLight = false, expectedIndication = CameraIndication.OVERLAY)
+    }
+
+    @Test fun theOwnLightAndTheStandingStayWhileALateOpenMayStillHoldTheCamera() {
+        assertLateOpenHoldsLightAndStanding(cameraOwnLight = true, expectedIndication = CameraIndication.LED)
+    }
+
+    private fun assertLateOpenHoldsLightAndStanding(cameraOwnLight: Boolean, expectedIndication: CameraIndication) {
         fun CameraSessionOwner.switchOff() { enabled = false; onEnabledChanged() }
         val endings = listOf<CameraSessionOwner.(Long) -> CompletableFuture<Unit>?>(
             { openOverdue(it); null },
@@ -641,10 +650,10 @@ class CameraChurnTest {
         )
         endings.forEachIndexed { index, end -> onVirtualTime {
             enabled = true
-            val owner = newOwner(overlayHeld = { true })
+            val owner = newOwner(overlayHeld = { !cameraOwnLight }, cameraOwnLight = cameraOwnLight)
             var stopped: CompletableFuture<Unit>? = null
             fun assertHeld(moment: String) {
-                assertEquals("$index, $moment: the room is still told", CameraIndication.OVERLAY, owner.light)
+                assertEquals("$index, $moment: the room is still told", expectedIndication, owner.light)
                 assertTrue("$index, $moment: standing", standing != null)
                 assertTrue("$index, $moment: a stop is not done", stopped?.isDone != true)
             }
@@ -728,8 +737,16 @@ class CameraChurnTest {
             .invoke(owner, mine, camera, ImageReader(bare<Surface>()), null, null)
     }
 
-    @Test fun aSessionThatEndedEarlierLeavesTheNextOneItsThread() = onVirtualTime {
-        val owner = newOwner(overlayHeld = { true })
+    @Test fun aSessionThatEndedEarlierLeavesTheNextOneItsThread() {
+        assertEarlierSessionLeavesNextItsThread(cameraOwnLight = false, expectedIndication = CameraIndication.OVERLAY)
+    }
+
+    @Test fun aSessionThatEndedEarlierLeavesTheNextOneItsThreadWithOwnLight() {
+        assertEarlierSessionLeavesNextItsThread(cameraOwnLight = true, expectedIndication = CameraIndication.LED)
+    }
+
+    private fun assertEarlierSessionLeavesNextItsThread(cameraOwnLight: Boolean, expectedIndication: CameraIndication) = onVirtualTime {
+        val owner = newOwner(overlayHeld = { !cameraOwnLight }, cameraOwnLight = cameraOwnLight)
         lateinit var stuck: StuckThread
         waitingCaller(owner) {
             stuck = StuckThread(owner)
@@ -743,7 +760,7 @@ class CameraChurnTest {
             promote = {
                 stopped = owner.stop()
                 stuck.post {
-                    assertEquals("the room is told until the late camera is closed", CameraIndication.OVERLAY, owner.light)
+                    assertEquals("the room is told until the late camera is closed", expectedIndication, owner.light)
                     assertTrue("and the stop is not done", stopped?.isDone == false)
                     closed = true
                 }

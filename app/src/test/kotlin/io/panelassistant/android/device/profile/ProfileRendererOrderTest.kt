@@ -45,7 +45,8 @@ class ProfileRendererOrderTest {
             .forEach { loaded ->
                 val expectedMinCore = if (
                     loaded.document.provisioning.software.webView?.launchOptions != null ||
-                    loaded.document.input.relayInputs.isNotEmpty()
+                    loaded.document.input.relayInputs.isNotEmpty() ||
+                    loaded.document.hardware.cameraOwnLight
                 ) {
                     "1.1.0-rc2"
                 } else {

@@ -144,6 +144,7 @@ internal class ServiceCamera(
                 restoreLed = { runCatching { runtime().current().core.reapplyStoredLed() } },
                 screenOff = { displayPower().screen.isIntendedOff() },
                 cameraLensOffsetPx = profile().cameraLensOffsetPx,
+                cameraOwnLight = profile().hardware.cameraOwnLight,
             ),
             foreground = io.panelassistant.android.camera.AndroidCameraForegroundGate(service),
         )

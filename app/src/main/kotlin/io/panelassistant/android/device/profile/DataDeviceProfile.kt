@@ -25,12 +25,15 @@ class DataDeviceProfile internal constructor(
     private val productVersion: String,
     override val revision: String,
     private val trustedBundledContent: Boolean,
+    private val matchesThisDevice: Boolean = false,
 ) : DeviceProfile {
     override val id = document.id
     override val displayName = document.displayName
     override val socClass = document.socClass
     override val platform get() = document.platform
-    override val hardware get() = document.hardware
+    override val hardware: ProfileHardware =
+        if (!document.hardware.cameraOwnLight || (trustedBundledContent && matchesThisDevice)) document.hardware
+        else document.hardware.copy(cameraOwnLight = false)
     override val sensors get() = document.sensors
     override val identity get() = document.identity
     override val input get() = document.input

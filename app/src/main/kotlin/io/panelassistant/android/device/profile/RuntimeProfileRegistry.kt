@@ -1173,12 +1173,14 @@ class RuntimeProfileRegistry internal constructor(
                 ),
             )
         }
+        val document = requireNotNull(entry.document)
         return ResolvedProfile(
             profile = DataDeviceProfile(
-                requireNotNull(entry.document),
+                document,
                 facts.productVersion,
                 revision = entry.ref.revision,
                 trustedBundledContent = entry.origin == ProfileOrigin.BUNDLED,
+                matchesThisDevice = document.matches(facts),
             ),
             summary = summary(entry, active = true, selected = true),
             activationGeneration = generation,

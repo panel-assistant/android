@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "max_bytes": 131072,
-  "sha256": "c433d0820a8b160a73e2809a4e5a0a8770eeefa61a0d43bf141e63c7d177d382",
+  "sha256": "902dfbec0f7d35d195c5cf8fa7399f21c2443c6cebc3b54de268f2260268da0f",
   "required_blocks": ["metadata","requires","match","match.any","platform","hardware","hardware.led","provisioning"],
   "fields": [
     {"path": "schema", "type": "integer", "required": true, "description": "Profile schema version; schema 2 is the current preview."},
@@ -89,6 +89,7 @@
     {"path": "hardware.button_backlight.gamma", "type": "number", "required": false, "description": "Power-law exponent for transfer gamma, 0.2 through 5.0."},
     {"path": "hardware.button_backlight.points", "type": "integer[][]", "required": false, "description": "Control points for transfer points: [request, hardware] pairs from [0, 0] to [255, 255]."},
     {"path": "hardware.button_backlight.floor", "type": "integer", "required": false, "description": "Hardware level, 0 through 127, that the lowest non-zero level lands on; not with points."},
+    {"path": "hardware.camera_own_light", "type": "boolean", "required": false, "description": "Panel lights its own camera light whenever an app opens the camera; honoured only from a shipped profile that matches the panel."},
     {"path": "sensors.proximity", "type": "boolean", "required": false, "description": "Board carries a proximity sensor; false suppresses proximity even when Android enumerates a stub HAL sensor."},
     {"path": "sensors.proximity_technology", "type": "string", "required": false, "description": "Author-declared proximity technology."},
     {"path": "sensors.proximity_gpio", "type": "integer", "required": false, "minimum": 0, "maximum": 4095, "description": "Supported raw binary proximity GPIO."},
