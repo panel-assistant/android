@@ -1,6 +1,2 @@
 # English source records rewritten or added since the last translation pass: key, English hash.
 # The translation pass that reviews a record removes its line.
-configure.kiosk.marker 9e45d6dd4303ed26443f4b45c92513fa6fc812c1045341adc3e58c589e6b7c07
-configure.kiosk.policy 08cdc8f071a8af742a81d2f514fdf0f18523255a1a2a016d4a86f891631ce85c
-configure.kiosk.root 567991511005643d8302b10a47098a51bca6f302feebc7f24d066f0a9f21479a
-configure.kiosk.stopping 0ca9f301fd84a34612dfa02a80f009b7c69d5597d59850700cadaaff2fd84699

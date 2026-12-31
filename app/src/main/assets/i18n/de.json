@@ -1334,24 +1334,24 @@
       "state": "machine-cross-checked"
     },
     "configure.kiosk.marker": {
-      "text": "Panel Assistant could not save the recovery file needed to unlock Android safely.",
+      "text": "Panel Assistant konnte die Wiederherstellungsdatei nicht speichern, die zum sicheren Entsperren von Android benötigt wird.",
       "sourceHash": "9e45d6dd4303ed26443f4b45c92513fa6fc812c1045341adc3e58c589e6b7c07",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.policy": {
-      "text": "Android did not accept the immersive mode command for the dashboard lock.",
+      "text": "Android hat den Befehl für den immersiven Modus zum Sperren auf das Dashboard abgelehnt.",
       "sourceHash": "08cdc8f071a8af742a81d2f514fdf0f18523255a1a2a016d4a86f891631ce85c",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.root": {
-      "text": "Locking the dashboard requires direct root access. Check Root (su) under Capabilities.",
+      "text": "Um das Gerät auf das Dashboard zu beschränken, ist direkter Root-Zugriff erforderlich. Prüfe „Root-Zugriff (su)“ unter „Funktionen“.",
       "sourceHash": "567991511005643d8302b10a47098a51bca6f302feebc7f24d066f0a9f21479a",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.kiosk.stopping": {
-      "text": "Panel Assistant is restarting. Try locking the dashboard again in a moment.",
+      "text": "Panel Assistant startet neu. Versuche gleich noch einmal, das Gerät auf das Dashboard zu beschränken.",
       "sourceHash": "0ca9f301fd84a34612dfa02a80f009b7c69d5597d59850700cadaaff2fd84699",
-      "state": "english-fallback"
+      "state": "machine-cross-checked"
     },
     "configure.language.automatic": {
       "text": "Automatisch",
