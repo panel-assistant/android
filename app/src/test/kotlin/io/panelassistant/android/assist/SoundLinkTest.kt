@@ -193,12 +193,12 @@ class SoundLinkTest {
         panel.pageSays("offer") { put("sdp", "OFFER") }
         assertEquals(listOf("camera/webrtc/offer", CAMERA, "OFFER"), panel.sent.single().let { listOf(it["type"], it["entity_id"], it["offer"]) })
         panel.pageSays("candidate") { put("candidate", JSONObject().put("candidate", "udp 0f8fad5b-d9cb-469f-a165-70867728950e.local 4000").put("sdpMid", "0")) }
-        assertEquals("a candidate waits for the session it belongs to", 1, panel.sent.size)
         panel.event("session") { put("session_id", "s1") }
+        assertEquals("Home Assistant would drop a candidate before its answer", 1, panel.sent.size)
+        panel.event("answer") { put("answer", "ANSWER") }
         val candidate = panel.sent[1]
         assertEquals(listOf("camera/webrtc/candidate", CAMERA, "s1"), listOf(candidate["type"], candidate["entity_id"], candidate["session_id"]))
         assertEquals("the app knows the address the page hides", "udp 192.0.2.7 4000", candidate.getJSONObject("candidate")["candidate"])
-        panel.event("answer") { put("answer", "ANSWER") }
         panel.event("candidate") { put("candidate", JSONObject().put("candidate", "theirs")) }
         assertEquals(listOf("open", "answer", "candidate"), panel.told.map { it["type"] })
 
@@ -367,6 +367,7 @@ class SoundLinkTest {
         panel.pageSays("ready")
         panel.pageSays("offer") { put("sdp", "OFFER") }
         panel.event("session") { put("session_id", "s1") }
+        panel.event("answer") { put("answer", "ANSWER") }
         panel.connect()
         repeat(20) {
             val said = panel.sent.size

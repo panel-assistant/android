@@ -283,6 +283,9 @@ internal class SoundLink(
     private suspend fun exchange(talk: Talk, entity: String, page: Page, socket: AssistSocket): End = coroutineScope {
         val over = CompletableDeferred<End>()
         val connected = CompletableDeferred<Unit>()
+        // Home Assistant names the session before it keeps it, and drops a candidate that comes in between: the
+        // answer says that it is kept.
+        var named = ""
         val session = CompletableDeferred<String>()
         val sending = Mutex()
         var nextId = OFFER_ID
@@ -304,8 +307,11 @@ internal class SoundLink(
                 if (message.optString("type") == "result" && !message.optBoolean("success")) over.complete(End.REFUSED)
                 val event = message.optJSONObject("event") ?: continue
                 when (event.optString("type")) {
-                    "session" -> session.complete(event.getString("session_id"))
-                    "answer" -> page.tell(JSONObject().put("type", "answer").put("sdp", event.getString("answer")))
+                    "session" -> named = event.getString("session_id")
+                    "answer" -> {
+                        session.complete(named)
+                        page.tell(JSONObject().put("type", "answer").put("sdp", event.getString("answer")))
+                    }
                     "candidate" -> page.tell(JSONObject().put("type", "candidate").put("candidate", event.getJSONObject("candidate")))
                     "error" -> {
                         log("Home Assistant refused the conversation: ${event.optString("code")}: ${event.optString("message")}")
