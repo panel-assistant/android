@@ -1,0 +1,83 @@
+name: Testbox
+run-name: Testbox
+
+# A machine with the Android toolchain, for running tests on a copy of the working tree sent over SSH.
+# Setup only: no secrets, no cache that is written back, and no step after the machine is ready.
+on:
+  workflow_dispatch:
+    inputs:
+      testbox_id:
+        description: Testbox session (set by the Blacksmith command; leave empty to check the setup)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# One machine at a time, so a session cannot be paired with another run's host key.
+concurrency:
+  group: testbox
+  cancel-in-progress: false
+
+jobs:
+  testbox:
+    name: Testbox
+    if: github.repository == 'panel-assistant/android' && github.ref == 'refs/heads/main' && vars.CI_RUNNER == 'blacksmith'
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    timeout-minutes: 30
+    steps:
+      # The actions below paste the session name into shell commands, so only a plain name gets that far.
+      - name: Check the session name
+        env:
+          TESTBOX_ID: ${{ inputs.testbox_id }}
+        run: 'LC_ALL=C; [[ -z "$TESTBOX_ID" || "$TESTBOX_ID" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$ ]]'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Install Android build toolchain
+        run: .github/scripts/install-android-sdk.sh "platforms;android-37.0" "build-tools;36.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      # Keys only, no keys from the machine image, and a host key made for this run. The caller reads the host key
+      # over the GitHub API before it connects, so it knows it reached this machine.
+      - name: Prepare SSH
+        run: |
+          command -v rsync
+          sudo rm -f /etc/ssh/ssh_host_* /root/.ssh/authorized_keys ~/.ssh/authorized_keys
+          sudo ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
+          printf '%s\n' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' \
+            'AllowUsers runner' 'HostKey /etc/ssh/ssh_host_ed25519_key' 'AuthorizedKeysFile .ssh/authorized_keys' \
+            'AuthorizedKeysCommand none' 'TrustedUserCAKeys none' 'HostbasedAuthentication no' 'AllowAgentForwarding no' \
+            'AllowTcpForwarding no' 'X11Forwarding no' 'ClientAliveInterval 30' 'ClientAliveCountMax 3' | sudo tee /etc/ssh/sshd_config.d/00-testbox.conf > /dev/null
+          sudo sshd -t
+          sudo systemctl restart ssh
+          cut -d ' ' -f 1,2 /etc/ssh/ssh_host_ed25519_key.pub > "$RUNNER_TEMP/host-key.pub"
+          ssh-keyscan -t ed25519 127.0.0.1 2> /dev/null | cut -d ' ' -f 2,3 | cmp - "$RUNNER_TEMP/host-key.pub"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: host-key
+          path: ${{ runner.temp }}/host-key.pub
+          if-no-files-found: error
+          retention-days: 1
+
+      # Last, so the machine accepts a copy of the code only after the steps above are done.
+      - uses: useblacksmith/begin-testbox@d5b883fecd6a7581c3f7467543b819abf8b80bbf
+        with:
+          testbox_id: ${{ inputs.testbox_id }}
+
+      # Also after a failed step, so the caller hears that the machine will not come.
+      - if: ${{ !cancelled() }}
+        uses: useblacksmith/run-testbox@9b976c32aa3bcbffb348889673585a5deee1b2f3

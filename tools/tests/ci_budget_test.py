@@ -461,6 +461,7 @@ class NewStepTest(unittest.TestCase):
 JOB_MINUTES = 10
 JOB_TIME_EXEMPT = {
     "release.yml verify": "waits for the source branch's checks on the source commit, at most 150 polls 10 s apart, and builds or tests nothing itself",
+    "testbox.yml testbox": "keeps a machine open for one SSH session, and ends when that has been idle or after 30 minutes",
 }
 
 
